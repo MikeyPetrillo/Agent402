@@ -1590,7 +1590,7 @@ const validation = [
     // digit manually": https://www.gs1.org/services/how-calculate-check-digit-manually):
     // weights 3 and 1 alternate from the digit left of the check digit.
     route: "POST /api/gtin-validate", name: "GTIN / EAN / UPC validate", slug: "gtin-validate", category: "validation", price: "$0.001",
-    description: "Validate a product barcode number's GS1 check digit: GTIN-8 (EAN-8), GTIN-12 (UPC-A), GTIN-13 (EAN-13, including ISBN-13 and ISSN prefixes) or GTIN-14, with the expected check digit and the 14-digit form. Spaces and hyphens ignored. Pairs with /api/barcode-lookup.",
+    description: "Validate a product barcode number's GS1 check digit: GTIN-8 (EAN-8), GTIN-12 (UPC-A), GTIN-13 (EAN-13, including ISBN-13 and ISSN prefixes) or GTIN-14, with the expected check digit and the 14-digit form. Spaces and hyphens ignored. /api/barcode-lookup pairs with it.",
     tags: ["gtin", "ean", "upc", "barcode", "validate", "checksum"],
     discovery: { bodyType: "json", input: { code: "4006381333931" }, inputSchema: { properties: { code: { type: "string", maxLength: 64, description: "8, 12, 13 or 14 digits" } }, required: ["code"] }, output: { example: { valid: true, format: "GTIN-13", alias: "EAN-13", checkDigit: 1, expectedCheckDigit: 1, gtin14: "04006381333931", prefix: null } } },
     handler: (i) => {

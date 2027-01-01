@@ -74,8 +74,8 @@ description: >
 
 # agent402
 
-Agent402.Tools is an open-source, pay-per-call tool catalog for AI agents at
-${baseUrl}. Every priced endpoint answers an unpaid call with HTTP 402: a
+Agent402.Tools (${baseUrl}) is an open-source, pay-per-call tool catalog for AI
+agents. Every priced endpoint answers an unpaid call with HTTP 402: a
 machine-readable price and the ways this instance takes payment (x402, and MPP
 where it is enabled); a prepaid credits key${creditsKeyQualifier()} also works
 as a Bearer key ${creditsSalesEnabled() ? `(new keys are sold by ${creditsPayPhrase()} at ${baseUrl}/credits)` : "(new credits are not on sale)"}. There is no signup and no human in the loop: the

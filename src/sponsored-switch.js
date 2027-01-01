@@ -63,11 +63,16 @@ export const noteSellerAdRecords = (held, usdc = false, free = false) => { recor
 export const sellerAdUsdcTextsServed = (env = process.env) => sellerAdsUsdc(env) || usdcRecordsHeld;
 /** The /privacy item, the advertising terms and the private page are served: while ads may run, and after that while any record is held. */
 export const sellerAdTextsServed = (env = process.env) => sellerAdsShown(env) || recordsHeld;
-/** A seller ad can be bought: the switch, the card checkout with its signed
+let termsPublished = true;
+/** The server says once, at boot, whether the terms a buyer accepts with an order are published here: always on the
+ *  hosted service, and on another operator's server only where OPERATOR_TERMS_URL is set (src/server.js works it out:
+ *  this module imports nothing that could). False: no ad is for sale. Until the server says otherwise, they are. */
+export const setSellerAdTermsPublished = (published) => { termsPublished = published !== false; };
+/** A seller ad can be bought: the switch, terms published for the buyer to accept, the card checkout with its signed
  *  webhook, and the mail that carries the receipt. Copy that offers one reads this. */
 export function sellerAdsForSale(env = process.env) {
   const set = (k) => Boolean(String(env?.[k] ?? "").trim());
-  return sellerAdsMode(env) === "on" && set("STRIPE_SECRET_KEY") && (set("STRIPE_WEBHOOK_SECRET") || set("STRIPE_WEBHOOK_SECRET_NEXT"))
+  return termsPublished && sellerAdsMode(env) === "on" && set("STRIPE_SECRET_KEY") && (set("STRIPE_WEBHOOK_SECRET") || set("STRIPE_WEBHOOK_SECRET_NEXT"))
     && set("EMAIL_FROM") && (set("ZEPTOMAIL_TOKEN") || set("RESEND_API_KEY"));
 }
 /** Invitations to a free week are made and taken: SELLER_ADS_FREE_WEEKS is exactly "on", ads are sold, and each is read before it starts. */

@@ -625,6 +625,11 @@ const results = new Array(tasks.length);
   }));
 }
 
+// The payee screen reads the sanctions list, which the server downloads from its
+// publisher after boot and asks for again every 5 minutes. Until it is held, the
+// route refuses in these words; any other answer of it is judged as before.
+const listNotLoaded = (path, status, body) => path === "/api/payee-screen" && status === 503 && body?.loaded === false && /^the sanctions list is not loaded/.test(body.error || "");
+
 // Aggregate IN ORDER, so the counters, the failure list and the report are
 // byte-identical to the serial version.
 for (const r of results) {
@@ -641,6 +646,8 @@ for (const r of results) {
     } else if (isWalletIdentity(path)) {
       lenient++;
       if (threw || (status >= 500 && !signingOff(path, status, body))) { serverErr++; failures.push(`${method} ${path} → ${threw || status}`); }
+    } else if (listNotLoaded(path, status, body)) {
+      lenient++;
     } else {
       if (okStrict) { strictPass++; cats[cat].pass++; }
       else { strictFail++; failures.push(`${method} ${path} → ${threw || `HTTP ${status}`}${r.stillShed ? ` (still shed at the bound of ${SHED_MAX_ASKS} asks)` : ""}${body && body.error ? " " + JSON.stringify(body.error).slice(0, 60) : ""}`); }

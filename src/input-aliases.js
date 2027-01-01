@@ -239,6 +239,9 @@ export function applyInputAliases(input, def) {
 const WEB_SEARCH = ["search", "search-lite", "search-news"];
 const ALL_SEARCH = [...WEB_SEARCH, "search-images", "search-videos"];
 const CONTENTS = ["extract", "render"];
+// Market and macro tools with no date input: each answers the latest published figures (treasury-yield-history,
+// unemployment-rate and fed-funds take a count of days or months and no dates; a declared field is never reported).
+const LATEST_ONLY = ["treasury-yield-curve", "treasury-yield-history", "yield-curve-spread", "treasury-debt", "fx-rate", "fx-dashboard", "sahm-rule", "cpi-yoy", "unemployment-rate", "fed-funds"];
 export const SINGLE_URL_TOOLS = [...CONTENTS, "site-map"];
 
 export const SHAPE_ALIASES = [
@@ -306,6 +309,24 @@ export const SHAPE_IGNORED = [
     // Image and video search take no domain lists.
     slugs: ["search-images", "search-videos"],
     fields: { includeDomains: null, excludeDomains: null, include_domains: null, exclude_domains: null },
+  },
+  {
+    // Tools that answer only the latest published figures: a date or a range
+    // is not read, and the answer says so beside the figures it gives.
+    slugs: LATEST_ONLY,
+    fields: {
+      date: null, day: null, year: null, month: null, asOf: null, as_of: null, since: null, until: null,
+      start: null, end: null, startDate: null, endDate: null, start_date: null, end_date: null,
+      days: null, months: null, limit: null, maturity: null,
+    },
+  },
+  {
+    // The series tool's window is startDate and endDate.
+    slugs: ["us-macro-series"],
+    fields: {
+      date: null, from: null, to: null, start: null, end: null, start_date: null, end_date: null,
+      observation_start: null, observation_end: null, sort: null, sort_order: null, offset: null,
+    },
   },
   {
     slugs: CONTENTS,

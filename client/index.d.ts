@@ -278,9 +278,14 @@ export class BinaryAnswer {
 /** True for a content type that names a body other than JSON (no content type reads false). */
 export function isNonJsonContentType(contentType: string | null | undefined): boolean;
 
+/** The `code` of a paid call made with no way to pay set up. */
+export const PAYMENT_SETUP_REQUIRED: "PAYMENT_SETUP_REQUIRED";
+/** The older name of the same constant: it equals PAYMENT_SETUP_REQUIRED. */
+export const WALLET_REQUIRED: "PAYMENT_SETUP_REQUIRED";
+
 /** The `code` of each named error, by class name. */
 export const ERROR_CODES: Readonly<{
-  WalletRequiredError: "WALLET_REQUIRED";
+  WalletRequiredError: "PAYMENT_SETUP_REQUIRED";
   SpendingLimitError: "SPENDING_LIMIT";
   PaymentRedirectError: "PAYMENT_REDIRECT";
   ResponseTooLargeError: "RESPONSE_TOO_LARGE";
@@ -354,11 +359,16 @@ export const Agent402Error: {
 export class WalletRequiredError extends Agent402ErrorBase {
   constructor(slug: string, message?: string, fields?: { body?: unknown });
   name: "WalletRequiredError";
-  code: "WALLET_REQUIRED";
+  code: "PAYMENT_SETUP_REQUIRED";
+  /** The code versions before this one used. */
+  legacyCode: "WALLET_REQUIRED";
   slug: string;
   status: 402;
   paid: false;
 }
+/** `WalletRequiredError` under a name that says nothing of a wallet: the same class, so `instanceof` holds for both. `e.name` stays "WalletRequiredError". */
+export const PaymentSetupRequiredError: typeof WalletRequiredError;
+export type PaymentSetupRequiredError = WalletRequiredError;
 export class SpendingLimitError extends Agent402ErrorBase {
   constructor(message: string, details?: Record<string, unknown>);
   code: "SPENDING_LIMIT";
@@ -378,7 +388,9 @@ export class SpendingLimitError extends Agent402ErrorBase {
 }
 /** No tool has this slug in the catalog that was read. Nothing was sent. */
 export class UnknownToolError extends Agent402ErrorBase {
-  constructor(slug: string, message?: string);
+  constructor(slug: string, message?: string, options?: { findTool?: string });
+  /** The search tool the model was given, when there is one: nextStep points to it. */
+  findTool?: string;
   code: "UNKNOWN_TOOL";
   slug: string;
   status: 404;
@@ -642,7 +654,9 @@ export function quoted402Usd(res: Response): Promise<number | null>;
 export function signedValidUntilMs(paymentPayload: unknown, opts?: { maxSeconds?: number; nowMs?: number }): number | null;
 export function gatewayAcceptOf(accepts: PaymentAccept[], networks?: string[] | null, verifyingContracts?: Record<string, string>): PaymentAccept | null;
 export function signGatewayPayment(accept: PaymentAccept, opts: { signer: TypedDataSigner; resource?: Record<string, unknown>; now?: () => number; nonce?: string; verifyingContracts?: Record<string, string> }): Promise<{ payload: Record<string, unknown>; header: string }>;
+/** Keep only the offers on these networks, in this order. With none left it throws before signing; the error lists at most 12 of the seller's networks, each one only when it is known or an EVM chain number; any other reads "an unrecognized network". */
 export function withNetworkPreference<C>(client: C, networks: string[]): C;
+/** Pay only these addresses. Any other quote throws before signing; the error lists at most 12 of the seller's addresses, and text that does not decode as an address reads "an unrecognized address". */
 export function withPayeeAllowlist<C>(client: C, payees: string[]): C;
 export function distrustFetch(baseFetch?: FetchLike, opts?: { extraSpki?: string[] }): FetchLike;
 export function distrustDispatcher(opts?: { extraSpki?: string[] }): Promise<unknown>;
@@ -681,7 +695,7 @@ export interface CallWithReceipt<T = any> {
   /** Check the receipt against the published keys, the bytes received and the request sent. `reason` is "no_receipt" without one; `serverSigns` then says whether the server signs receipts at all (null when that could not be read) and `detail` says it in a sentence. */
   verify(opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord; serverSigns?: boolean | null; detail?: string }>;
 }
-export function verifyReceipt(receipt: string, opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike; body?: string | Uint8Array; request?: { method: string; path: string; body?: unknown } }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord }>;
+export function verifyReceipt(receipt: string, opts?: { keys?: ReceiptKey[] | { keys: ReceiptKey[] }; baseUrl?: string; fetchImpl?: FetchLike; body?: string | Uint8Array; request?: { method: string; path: string; body?: unknown } }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord }>;
 /** The record a signed offer carries: the 402's quote, one digest per accept. */
 export interface OfferRecord { v: 1; id: string; iss: string | null; iat: number; exp: number; method: string; resource: string; accepts: string[]; /** Each accept's signed payment window in seconds, index-aligned with accepts (absent on older offers). */ maxTimeoutSeconds?: (number | null)[] }
 /** Kept for code that imports it; a 402 carries its offer in the body (`signedOffer`). */
@@ -693,7 +707,7 @@ export function offerAcceptDigest(accept: { scheme?: string; network?: string; a
 /** One inclusion proof of the receipt log: the `proof` of `POST /api/receipt-log/proof`. */
 export interface ReceiptLogProof { v: 1; day: string; index: number; siblings: string[] }
 /** Check a receipt and its place in the daily receipt log with no request to the server: the signature against `keys` you saved earlier (required; never fetched here), then the proof against the day's `root` you read from the chain or the repository entry. */
-export function verifyReceiptInclusion(receipt: string, opts: { keys: ReceiptKey[]; proof: ReceiptLogProof; root: string; body?: string | Uint8Array; request?: { method: string; path: string; body?: unknown } }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord; day?: string; root?: string }>;
+export function verifyReceiptInclusion(receipt: string, opts: { keys: ReceiptKey[] | { keys: ReceiptKey[] }; proof: ReceiptLogProof; root: string; body?: string | Uint8Array; request?: { method: string; path: string; body?: unknown } }): Promise<{ valid: boolean; reason: string | null; /** One sentence saying what the reason means; null when valid. */ detail: string | null; kid?: string; record?: ReceiptRecord; day?: string; root?: string }>;
 export function verifyOffer(offer: string, opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike; method?: string; resource?: string; accept?: object; paymentRequired?: object; now?: number; clockSkewSeconds?: number }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: OfferRecord; checks?: Record<string, boolean> }>;
 /** The tag of the server-sent comment line (`: agent402-receipt <receipt>`) that ends a settled streamed answer with its receipt. */
 export const RECEIPT_SSE_COMMENT: "agent402-receipt";

@@ -117,6 +117,23 @@ export function editDistance(a, b, max = 8) {
   return prev[b.length];
 }
 
+/** An argument a command does not know, as an error may show it. Keys get typed
+ *  in the wrong place, so an option is named only when it is letters and
+ *  hyphens, up to 40 characters, and its value and any other word never are. */
+export function shownArgument(arg) {
+  const name = String(arg).split("=", 1)[0];
+  return name.length <= 40 && /^--?[A-Za-z][A-Za-z-]*$/.test(name) ? name : "(not shown)";
+}
+/** What is wrong with an argument a command does not know. `known` is its own
+ *  flags: "--payto=0x..." names a flag it has, written another way. */
+export function argumentProblem(arg, known, words = []) {
+  const s = String(arg), name = s.split("=", 1)[0];
+  if (name !== s && known.includes(name)) return `${name} is written without "=" (a value goes after a space)`;
+  const dash = s.startsWith("-");
+  const near = dash ? nearestName(name, known) : s.length >= 3 && nearestName(s, words);
+  return `${dash ? "unknown flag" : "unexpected argument"}: ${shownArgument(s)}${near ? ` (did you mean ${near}?)` : ""}`;
+}
+
 /** The known name nearest to `name`, when one is near enough to be what was
  *  meant: at most `within` edits away (default a third of the name's length,
  *  at least 2), or one name is the start of the other. Else null. */
@@ -195,39 +212,31 @@ export function readBool(value, name) {
   const v = String(value).trim().toLowerCase();
   if (ON_WORDS.has(v)) return true;
   if (OFF_WORDS.has(v)) return false;
-  throw new TypeError(`${name}: "${String(value).slice(0, 20)}" is not true or false. Set it to true or false.`);
+  throw new TypeError(`${name}: the value set is not true or false. Set it to true or false.`);
 }
 
 // ---- Values, checked before anything starts ----
 //
-// A value the gate cannot use is an error naming the setting, what it was set
-// to and the right form, never a silent default: the CLI refuses the start,
+// A value the gate cannot use is an error naming the setting and the right form, never a silent default: the CLI refuses the start,
 // the library throws, and a Worker or a Next.js middleware (which cannot
 // refuse to start without failing every visitor) charges nobody and logs it.
 
-/** A setting's value as an error may show it. A private key, a recovery
- *  phrase or a password in a URL is never printed. */
-export function shownValue(value) {
-  const v = String(value ?? "").trim();
-  if (/[0-9a-f]{64}/i.test(v)) return "a value with 64 hex digits (not printed: it may be a private key)";
-  if (v.split(/\s+/).length >= 11) return "a value of many words (not printed: it may be a recovery phrase)";
-  const clean = v.replace(/\/\/[^/@\s]*@/, "//<credentials>@").replace(/[^\x20-\x7e]/g, "?");
-  return `"${clean.slice(0, 60)}${clean.length > 60 ? "..." : ""}"`;
-}
-const bad = (name, value, form) => { throw new TypeError(`${name}: ${shownValue(value)} is not ${form}`); };
+// The value itself is never repeated: a key, a recovery phrase or a password
+// typed into the wrong setting must not reach a terminal or a log.
+const bad = (name, form) => { throw new TypeError(`${name}: the value set is not ${form}`); };
 
 /** An http or https address with a host, as text. */
 export function readHttpUrl(value, name, example = "https://your-site.example") {
   const v = String(value).trim();
   let u = null;
   if (/^https?:\/\//i.test(v)) { try { u = new URL(v); } catch { u = null; } }
-  if (!u || !u.hostname) bad(name, value, `an address the gate can use. Write it in full, with http:// or https://, for example ${example}.`);
+  if (!u || !u.hostname) bad(name, `an address the gate can use. Write it in full, with http:// or https://, for example ${example}.`);
   return v;
 }
 /** A price in dollars: "$0.001" or "0.001". */
 export function readPrice(value, name) {
   const v = String(value).trim();
-  if (!/^\$?(0|[1-9]\d*)(\.\d{1,6})?$/.test(v) || !(Number(v.replace("$", "")) > 0)) bad(name, value, "a price. Use dollars with at most 6 decimals, for example $0.001.");
+  if (!/^\$?(0|[1-9]\d*)(\.\d{1,6})?$/.test(v) || !(Number(v.replace("$", "")) > 0)) bad(name, "a price. Use dollars with at most 6 decimals, for example $0.001.");
   return v;
 }
 // Networks whose receive address is 0x and 40 hex digits; any eip155:<id> is one too.
@@ -256,13 +265,13 @@ export function notAWallet(address) {
 export function readPayTo(value, name, network = "base") {
   const v = String(value).trim();
   const net = String(network || "base").trim().toLowerCase();
-  if ((EVM_NETWORKS.has(net) || net.startsWith("eip155:") || /^0x/i.test(v)) && !/^0x[0-9a-fA-F]{40}$/.test(v)) bad(name, value, "a wallet address. Use the public receive address: 0x and 40 hex digits.");
+  if ((EVM_NETWORKS.has(net) || net.startsWith("eip155:") || /^0x/i.test(v)) && !/^0x[0-9a-fA-F]{40}$/.test(v)) bad(name, "a wallet address. Use the public receive address: 0x and 40 hex digits.");
   if (/^0x[0-9a-fA-F]{40}$/.test(v)) {
     const what = notAWallet(v);
-    if (what) bad(name, value, `a wallet: it is ${what}, and money sent there is lost. Use your own public receive address.`);
+    if (what) bad(name, `a wallet: it is ${what}, and money sent there is lost. Use your own public receive address.`);
     // Written in mixed case, an address carries a checksum: a wrong digit shows.
     const hex = v.slice(2);
-    if (hex !== hex.toLowerCase() && hex !== hex.toUpperCase() && checksumAddress(v) !== `0x${hex}`) bad(name, value, "a correct address: its capital letters do not match its digits, so a character is wrong. Copy it again from your wallet.");
+    if (hex !== hex.toLowerCase() && hex !== hex.toUpperCase() && checksumAddress(v) !== `0x${hex}`) bad(name, "a correct address: its capital letters do not match its digits, so a character is wrong. Copy it again from your wallet.");
   }
   return v;
 }
@@ -293,7 +302,7 @@ export function readObserve(option, env = {}) {
     if (v && typeof v === "object") throw new TypeError();
     return { observe: readBool(v, name), note: "" };
   } catch {
-    return { observe: true, note: `${name}: ${shownValue(typeof v === "string" ? v : typeof v)} is not true or false, so this gate only watches and charges nobody. Set it to false to charge, or to true to keep watching.` };
+    return { observe: true, note: `${name}: the value set is not true or false, so this gate only watches and charges nobody. Set it to false to charge, or to true to keep watching.` };
   }
 }
 /** Options without the ones set to nothing, and their names. `observe` stays:
@@ -344,13 +353,13 @@ export function blankNote(env, where) {
 /** A whole number from `min` to `max`. */
 export function readWhole(value, name, { min, max, what = "" }) {
   const n = typeof value === "number" ? value : /^\d+$/.test(String(value).trim()) ? Number(String(value).trim()) : NaN;
-  if (!Number.isInteger(n) || n < min || n > max) bad(name, value, `a whole number from ${min} to ${max}${what}.`);
+  if (!Number.isInteger(n) || n < min || n > max) bad(name, `a whole number from ${min} to ${max}${what}.`);
   return n;
 }
 export const MODES = Object.freeze(["bots", "strict", "all"]);
 export function readMode(value, name) {
   const v = String(value);
-  if (!MODES.includes(v)) bad(name, value, `a mode. Use bots, strict or all.${v.trim().toLowerCase() === "observe" ? " To watch without charging, set observe (TOLLBOOTH_OBSERVE=true)." : ""}`);
+  if (!MODES.includes(v)) bad(name, `a mode. Use bots, strict or all.${v.trim().toLowerCase() === "observe" ? " To watch without charging, set observe (TOLLBOOTH_OBSERVE=true)." : ""}`);
   return v;
 }
 /** The longest time limit a setting takes (10 minutes). */
@@ -361,43 +370,66 @@ const wholeUpTo = (min, what) => (value, name) => readWhole(value, name, { min, 
 export const readAgentTopN = wholeUpTo(0, " (how many unmatched user-agents the stats show; 100 is the most, 0 shows none)");
 export const readPerBit = wholeUpTo(1, " (charged requests a minute for one more bit; 300 is the default)");
 export function readReplayStore(value, name) {
-  if (String(value).trim().toLowerCase() !== "memory") bad(name, value, "a store. The one word it takes is memory (one process serves this secret). For several processes set TOLLBOOTH_REPLAY_SQLITE to a file they share, or pass replayStore in code.");
+  if (String(value).trim().toLowerCase() !== "memory") bad(name, "a store. The one word it takes is memory (one process serves this secret). For several processes set TOLLBOOTH_REPLAY_SQLITE to a file they share, or pass replayStore in code.");
   return "memory";
 }
 export function readChainIds(value, name) {
   const v = String(value).trim().toLowerCase();
   if (v === "all") return "all";
   const ids = v.split(",").map((s) => s.trim()).filter(Boolean);
-  if (!ids.length || !ids.every((s) => /^\d{1,15}$/.test(s))) bad(name, value, "a list of chain ids. Use numbers, for example 8453,42220, or all.");
+  if (!ids.length || !ids.every((s) => /^\d{1,15}$/.test(s))) bad(name, "a list of chain ids. Use numbers, for example 8453,42220, or all.");
   return ids.map(Number);
 }
 export const readPaymentLog = (value, name) => readWhole(value, name, { min: 0, max: 5000, what: " (payments kept; 0 keeps none)" });
 export const readPowBits = (value, name) => readWhole(value, name, { min: 1, max: 32, what: " (18 is the default; each step up doubles the work)" });
 
+/** Whether a value reads as a key or a recovery phrase, whatever it was set
+ *  as: a secret's usual prefix, 11 or more words of a phrase, or one long run
+ *  of a key's letters and digits (base64 writes a slash now and then, so a few
+ *  are allowed). So does an address (https://...), which can carry one. Such a
+ *  value is never printed. An absolute path is none. */
+export function readsAsKey(value) {
+  const v = String(value ?? "").trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return true;
+  if (/^([A-Za-z0-9+/]{43}=|[A-Za-z0-9+/]{86}==)$/.test(v)) return true; // 32 or 64 bytes in base64, whatever its slashes
+  const words = v.split(/[\s,]+/);
+  if (words.length >= 11 && words.every((w) => /^[A-Za-z]{3,8}$/.test(w))) return true;
+  if (/^(sk|pk|rk|whsec|ghp|a402)_[^\s/]{12,}$/.test(v)) return true;
+  if (!/^[A-Za-z0-9+=_-][A-Za-z0-9+/=_-]{31,}$/.test(v)) return false;
+  if (/^(0x)?[0-9a-f]+$/i.test(v) || (/\d/.test(v) && /^([A-Z0-9]+|[a-z0-9]+)$/.test(v))) return true;
+  return /[A-Z]/.test(v) && /[a-z]/.test(v) && /\d/.test(v) && v.split("/").length - 1 <= v.length / 16;
+}
+/** A file the gate keeps something in. A value that reads as a key is refused,
+ *  so no file is made under it. */
+export function readFilePath(value, name) {
+  if (readsAsKey(value)) bad(name, "a file path: it reads as a key or an address. Use a full path, for example /var/lib/tollbooth/stats.json.");
+  return String(value);
+}
+
 /** The addresses of the operator's own proxies: a comma list of IP addresses,
  *  ranges (10.0.0.0/8) and the names loopback, linklocal and uniquelocal. */
 export function readTrustProxy(value, name) {
   const list = String(value ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-  for (const a of list) {
+  for (const [i, a] of list.entries()) {
     const m = /^([0-9a-f.:]+)(?:\/(\d{1,3}))?$/.exec(a);
     const v4 = m && /^(\d{1,3})(\.\d{1,3}){3}$/.test(m[1]) && m[1].split(".").every((n) => Number(n) < 256);
     let v6 = false;
     if (m && !v4 && m[1].includes(":")) { try { v6 = Boolean(new URL(`http://[${m[1]}]/`)); } catch { v6 = false; } }
     if (["loopback", "linklocal", "uniquelocal"].includes(a) || ((v4 || v6) && Number(m[2] ?? 1) <= (v4 ? 32 : 128) && Number(m[2] ?? 1) > 0)) continue;
-    bad(name, a, "an address of a proxy. Use IP addresses or ranges, for example loopback,10.0.0.0/8. Only name proxies you run: what they say of a visitor's address is believed.");
+    throw new TypeError(`${name}: entry ${i + 1} is not an address of a proxy. Use IP addresses or ranges, for example loopback,10.0.0.0/8. Only name proxies you run: what they say of a visitor's address is believed.`);
   }
   return list;
 }
 export function readUpstreamHost(value, name) {
   const v = String(value).trim().toLowerCase();
-  if (!["auto", "public", "upstream"].includes(v)) bad(name, value, "a choice. Use auto, public or upstream.");
+  if (!["auto", "public", "upstream"].includes(v)) bad(name, "a choice. Use auto, public or upstream.");
   return v;
 }
 
 /** The path of a web page of the owner's own (the file is read at start). */
 export function readErrorPagePath(value, name) {
   const v = String(value).trim();
-  if (/^https?:/i.test(v) || !/\.html?$/i.test(v)) bad(name, value, "a page. Use the path of an .html file on this machine, for example /etc/tollbooth/sorry.html.");
+  if (/^https?:/i.test(v) || !/\.html?$/i.test(v)) bad(name, "a page. Use the path of an .html file on this machine, for example /etc/tollbooth/sorry.html.");
   return v;
 }
 
@@ -421,6 +453,8 @@ export function valueProblems(env) {
   check("TOLLBOOTH_VERIFY_TIMEOUT_MS", readTimeLimit);
   check("TOLLBOOTH_SETTLE_TIMEOUT_MS", readTimeLimit);
   check("TOLLBOOTH_PAYMENT_LOG", readPaymentLog);
+  check("TOLLBOOTH_STATS_FILE", readFilePath);
+  check("TOLLBOOTH_REPLAY_SQLITE", readFilePath);
   check("TOLLBOOTH_ALERT_WEBHOOK", (v, name) => readHttpUrl(v, name, "https://hooks.example/..."));
   check("TOLLBOOTH_MPP", readBool);
   check("TOLLBOOTH_MPP_NETWORKS", readChainIds);

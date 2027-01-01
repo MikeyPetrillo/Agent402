@@ -83,6 +83,32 @@ export const EMPTY_ARRAY_OK = new Map([
   ["/api/memory/recall", "results"],          // same: a search over a namespace nothing has written to
 ]);
 
+const scoredHeadersClean = (sec) => Array.isArray(sec?.findings) && ["HSTS", "CSP", "XCTO", "RP", "PP"].every((h) => sec.findings.some((f) => f?.header === h && f.present === true));
+const speedClean = (r) => !!r && !(r.webVitals?.lcpMs > 2500) && !(r.webVitals?.cls > 0.1) && !(r.webVitals?.totalBlockingTimeMs > 200)
+  && (r.opportunities || []).every((o) => ["lcp-element", "transfer-by-type"].includes(o?.id));
+const cleanCheck = (c) => c?.result === "pass" || c?.result === "not-checked";
+/** An empty list the answer itself bears out: path -> { key, borne(body) }. An
+ *  excuse only while `borne` finds, in the same answer, that there was nothing
+ *  to list; an empty list beside something to list still fails.
+ *  - launch-pack: its example is our own site. The list is empty when the site
+ *    has nothing to fix: the launch check ran and none of its checks failed or
+ *    warned, every step that answered found nothing, and a step that did not
+ *    answer is named in notChecked (2026-12-31: a run with no browser, so no
+ *    page-speed step, over a clean site). */
+export const EMPTY_ARRAY_BORNE_OUT = new Map([
+  ["/api/skill/launch-pack", { key: "fixes", borne: (b) => {
+    const steps = Array.isArray(b?.steps) ? b.steps : [], of = (slug) => steps.find((s) => s?.slug === slug);
+    const checks = of("launch-check")?.result?.checks, headers = of("http-headers"), speed = of("page-speed"), meta = of("meta")?.result;
+    const failed = steps.filter((s) => s?.ok !== true).map((s) => s?.slug);
+    return Array.isArray(checks) && checks.length > 0 && checks.every(cleanCheck)
+      && ["high", "medium", "low"].every((k) => b.fixCount?.[k] === 0) && b.fixesPartial?.matched === 0 && b.fixesPartial?.complete === true
+      && failed.every((slug) => (b.notChecked || []).some((n) => n?.check === slug))
+      && (failed.includes("http-headers") || scoredHeadersClean(headers?.result?.security))
+      && (failed.includes("meta") || !!(meta?.title && meta?.description && meta?.canonical))
+      && (failed.includes("page-speed") || speedClean(speed?.result));
+  } }],
+]);
+
 /** Keys whose documented example promises entries but whose live answer is an
  *  empty array. [] when there is nothing to compare or the path is excused.
  *  `excuses` defaults to the CI list above; a run against production passes a
@@ -90,5 +116,7 @@ export const EMPTY_ARRAY_OK = new Map([
  *  hold where the index and the ledger are warm. */
 export function emptyPromisedArrays(path, op, body, excuses = EMPTY_ARRAY_OK) {
   const excused = new Set((excuses.get(path) || "").split(",").filter(Boolean));
+  const own = EMPTY_ARRAY_BORNE_OUT.get(path);
+  if (own?.borne(body)) excused.add(own.key);
   return emptyExampleArrays(op?.responses?.["200"]?.content?.["application/json"]?.example, body, excused);
 }

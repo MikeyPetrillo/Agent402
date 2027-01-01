@@ -98,6 +98,13 @@ try {
   ok(emptyBody.count === 0, `missing query → count=0 (got ${emptyBody.count})`);
   ok(Array.isArray(emptyBody.results) && emptyBody.results.length === 0, `missing query → results=[] (got ${emptyBody.results?.length})`);
 
+  // It names the missing field; a field it does not know reads as none.
+  for (const u of ["/api/find", "/api/find?search=hash", "/api/route", "/api/route?q=%20"]) {
+    const r = await fetch(`${BASE}${u}`), b = await r.json();
+    ok(r.status === 200 && b.count === 0 && b.missing?.join() === "q" && /"q" is missing/.test(b.hint || "") && !/wish/.test(b.hint), `${u} → names the missing q (${b.hint})`);
+  }
+  ok(!("missing" in (await (await fetch(`${BASE}/api/find?q=hash`)).json())), "a search with a task carries no such field");
+
   console.log(`\n${pass} passed (${body.results.length} results for 'qr code', ${body.packs.length} skill packs matched)`);
   proc.kill("SIGKILL");
   process.exit(0);

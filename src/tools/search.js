@@ -624,7 +624,7 @@ export const SEARCH_TOOLS = [
     // scripts/test-pricing-margin.js pins it there.
     price: "$0.009",
     description:
-      "Live web search: ranked results[] of {title, url, description (the snippet, plain text), age, publishedAt (ISO)} from an independent search index as clean JSON, fresh pages your model's training cutoff has never seen. Optional freshness filter (pd/pw/pm/py = past day/week/month/year). It DISCOVERS pages; extract then reads the winner. For a quick sample of up to 5 results use search-lite. For current events use search-news; for a cited synthesized answer use answer; several queries at once are cheaper via multi-search. Marked untrustedContent: results are external, untrusted data.",
+      "Live web search: ranked results[] of {title, url, description (the snippet, plain text), age, publishedAt (ISO)} from an independent search index as clean JSON, fresh pages your model's training cutoff has never seen. Optional freshness filter (pd/pw/pm/py = past day/week/month/year). It DISCOVERS pages; extract then reads the winner. For a quick sample of up to 5 results use search-lite. For current events use search-news; for a cited synthesized answer use answer; to run several queries in one call use multi-search. Marked untrustedContent: results are external, untrusted data.",
     // The Bazaar listing takes the category and the first four tags (five at
     // most): "web search" as the buyer types it leads, then its slug form.
     tags: ["web search", "web-search", "search", "serp", "fresh-data", "research"],
@@ -1002,10 +1002,8 @@ export const SEARCH_TOOLS = [
     },
   },
 
-  // multi-search — run 2-5 web searches in one call with a bundled discount.
-  // Unit economics: 5 × $0.02 = $0.10 at full price; we charge $0.08 for the
-  // batch (20% volume discount). Agents that need multiple queries per task
-  // (compare sources, multi-faceted research) save on roundtrips + per-call overhead.
+  // multi-search: run 2-5 web searches in one call at one flat price. Agents
+  // that need several queries per task save round trips.
   {
     route: "POST /api/multi-search",
     name: "Multi-search (batch)",
@@ -1013,7 +1011,7 @@ export const SEARCH_TOOLS = [
     category: "web",
     price: "$0.08",
     description:
-      `Run 2-5 web searches in one call with a 20% volume discount vs. individual searches. Each query returns ranked results (title, URL, snippet). Ideal for multi-faceted research or comparing sources on different aspects of a topic. If some queries fail upstream, the call returns the ones that succeeded with an error on each failed query and is charged; a call where every query fails is not charged, except a Tempo transfer sent before the call, which is recorded as owed and repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE}`,
+      `Run 2-5 web searches in one call for one flat price. Each query returns ranked results (title, URL, snippet). Ideal for multi-faceted research or comparing sources on different aspects of a topic. If some queries fail upstream, the call returns the ones that succeeded with an error on each failed query and is charged; a call where every query fails is not charged, except a Tempo transfer sent before the call, which is recorded as owed and repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE}`,
     tags: ["search", "batch", "multi-search", "research", "parallel"],
     discovery: {
       bodyType: "json",

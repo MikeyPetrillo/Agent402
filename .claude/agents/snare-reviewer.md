@@ -789,11 +789,62 @@ model.
 Inputs: 200+ spaces, newlines, tabs or tab entities before or inside a scheme; numeric entities
 in every form; duplicated attributes; NBSP and vertical tab in unquoted values; `<a"b=">`,
 `<p ==">`, `</ x=">`; raw-text elements holding a quote or `<!--`; `<![CDATA[`; the same body
-under each content type the check accepts.
+under each content type the check accepts. For words the scanner looks for in the text a person
+sees: a word split across table cells, list items or one letter a line, with the gaps between
+the words at tags of the same kind; an accent on one letter, as a character, a combining mark or
+a reference; `dir=rtl` or right-to-left letters with the words written in reverse; U+202D and
+U+202E.
 Re-attack: never judge such a scanner by reading it. Run every case through a real browser-grade
 parser beside the scanner and fuzz the two against each other; any page the scanner passes in
 which the parser finds a script, an event handler, a redirect or an active link is a finding.
 Normalize first, cut afterwards. A type the scan does not model is refused, not guessed.
+
+### 30. Static analysis that read a different head than the one being judged (re-attack)
+Look for: any gate, report or claim of "the scanner is clean" that rests on the pull request's
+own analysis. Code scanning (CodeQL and the like) analyzes the PR's merge with the base as it
+was when the run started, and reports on a PR only the alerts that PR adds; the default branch
+is analyzed again after the merge, on another head, sometimes with a newer query pack. Found on
+our own main after a release whose PR analysis was clean: nine open alerts on the default
+branch (reflected text, an unvalidated redirect, an attribute rebuilt from a pattern, patterns
+in tests) that no PR had shown. The same split holds for any accepted-list keyed to a package
+and not to an advisory: a newer advisory on the same dependency, in the same version of ours,
+passed as already accepted.
+Inputs: after every merge, read the default branch's own open alert list (not the PR's
+checks), and compare it with the list before the merge; run the package audit against the
+registry as it is now and check that every accepted entry names the advisory ids it covers and
+that no other id is open on that dependency.
+Read closely: `.github/workflows/codeql.yml` (what it analyzes and when),
+`scripts/package-audit-accepted.json`, `scripts/test-package-audit.js`.
+Re-attack: for each release, the default-branch alert list after the merge is the evidence, never
+the PR's. An alert judged unreachable is still fixed in code or dismissed with a written reason:
+left open, it hides the next one. A reason text in a public accepted-list must be true for each
+package it is attached to: read every entry's reason against that package (what it pins, whether
+that version is published, what its own code does), and treat a reason copied across entries
+that does not hold for one of them as a finding.
+
+### 31. An approval that steers the choice but does not bind it (re-attack)
+Look for: any approval, quote, mandate or one-time id that a person gave for ONE way of paying, where
+the retry lets the other side's newest offer decide which way is used. Found by an outside review
+after our own had passed it: a card approval sent back with a retry was only a hint to the offer
+picker, which liked a wallet charge better, so the checks written for the approval sat in a branch
+that never ran and the wallet paid; and a quote stored the kind of payment but nothing compared it,
+so a quoted session deposit could be met by a direct charge of the same amount. An id we never made
+did the same. Our recheck then found three more of the family: a price shown in the quote but not
+stored, so the same deposit bought far fewer calls; a path that pays over something already open and
+never reaches the approval gate, so a used or unknown id passed there; and an id read, awaited on,
+then deleted, so two calls sent together both paid.
+Inputs: between the approval and the retry, the seller adds a second rail, swaps rails, drops the
+approved one, or offers all of them in each order; an unknown, used or expired id; the feature
+switched off while an id is sent; a channel opened meanwhile; two calls with one id, held at the
+same await so that they truly overlap; a unit price raised while the total stays the same.
+Read closely: every place an id from an earlier answer is read, and the picker that runs BEFORE its
+checks. For each field the record stores, find the line that compares it: a stored field nobody
+compares is a finding. For each figure the person is SHOWN, find where it is stored: one shown and
+not stored is a finding, and so is one that decides the cost and is not shown. Between the last read
+of a one-time id and its delete there is no await, or the id is read again.
+Re-attack: the test must count what the wallet signed, not the words of the answer, and each case
+needs a control with the offer unchanged that does pay. Fix it at the choice (the approval picks the
+rail, or nothing is paid), never by adding one more comparison after it.
 
 ### Also ask (cheap to check)
 SSRF through seller example inputs and redirects that re-send a token or signed payment; open

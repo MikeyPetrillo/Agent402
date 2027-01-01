@@ -205,7 +205,8 @@ const listen = (app) => new Promise((res) => { const s = app.listen(0, "127.0.0.
   };
   // The one worker that is not a parser: the router replica builds its own
   // env (the process's, minus its stores) because it runs the index module.
-  const OWN_ENV = { "src/router-pool.js": /\{\s*env:\s*workerEnv\(\)\s*\}/ };
+  // Its env is workerEnv() whole; a heap limit may follow it (ROUTER_WORKER_HEAP_MB).
+  const OWN_ENV = { "src/router-pool.js": /\{\s*env:\s*workerEnv\(\)\s*(\}|,\s*\.\.\.\(heapMb \? \{ resourceLimits:)/ };
   const sites = [];
   for (const dir of ["src", "worker", "services"]) {
     for (const f of walk(join(ROOT, dir))) {

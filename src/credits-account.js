@@ -86,6 +86,7 @@ export const REVEAL_COOKIE = "a402_reveal";
 export const REVEAL_COOKIE_PATH = "/credits";
 export const REVEAL_NONCE_RE = /^[A-Za-z0-9_-]{43}$/;
 import { SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, REVEAL_COOKIE_MS, signInLifeWords, lowBalanceRuleWords, lowBalanceUsd, balanceText } from "./credits-figures.js";
+import { heldCents } from "./held-cents.js";
 const REVEAL_COOKIE_MAX_AGE_S = Math.floor(REVEAL_COOKIE_MS / 1000);
 export { SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS };
 const TOUCH_MS = 60_000;
@@ -230,7 +231,7 @@ export function buildNewKeyEmail({ keyId, accountUrl }) {
 /** Two balances were combined on the page: which key stopped and which one holds the money. */
 export function buildCombinedEmail({ keepId, moveId, movedUsd, balanceUsd, finalUsd = 0, accountUrl }) {
   const subject = "Two of your Agent402 credits balances were combined";
-  const lead = `The balance with key id ${moveId} ($${Number(movedUsd).toFixed(2)}) was combined into the balance with key id ${keepId}, which now holds $${Number(balanceUsd).toFixed(2)}. The key of ${moveId} no longer works; use the key of ${keepId}. Combining costs nothing. ${Number(finalUsd) > 0 ? `$${Number(finalUsd).toFixed(2)} of the balance was bought from a wallet: that part is final and is not refunded on request. A refund of the rest` : "A refund of the unspent balance"} still goes back to the payment methods that paid.`;
+  const lead = `The balance with key id ${moveId} ($${heldCents(movedUsd)}) was combined into the balance with key id ${keepId}, which now holds $${heldCents(balanceUsd)}. The key of ${moveId} no longer works; use the key of ${keepId}. Combining costs nothing. ${Number(finalUsd) > 0 ? `$${heldCents(finalUsd)} of the balance was bought from a wallet: that part is final and is not refunded on request. A refund of the rest` : "A refund of the unspent balance"} still goes back to the payment methods that paid.`;
   const why = "If that was not you, sign in to your balance page and issue a new key, then reply to this email.";
   const html = mailWrap(subject, `${mailP(escapeHtml(lead))}${mailP(mailLink(accountUrl, "Your balance page"))}${mailFine(escapeHtml(why))}`);
   const text = `${subject}\n\n${lead}\n\nYour balance page: ${accountUrl}\n\n${why}\n\nAgent402`;
@@ -1069,8 +1070,8 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
       : r.why === "tax_id" ? `These balances have different tax numbers on record, so they stay separate for tax. ${COMBINE_KEPT}`
         : `These balances were billed in different places, so they stay separate for tax. ${COMBINE_KEPT}`),
     over_cap: (r) => `Together these balances hold $${r.sumUsd.toFixed(2)}, and one balance can hold at most $${r.capUsd.toFixed(2)}. ${COMBINE_KEPT}`,
-    ready: (r) => `$${r.movedUsd.toFixed(2)} will move, and the balance you keep will hold $${r.balanceUsd.toFixed(2)}.`,
-    combined: (r) => `$${r.movedUsd.toFixed(2)} moved. The balance you kept holds $${r.balanceUsd.toFixed(2)}, and the other key no longer works.`,
+    ready: (r) => `$${heldCents(r.movedUsd)} will move, and the balance you keep will hold $${heldCents(r.balanceUsd)}.`,
+    combined: (r) => `$${heldCents(r.movedUsd)} moved. The balance you kept holds $${heldCents(r.balanceUsd)}, and the other key no longer works.`,
   };
   const COMBINE_HTTP = { ready: 200, combined: 200, same: 400, unknown: 404 };
   app.post(`${ACCOUNT_PATH}/combine`, async (req, res, next) => {

@@ -4,7 +4,15 @@
 // (def.quoteRange.minUsd, set in server.js from the tool's own quoteMinUsd or,
 // for a tool that declares none, its list price). A tool whose list price is
 // not its cheapest quote (decide lists its default depth; the quick depth
-// costs less) therefore reads the same floor everywhere. mcp/ ships a
+// costs less) therefore reads the same floor everywhere. The floor is a 402
+// amount, and a 402 can ask an amount no served request pays: tts and tts-hd
+// quote an empty text at their floor and then refuse it. Such a row publishes
+// the quote of its smallest real body beside the floor (fromInputQuoteUsd,
+// server.js), and every printed "from" label reads that figure
+// (leastServedUsdOf), so no page, listing or document prints a price nobody
+// can pay; the machine field fromUsd stays the 402's floor, with
+// fromInputQuoteUsd beside it (scripts/test-price-comparisons.js holds the
+// label to the least quote over every allowed length). mcp/ ships a
 // byte-identical copy (the stdio connector prints the same labels;
 // scripts/test-quoted-from-price.js).
 
@@ -16,10 +24,21 @@ export function fromUsdOf(tool) {
   return Number.isFinite(min) && min > 0 ? min : listUsd(tool);
 }
 
-/** The floor as the catalog prints prices: the list price string itself when
- *  that is the floor, else "$" and the amount with at least three decimals. */
+/** The least a served request pays: the published quote of the row's smallest
+ *  real body when its floor is one no request reaches (fromInputQuoteUsd,
+ *  above the floor and inside the ceiling), else the floor. */
+export function leastServedUsdOf(tool) {
+  const floor = fromUsdOf(tool);
+  const q = Number(tool?.fromInputQuoteUsd);
+  const max = Number(tool?.quoteRange?.maxUsd);
+  return tool?.fromInputQuoteUsd != null && Number.isFinite(q) && q > floor && (!Number.isFinite(max) || q <= max) ? q : floor;
+}
+
+/** The "from" price as the catalog prints prices: the least a served request
+ *  pays, as the list price string itself when that is it, else "$" and the
+ *  amount with at least three decimals. */
 export function fromPriceLabel(tool) {
-  const min = fromUsdOf(tool);
+  const min = leastServedUsdOf(tool);
   if (min === listUsd(tool)) return String(tool?.price ?? "");
   const [whole, frac = ""] = String(Number(min.toFixed(6))).split(".");
   return `$${whole}.${frac.padEnd(3, "0")}`;

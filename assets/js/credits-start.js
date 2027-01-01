@@ -96,7 +96,7 @@
           if (!waits && (j._status !== 409 || j.priceUsd)) { press = null; lost = false; R[j._status === 200 ? "pressSeen" : "pressOver"](asking); }
           if (j._status === 200 && j.shown) {
             try { R.showShown(out, j.shown, slug); } catch (e) { out.textContent = JSON.stringify(j.shown); out.hidden = false; }
-            say(said, (j.chargedUsd != null ? "Done. " + money(j.chargedUsd) + " charged." : "Done.") + (j.balanceUsd != null ? " " + money(j.balanceUsd) + " left." : ""));
+            say(said, (j.chargedUsd != null ? "Done. " + money(j.chargedUsd) + " charged." : "Done.") + (j.balanceUsd != null ? " " + money(Math.floor(Number(j.balanceUsd) * 1e3 + 1e-3) / 1e3) + " left." : ""));
             if (opts.onRun) opts.onRun(j);
             R.reveal(said, out);
             return;

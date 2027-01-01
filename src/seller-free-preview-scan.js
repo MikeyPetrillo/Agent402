@@ -4,6 +4,11 @@
 // over its characters, with indexOf and fixed windows, under a time budget
 // (FREE_PREVIEW_SCAN_BUDGET_MS) measured around the scan. A scan that runs out
 // of budget refuses the page: it never passes one it did not finish reading.
+// The budget counts the time this thread spent running (scanClock, its CPU
+// time), which is the time the scan held the event loop. It does not count
+// time the thread sat off the CPU on a busy host: by the wall clock a scan of
+// a few milliseconds read as over budget whenever the machine was saturated,
+// and a plain page was refused as not a page.
 // (A pattern over a seller's page once held the event loop for 40 seconds, so
 // the check's own timeout could not fire: scripts/test-seller-free-preview.js
 // runs every scanner here against hostile input at the full read cap.)
@@ -29,8 +34,10 @@
 //     control byte other than tab and the two line ends (NUL, escape, the
 //     shift bytes and DEL among them);
 //   - an answer typed as JSON that is neither one document nor one a line;
-//   - a text with a run of more than 64 combining marks, or one that folds to
-//     more than twice its length (free_preview_not_a_page): neither is read;
+//   - a text with a run of more than 64 combining marks, one that folds to
+//     more than twice its length, or one that holds a character that turns
+//     the order of the letters after it (U+202D, U+202E, written out or as a
+//     numeric reference) (free_preview_not_a_page): none of them is read;
 //   - a page that is not plain content (free_preview_active_page), for every
 //     type but JSON. A page may hold only the elements in PLAIN_ELEMENTS and
 //     the attributes in PLAIN_ATTRIBUTES and OWN_ATTRIBUTES (and aria- ones):
@@ -52,11 +59,15 @@
 //     that reads payTo, paymentRequirements, x402Version, paymentRequired or
 //     maxAmountRequired (case, "_" and "-" set aside) that is not false or
 //     null; status, code or statusCode equal to 402; and every key and text
-//     value read as text below. In text, read four ways (the tags dropped and
+//     value read as text below. In text, read five ways (the tags dropped and
 //     replaced by a space, the tags dropped and the text joined, inline tags
-//     dropped and the others replaced by a space, and the raw text with its
-//     tags), HTML entities decoded, compatibility forms folded
-//     and invisible characters removed: "payment required" or "payment is
+//     dropped and the others replaced by a space, the same with the pieces
+//     on either side of such a tag joined where they make one of the words
+//     looked for, and the raw text with its tags), HTML entities decoded,
+//     compatibility forms folded and invisible characters removed, each read
+//     as written and again with accents taken off its Latin letters, and, on
+//     a page that can be shown right to left, with its words in the other
+//     order too: "payment required" or "payment is
 //     required"; pay, send, transfer, deposit, remit or wire followed within 4
 //     words by an amount (a dollar figure, or a number beside an asset name on
 //     either side, joined or apart); send, make or submit followed within 3
@@ -66,6 +77,16 @@ import { isUtf8 } from "node:buffer";
 import { lowerSameLength } from "./text-fold.js";
 
 export const FREE_PREVIEW_SCAN_BUDGET_MS = 50;
+
+/**
+ * The clock the scan budget reads, in milliseconds: this thread's CPU time,
+ * so the budget measures the scan's own work whatever else the host runs. A
+ * runtime without the reading falls back to the wall clock, which can only
+ * refuse more.
+ */
+export const scanClock = typeof process.threadCpuUsage === "function"
+  ? () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; }
+  : () => performance.now();
 
 /** The asset names an amount may stand beside. */
 export const ASSET_WORDS = Object.freeze(["usdc", "usdt", "usd", "usdce", "dai", "eth", "weth", "sol", "btc", "sat", "sats", "xlm", "algo", "pathusd", "bnb", "pol", "matic", "avax", "celo", "mon", "xrp", "eurc"]);
@@ -118,7 +139,7 @@ const ACTIVE_SCHEMES = Object.freeze(["javascript:", "vbscript:", "data:"]);
 const NAMED_ENTITIES = Object.freeze({ amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", ensp: " ", emsp: " ", thinsp: " ", dollar: "$", num: "#", period: ".", comma: ",", colon: ":", semi: ";", hyphen: "-", dash: "-", lowbar: "_", sol: "/", equals: "=", lpar: "(", rpar: ")", tab: " ", newline: " ", shy: "", zwnj: "", zwj: "", copy: "\u00a9", reg: "\u00ae", trade: "\u2122", mdash: "\u2014", ndash: "\u2013", hellip: "\u2026", lsquo: "\u2018", rsquo: "\u2019", ldquo: "\u201c", rdquo: "\u201d", bull: "\u2022", middot: "\u00b7", deg: "\u00b0", times: "\u00d7", euro: "\u20ac", pound: "\u00a3", yen: "\u00a5", cent: "\u00a2", sect: "\u00a7", para: "\u00b6", laquo: "\u00ab", raquo: "\u00bb", larr: "\u2190", rarr: "\u2192", uarr: "\u2191", darr: "\u2193", check: "\u2713" });
 
 /** Named entities a browser decodes without their ";". */
-const LEGACY_ENTITIES = Object.freeze(["nbsp", "amp", "quot", "shy", "lt", "gt", "copy", "reg", "cent", "deg", "laquo", "raquo", "middot", "para", "pound", "sect", "times", "yen"]);
+const LEGACY_ENTITIES = ["nbsp", "amp", "quot", "shy", "lt", "gt", "copy", "reg", "cent", "deg", "laquo", "raquo", "middot", "para", "pound", "sect", "times", "yen"]; // and the Latin letters, added below
 /**
  * THE ONLY NAMED REFERENCES A PAGE MAY HOLD. A browser knows over two thousand
  * names, some for characters that print nothing, and a name this scan does not
@@ -128,6 +149,10 @@ const LEGACY_ENTITIES = Object.freeze(["nbsp", "amp", "quot", "shy", "lt", "gt",
  */
 const PLAIN_ENTITIES = new Set(["amp", "lt", "gt", "quot", "apos", "nbsp", "copy", "reg", "trade", "mdash", "ndash", "hellip", "lsquo", "rsquo", "ldquo", "rdquo", "bull", "middot", "deg", "times", "euro", "pound", "yen", "cent", "sect", "para", "laquo", "raquo", "larr", "rarr", "uarr", "darr", "check"]);
 /** Every name a browser decodes without its ";" (the HTML standard's list), by first letter. */
+/** The accented Latin letters by name, in the order of their code points from U+00C0 (the two signs among them, at U+00D7 and U+00F7, left out). */
+const LATIN_LETTER_NAMES = Object.freeze("Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml - Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml - oslash ugrave uacute ucirc uuml yacute thorn yuml".split(" "));
+const LATIN_LETTERS = Object.freeze(Object.fromEntries(LATIN_LETTER_NAMES.map((n, k) => [n, String.fromCharCode(0xc0 + k)]).filter(([n]) => n !== "-")));
+for (const n of Object.keys(LATIN_LETTERS)) { PLAIN_ENTITIES.add(n); LEGACY_ENTITIES.push(n); }
 const NO_SEMICOLON_NAMES = (() => {
   const by = {};
   for (const n of "AElig AMP Aacute Acirc Agrave Aring Atilde Auml COPY Ccedil ETH Eacute Ecirc Egrave Euml GT Iacute Icirc Igrave Iuml LT Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml QUOT REG THORN Uacute Ucirc Ugrave Uuml Yacute aacute acirc acute aelig agrave amp aring atilde auml brvbar ccedil cedil cent copy curren deg divide eacute ecirc egrave eth euml frac12 frac14 frac34 gt iacute icirc iexcl igrave iquest iuml laquo lt macr micro middot nbsp not ntilde oacute ocirc ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy sup1 sup2 sup3 szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml".split(" ")) (by[n[0]] ||= []).push(n);
@@ -175,8 +200,22 @@ const isLower = (c) => c >= 97 && c <= 122;
 const isUpper = (c) => c >= 65 && c <= 90;
 const isLetter = (c) => isLower(c) || isUpper(c);
 const isSpace = (c) => c === 32 || (c >= 9 && c <= 13) || c === 160;
-/** Characters that print nothing and can split a word: soft hyphen, zero-width and direction marks and isolates, word joiner, byte-order mark. */
-const isInvisible = (c) => c === 0xad || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x2069) || c === 0xfeff || c === 0x34f || c === 0x61c || c === 0x180e;
+/**
+ * Characters that print nothing and can split a word: soft hyphen, zero-width and direction marks and isolates, word
+ * joiner, byte-order mark, variation selectors, the Mongolian and Khmer ones of the kind, and the fillers.
+ */
+const isInvisible = (c) => c === 0xad || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x2069) || c === 0xfeff || c === 0x34f || c === 0x61c
+  || (c >= 0x180b && c <= 0x180f) || (c >= 0xfe00 && c <= 0xfe0f) || c === 0x115f || c === 0x1160 || c === 0x3164 || c === 0xffa0 || c === 0x17b4 || c === 0x17b5;
+/** The same beyond the first plane: tag characters (U+E0000 to U+E007F) and the further variation selectors (U+E0100 to U+E01EF). */
+const isInvisibleAstral = (cp) => (cp >= 0xe0000 && cp <= 0xe007f) || (cp >= 0xe0100 && cp <= 0xe01ef);
+/** How many code units of invisible character start at `i`: 0, 1, or 2 for a pair beyond the first plane. */
+function invisibleAt(s, i) {
+  const c = s.charCodeAt(i);
+  if (isInvisible(c)) return 1;
+  if (c !== 0xdb40) return 0;
+  const d = s.charCodeAt(i + 1);
+  return (d >= 0xdc00 && d <= 0xdc7f) || (d >= 0xdd00 && d <= 0xddef) ? 2 : 0;
+}
 
 // Folding (NFKC) sorts each run of combining marks, and the sort costs the
 // square of the run: 32,000 marks in one text held the loop for a second or
@@ -266,12 +305,13 @@ export function foldCompatibility(text, tick = NO_TICK) {
   close(n);
   const s = anyFolded ? pieces.join("") : text;
   const parts = [];
-  let from = 0;
+  let from = 0, changed = false;
   for (let i = 0; i < s.length; i++) {
     tick();
-    if (isInvisible(s.charCodeAt(i))) { if (i > from) parts.push(s.slice(from, i)); from = i + 1; }
+    const gone = invisibleAt(s, i);
+    if (gone) { if (i > from) parts.push(s.slice(from, i)); from = i + gone; i += gone - 1; changed = true; }
   }
-  if (from === 0) return s;
+  if (!changed) return s;
   parts.push(s.slice(from));
   return parts.join("");
 }
@@ -290,7 +330,7 @@ export function decodeEntities(s, tick = NO_TICK) {
     let ch = null;
     if (end < 0) {
       // No ";": a browser still decodes these few names. (Numeric ones without ";" are linkEntities' to read.)
-      for (const legacy of LEGACY_ENTITIES) if (s.startsWith(legacy, i + 1)) { ch = NAMED_ENTITIES[legacy]; end = i + legacy.length; break; }
+      for (const legacy of LEGACY_ENTITIES) if (s.startsWith(legacy, i + 1)) { ch = LATIN_LETTERS[legacy] ?? NAMED_ENTITIES[legacy]; end = i + legacy.length; break; }
       if (ch === null) continue;
       parts.push(s.slice(from, i), ch);
       from = end + 1;
@@ -303,8 +343,9 @@ export function decodeEntities(s, tick = NO_TICK) {
       const digits = name.slice(hex ? 2 : 1);
       let code = 0, good = digits.length > 0 && digits.length <= 7;
       for (let k = 0; good && k < digits.length; k++) { const v = parseInt(digits[k], hex ? 16 : 10); if (Number.isNaN(v)) good = false; else code = code * (hex ? 16 : 10) + v; }
-      if (good && code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)) ch = code < 32 || code === 160 ? " " : isInvisible(code) ? "" : String.fromCodePoint(code);
-    } else if (Object.hasOwn(NAMED_ENTITIES, name)) ch = NAMED_ENTITIES[name];
+      if (good && code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)) ch = code < 32 || code === 160 ? " " : isInvisible(code) || isInvisibleAstral(code) ? "" : String.fromCodePoint(code);
+    } else if (Object.hasOwn(LATIN_LETTERS, name)) ch = LATIN_LETTERS[name];
+    else if (Object.hasOwn(NAMED_ENTITIES, name)) ch = NAMED_ENTITIES[name];
     else if (Object.hasOwn(NAMED_ENTITIES, name.toLowerCase())) ch = NAMED_ENTITIES[name.toLowerCase()];
     if (ch === null) continue;
     parts.push(s.slice(from, i), ch);
@@ -372,9 +413,8 @@ export function isAddressWord(w) {
   return d && u && l;
 }
 
-/** True when plain text asks for payment. One pass over its words, with fixed windows. */
-function wordsAskPayment(text, tick) {
-  const words = wordsOf(text, tick);
+/** True when a list of words asks for payment. One pass over them, with fixed windows. */
+function wordListAsksPayment(words, tick) {
   const low = new Array(words.length);
   for (let i = 0; i < words.length; i++) { tick(); low[i] = words[i].length <= 44 ? words[i].toLowerCase() : ""; }
   let lastAmount = -1000, lastAddress = -1000;
@@ -390,6 +430,55 @@ function wordsAskPayment(text, tick) {
   return false;
 }
 
+/**
+ * True when plain text asks for payment: its words in the order written and, for a page that can be shown right to left
+ * (`rtl`), in the other order too, since such a page can show its words in the reverse of the order they are written in.
+ */
+function wordsAsk(words, rtl, tick) {
+  if (wordListAsksPayment(words, tick)) return true;
+  return rtl && words.length > 1 && wordListAsksPayment(words.slice().reverse(), tick);
+}
+
+/**
+ * The accented Latin letters that are a plain letter under marks (U+00C0 to U+024F and U+1E00 to U+1EFF), each with
+ * its plain letter. Asked of the normalizer once, when this file loads; nothing is added later.
+ */
+const BARE_LETTERS = (() => {
+  const m = new Map();
+  for (const [from, to] of [[0xc0, 0x24f], [0x1e00, 0x1eff]]) {
+    for (let cp = from; cp <= to; cp++) {
+      const d = String.fromCharCode(cp).normalize("NFD");
+      if (d.length < 2 || !isLetter(d.charCodeAt(0))) continue;
+      let marks = true;
+      for (let k = 1; k < d.length; k++) { const c = d.charCodeAt(k); if (!(c >= 0x300 && c <= 0x36f)) { marks = false; break; } }
+      if (marks) m.set(cp, d[0]);
+    }
+  }
+  return m;
+})();
+/**
+ * Text with the accents taken off its Latin letters: a letter written with an accent reads as the plain letter, and a
+ * combining accent (U+0300 to U+036F) is dropped. A reader takes an accented letter for its plain one, and the words
+ * looked for are plain, so a text is read both as written and this way. One pass; the text itself when it holds none.
+ */
+function withoutAccents(s, tick) {
+  let parts = null, from = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0xc0) continue; // plain text costs one look a character
+    tick();
+    const bare = c >= 0x300 && c <= 0x36f ? "" : BARE_LETTERS.get(c);
+    if (bare === undefined) continue;
+    parts ??= [];
+    if (i > from) parts.push(s.slice(from, i));
+    if (bare) parts.push(bare);
+    from = i + 1;
+  }
+  if (parts === null) return s;
+  parts.push(s.slice(from));
+  return parts.join("");
+}
+
 /** True when the raw text names a payment field. One indexOf a name over the lower-cased text. */
 function namesPaymentField(low) {
   for (const m of RAW_MARKERS) if (low.indexOf(m) >= 0) return true;
@@ -402,10 +491,197 @@ function namesPaymentField(low) {
  * entity was decoded (a full-width letter written as an entity is a plain
  * letter to a reader only after both), its words read.
  */
-function textAsksPayment(text, tick) {
-  const flat = folded(text, tick), decoded = decodeEntities(linkEntities(flat, tick), tick);
-  return wordsAskPayment(decoded === flat ? flat : folded(decoded, tick), tick);
+function textAsksPayment(text, tick, rtl = false) {
+  const read = readable(text, tick);
+  if (wordsAsk(wordsOf(read, tick), rtl, tick)) return true;
+  const bare = withoutAccents(read, tick);
+  return bare !== read && wordsAsk(wordsOf(bare, tick), rtl, tick);
 }
+/** A text as its words are read: folded, entities decoded, and folded again when one was. */
+function readable(text, tick) {
+  const flat = folded(text, tick), decoded = decodeEntities(linkEntities(flat, tick), tick);
+  return decoded === flat ? flat : folded(decoded, tick);
+}
+
+/** The words a split word is put back together to: every whole word the readings above look for. None is longer than LINK_WORD_MAX. */
+const LINK_WORDS = new Set([...PAY_VERBS, ...PAYMENT_VERBS, "payment", "is", "required", ...ASSET_WORDS]);
+const LINK_WORD_MAX = 8;
+/** The longest number and the longest number joined to an asset name that are read (isNumberWord, isJoinedAmount). */
+const LINK_NUMBER_MAX = 24, LINK_AMOUNT_MAX = 30;
+/** How many characters of a word are neither a digit nor ".". */
+function lettersIn(w) { let n = 0; for (let i = 0; i < w.length; i++) { const c = w.charCodeAt(i); if (!isDigit(c) && c !== 46) n++; } return n; }
+const isWordCode = (c) => isDigit(c) || isLetter(c) || c === 36;
+/**
+ * A FIFTH READING, for words split across elements that are no inline ones. A browser leaves a gap at such a tag, but
+ * the gap can be small or a line break: "p" and "ay" in two table cells side by side, or one letter a line, still read
+ * as the word. So `blocks` (the text between such tags, inline tags dropped) is read with the pieces on either side of
+ * a tag joined wherever they touch it and together make one of LINK_WORDS, a number, an amount or a 0x address, or left apart, in EVERY such
+ * way at once (joinedWordsAsk): "sat", "s", "end" holds "sats" and "send", and one choice would hide the other. A piece
+ * that is empty or only white space stands between nothing. Each word is looked at with a fixed
+ * number of characters after it, so this costs the text once.
+ */
+function linkedAsksPayment(blocks, tick, rtl) {
+  const words = [], glued = [], numbered = []; // numbered: 1 when a word carries on the number before it, 2 when a "." stands between
+  let tight = false, any = false; // does the last piece end on a word character, with no gap after it
+  let open = 0; // does it end on a number (1), or on a number and its "." (2)
+  for (const block of blocks) {
+    tick();
+    if (block === "") continue;
+    // Most pieces are plain ASCII with no reference in them, and read as they are.
+    let ascii = true, blank = true;
+    for (let k = 0; k < block.length; k++) { const c = block.charCodeAt(k); if (c >= 128 || c === 38) { ascii = false; break; } }
+    const t = ascii ? block : withoutAccents(readable(block, tick), tick);
+    for (let k = 0; k < t.length; k++) { if (!isSpace(t.charCodeAt(k))) { blank = false; break; } }
+    if (blank) continue;
+    if (t === ".") { tight = false; open = open === 1 ? 2 : 0; continue; } // the "." of a number, on its own
+    const ws = wordsOf(t, tick);
+    const dotted = t.charCodeAt(0) === 46, starts = isDigit(t.charCodeAt(dotted ? 1 : 0));
+    const carries = open === 0 || !starts || (open === 2 && dotted) ? 0 : open === 2 || dotted ? 2 : 1;
+    for (let k = 0; k < ws.length; k++) { const g = k === 0 && tight && isWordCode(t.charCodeAt(0)); if (g || (k === 0 && carries)) any = true; words.push(ws[k]); glued.push(g); numbered.push(k === 0 ? carries : 0); }
+    const last = t.charCodeAt(t.length - 1);
+    tight = isWordCode(last);
+    open = ws.length === 0 || !isNumberWord(ws[ws.length - 1]) ? 0 : isDigit(last) ? 1 : last === 46 && isDigit(t.charCodeAt(t.length - 2)) ? 2 : 0;
+  }
+  if (!any) return false; // no two pieces touch: the reading with a space at each such tag has read these words
+  const low = new Array(words.length), joins = []; // joins: [first word, the word after the last, the joined word]
+  for (let i = 0; i < words.length; i++) { tick(); low[i] = words[i].length <= 44 ? words[i].toLowerCase() : ""; }
+  for (let i = 0; i < words.length; i++) {
+    tick();
+    let acc = low[i], letters = lettersIn(acc);
+    if (acc === "" || letters >= LINK_WORD_MAX) continue;
+    for (let j = i + 1; j < words.length && glued[j]; j++) {
+      tick();
+      const more = low[j], digitNext = isDigit(more.charCodeAt(0));
+      if (more === "" || (letters === 0 && isNumberWord(more))) break; // digits after digits: numberJoins
+      const ends = letters > 0 && digitNext; // nothing looked for goes on after letters and then a digit
+      letters += lettersIn(more);
+      if (letters > LINK_WORD_MAX || acc.length + more.length > LINK_AMOUNT_MAX) break;
+      acc += more;
+      if (LINK_WORDS.has(acc) || isJoinedAmount(acc)) joins.push([i, j + 1, acc]);
+      if (ends) break;
+    }
+  }
+  numberJoins(low, numbered, joins, tick);
+  addressJoins(low, glued, joins, tick);
+  if (joinedWordsAsk(words, low, joins, tick)) return true;
+  if (!rtl) return false;
+  // The other order: the same words and joins, counted from the end.
+  const n = words.length;
+  return joinedWordsAsk(words.slice().reverse(), low.slice().reverse(), joins.map(([from, to, w]) => [n - to, n - from, w]), tick);
+}
+/**
+ * The joins of a number split over pieces ("1", "0", ".", "5"): from each of its pieces to where its digits end, and to
+ * the end of every amount its last piece starts ("0usdc", or "0", "us", "dc"). One pass from the last word to the first;
+ * a word starts few amounts, since an asset name starts few others.
+ */
+function numberJoins(low, numbered, joins, tick) {
+  const amounts = new Map(); // the amounts that start with a digit at a word: [the word after the last, characters, dots]
+  const add = (i, end, w) => { if (!isDigit(w.charCodeAt(0)) || !isJoinedAmount(w)) return; if (!amounts.has(i)) amounts.set(i, []); amounts.get(i).push([end, w.length, w.includes(".") ? 1 : 0]); };
+  for (let i = 0; i < low.length; i++) { tick(); add(i, i + 1, low[i]); }
+  for (const [from, to, w] of joins) { tick(); add(from, to, w); }
+  let run = null; // the number that starts at the word after this one: [the word after its last, characters, dots]
+  for (let i = low.length - 1; i >= 0; i--) {
+    tick();
+    if (!isNumberWord(low[i])) { run = null; continue; }
+    const size = low[i].length, dots = low[i].includes(".") ? 1 : 0, link = i + 1 < low.length ? numbered[i + 1] : 0, dot = link === 2 ? 1 : 0;
+    let mine = [i + 1, size, dots];
+    if (link) {
+      if (run && run[1] + size + dot <= LINK_NUMBER_MAX && run[2] + dots + dot <= 1) { mine = [run[0], run[1] + size + dot, run[2] + dots + dot]; joins.push([i, run[0], "1"]); }
+      for (const [end, length, had] of amounts.get(i + 1) || []) {
+        if (length + size + dot > LINK_AMOUNT_MAX || had + dots + dot > 1) continue;
+        joins.push([i, end, "1usd"]);
+        if (!amounts.has(i)) amounts.set(i, []);
+        if (!amounts.get(i).some((a) => a[0] === end)) amounts.get(i).push([end, length + size + dot, had + dots + dot]);
+      }
+    }
+    run = mine;
+  }
+}
+/** The joins of an address that starts "0x" and is split over pieces that touch. Nothing but hex goes on, so a piece is looked at for few starts. */
+function addressJoins(low, glued, joins, tick) {
+  for (let i = 0; i < low.length; i++) {
+    tick();
+    if (low[i].charCodeAt(0) !== 48 || low[i].length >= 42) continue;
+    let acc = low[i];
+    for (let j = i + 1; j < low.length && glued[j] && low[j] !== "" && acc.length + low[j].length <= 42; j++) {
+      tick();
+      acc += low[j];
+      if (acc.charCodeAt(1) !== 120 || low[j].lastIndexOf("x") > (j === i + 1 && low[i].length === 1 ? 0 : -1)) break;
+      if (isAddressWord(acc)) joins.push([i, j + 1, acc]);
+    }
+  }
+}
+const NEVER = 1e6;
+/**
+ * wordListAsksPayment asked of every list these words make when each of `joins` is taken or left. One pass from the
+ * last word to the first: for each place it keeps how few words on the nearest amount, address and "payment" start,
+ * whichever joins are taken on the way, which is all the fixed windows ask. A word starts a fixed number of joins at most,
+ * so the pass costs the words a fixed number of steps each, whatever the number of ways to join them.
+ */
+function joinedWordsAsk(words, low, joins, tick) {
+  const n = words.length;
+  const at = new Int32Array(n + 1).fill(-1), next = new Int32Array(joins.length); // the joins that start at a word
+  for (let k = 0; k < joins.length; k++) { next[k] = at[joins[k][0]]; at[joins[k][0]] = k; }
+  // Words from a place to where the nearest one starts; `required` and `isRequired`: whether those words can start there.
+  const amount = new Int32Array(n + 2).fill(NEVER), address = new Int32Array(n + 2).fill(NEVER), payment = new Int32Array(n + 2).fill(NEVER);
+  const required = new Uint8Array(n + 2), isRequired = new Uint8Array(n + 2);
+  let found = false, toAmount = NEVER, toAddress = NEVER, toPayment = NEVER, amountToAddress = NEVER;
+  const assetEnds = (i, then) => { // every way an asset name starts at word i
+    if (i >= n) return;
+    if (ASSETS.has(low[i])) then(i + 1);
+    for (let k = at[i]; k >= 0; k = next[k]) { tick(); if (ASSETS.has(joins[k][2])) then(joins[k][1]); }
+  };
+  const amountOf = (count, end) => { toAmount = 0; amountToAddress = Math.min(amountToAddress, count + address[end]); };
+  const two = (end) => amountOf(2, end);
+  const read = (i, w, end) => {
+    if (w === "payment") { toPayment = 0; if (required[end] || isRequired[end]) found = true; }
+    if (w === "required") required[i] = 1;
+    if (w === "is" && required[end]) isRequired[i] = 1;
+    if (w.length === 42 && isAddressWord(w)) { toAddress = 0; if (1 + amount[end] <= 30) found = true; }
+    if (PAY_VERBS.has(w) && amount[end] <= 3) found = true;
+    if (PAYMENT_VERBS.has(w) && payment[end] <= 2) found = true;
+    // The shapes of amountAt, with the second word read every way it can be.
+    if (w.charCodeAt(0) === 36) { if (w.length > 1) { if (isNumberWord(w.slice(1))) amountOf(1, end); } else if (isNumberWord(low[end] || "")) amountOf(2, end + 1); }
+    else if (isNumberWord(w)) assetEnds(end, two);
+    else if (ASSETS.has(w)) { if (isNumberWord(low[end] || "")) amountOf(2, end + 1); }
+    else if (isJoinedAmount(w)) amountOf(1, end);
+    toAmount = Math.min(toAmount, 1 + amount[end]);
+    toAddress = Math.min(toAddress, 1 + address[end]);
+    toPayment = Math.min(toPayment, 1 + payment[end]);
+  };
+  for (let i = n - 1; i >= 0; i--) {
+    tick();
+    toAmount = toAddress = toPayment = amountToAddress = NEVER;
+    read(i, low[i], i + 1);
+    for (let k = at[i]; k >= 0; k = next[k]) { tick(); read(i, joins[k][2], joins[k][1]); }
+    if (isAddressWord(words[i])) { toAddress = 0; if (1 + amount[i + 1] <= 30) return true; }
+    if (found || amountToAddress <= 30) return true;
+    amount[i] = toAmount; address[i] = toAddress; payment[i] = toPayment;
+  }
+  return false;
+}
+
+/**
+ * True when a text can be shown right to left: it holds a letter of a script written that way (Hebrew, Arabic and the
+ * others from U+0590 to U+08FF, their presentation forms, and those beyond the first plane) or a mark that sets that
+ * direction (U+200F, U+202B, U+2067, U+2068). Around such text a browser can show words in the reverse of their order.
+ */
+function holdsRightToLeft(s) {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x590) continue; // plain text costs one look a character
+    if (c <= 0x8ff || c === 0x200f || c === 0x202b || c === 0x2067 || c === 0x2068 || (c >= 0xfb1d && c <= 0xfdff) || (c >= 0xfe70 && c <= 0xfefc) || c === 0xd802 || c === 0xd803 || c === 0xd83a || c === 0xd83b) return true;
+  }
+  return false;
+}
+/** True when a text holds a character that turns the order of the letters after it (U+202D or U+202E), written out or as a numeric reference. */
+function holdsOrderOverride(s, tick) {
+  const t = s.indexOf("&#") >= 0 ? linkEntities(s, tick) : s;
+  return t.indexOf("\u202d") >= 0 || t.indexOf("\u202e") >= 0;
+}
+
+/** True when lower-cased JSON text holds the escape of U+202D or U+202E. */
+const holdsOrderEscape = (low) => low.indexOf("\\u202d") >= 0 || low.indexOf("\\u202e") >= 0;
 
 /** A key as it reads with case, "_" and "-" set aside (keys over 60 characters read as ""). */
 function plainKey(k) {
@@ -478,8 +754,23 @@ function jsonLines(text, tick) {
 const isTagSpace = (c) => c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
 /** Elements that stand inside a line of text: a word may run through their tags. */
 const INLINE_ELEMENTS = new Set(["a", "b", "i", "u", "s", "em", "strong", "small", "sub", "sup", "code", "kbd", "samp", "q", "cite", "abbr", "time", "span"]);
-const TABLE_OPENERS = new Set(["table", "thead", "tbody", "tfoot", "tr", "colgroup", "col"]);
-const TABLE_CLOSERS = new Set(["td", "th", "tr", "thead", "tbody", "tfoot", "caption", "colgroup"]);
+/** Tags a browser leaves no gap at, though they are no inline elements: they add nothing where they stand. */
+const NO_GAP_ELEMENTS = new Set(["img", "meta", "title", "html", "head", "body"]);
+const VOID_ELEMENTS = new Set(["meta", "br", "hr", "col", "img"]);
+const TABLE_NAMES = new Set(["table", "caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "td", "th"]);
+/** The parts of a table that hold no text of their own: text or another element there is moved out by a browser, before the table. */
+const TABLE_STRUCTURE = new Set(["table", "colgroup", "thead", "tbody", "tfoot", "tr"]);
+const ROW_GROUPS = new Set(["table", "thead", "tbody", "tfoot"]);
+const ROW_HOLDERS = new Set(["tr", "table", "thead", "tbody", "tfoot"]);
+/** Elements a closing tag does not reach past, as a browser's scope has it. */
+const SCOPE_ENDS = new Set(["table", "td", "th", "caption"]);
+const LIST_SCOPE_ENDS = new Set(["table", "td", "th", "caption", "ul", "ol"]);
+const TABLE_ONLY = new Set(["table"]);
+const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+/** Elements whose opening tag ends an open paragraph. */
+const ENDS_PARAGRAPH = new Set(["p", "div", "ul", "ol", "dl", "pre", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "section", "article", "header", "footer", "main", "nav", "aside", "figure", "figcaption", "table", "li", "dd", "dt"]);
+/** A page of plain content does not nest deeper; the bound also keeps every look down the open elements short. */
+const OPEN_ELEMENTS_MAX = 256;
 const HIDING = new Set(["title", "textarea", "xmp", "noscript", "noembed", "noframes", "plaintext", "style"]);
 function linkEntities(s, tick) {
   let out = "", from = 0;
@@ -502,7 +793,7 @@ function linkValue(raw, tick) {
 }
 
 /**
- * One pass over a page's text. Answers `{ active, spaced, joined }`: `active`
+ * One pass over a page's text. Answers `{ active, spaced, joined, mixed, blocks, rtl }`: `active`
  * names the first thing found that a plain page does not hold (else null),
  * `spaced` is the text with every tag replaced by a space and `joined` with
  * every tag dropped, so words split by tags are read both ways.
@@ -511,26 +802,90 @@ function linkValue(raw, tick) {
  * optional "=", a value in double quotes, single quotes or bare). A ">" inside
  * a quoted value does not end the tag. A "<" starts a tag only before a
  * letter, "/", "!" or "?"; otherwise it is text. `mixed` is a third reading
- * of the text, with inline tags dropped and every other tag a space. Each
- * character is visited once.
+ * of the text, with inline tags dropped and every other tag a space, `blocks`
+ * the same text as the pieces between those other tags (linkedAsksPayment),
+ * and `rtl` whether an element sets a direction other than left to right.
+ * Each character is visited once.
  */
 function readMarkup(s, tick) {
   const pieces = [];
   const n = s.length;
   const mixed = [];
-  let i = 0, from = 0, hiding = false, hidingName = null, foreign = false, tableEdge = false, bangEnd = -2, plainEnd = -2;
+  // The text between tags that are no inline ones (see linkedAsksPayment), and whether any element sets a direction other than left to right.
+  const blocks = [];
+  let block = [], rtl = false;
+  // The elements still open, as a browser keeps them (see `place`), the table names among them, and where each open table stands.
+  const open = [], tableOpen = [], stages = [];
+  let i = 0, from = 0, hiding = false, hidingName = null, foreign = false, bangEnd = -2, plainEnd = -2;
+  const pop = () => { const x = open.pop(); if (TABLE_NAMES.has(x)) tableOpen.pop(); if (x === "table") stages.pop(); };
+  const popTo = (k) => { while (open.length > k) pop(); };
+  const popUntil = (set) => { while (open.length && !set.has(open[open.length - 1])) pop(); };
+  const find = (name, ends) => { for (let k = open.length - 1; k >= 0; k--) { if (open[k] === name) return k; if (ends.has(open[k])) return -1; } return -1; };
+  const inStructure = () => tableOpen.length > 0 && TABLE_STRUCTURE.has(tableOpen[tableOpen.length - 1]);
+  // A table shows its caption first, its head next and its foot last wherever they are written, so each must be written
+  // where it is shown: `stage` is 0 in a new table, 1 after a caption, columns or a head, 2 after rows, 3 after a foot.
+  const stage = (most, next) => { const k = stages.length - 1; if (stages[k] > most) return false; stages[k] = next; return true; };
+  /**
+   * Keeps `open` as a browser would after this tag, for the plain elements only. Answers what makes the tag not plain,
+   * or null. Refused, since a browser leaves no gap there or moves what follows: a closing tag with nothing of its name
+   * open (or open only past a table cell, a list, or an element that is no inline one), a part of a table outside a
+   * table, anything but the table's own tags between its cells, and a caption, head or foot out of its place.
+   */
+  const place = (name, closing) => {
+    if (name === "html" || name === "head" || name === "body" || name === "title") return inStructure() ? "loose inside a table" : null;
+    if (closing) {
+      if (VOID_ELEMENTS.has(name)) return "a closing tag with nothing open";
+      let k;
+      if (INLINE_ELEMENTS.has(name)) { k = open.length - 1; while (k >= 0 && open[k] !== name && INLINE_ELEMENTS.has(open[k])) k--; if (k >= 0 && open[k] !== name) k = -1; }
+      else if (HEADINGS.has(name)) { k = open.length - 1; while (k >= 0 && !HEADINGS.has(open[k]) && !SCOPE_ENDS.has(open[k])) k--; if (k >= 0 && open[k] !== name) k = -1; }
+      else k = find(name, TABLE_NAMES.has(name) ? TABLE_ONLY : name === "li" ? LIST_SCOPE_ENDS : SCOPE_ENDS);
+      // A closing p with no paragraph open is the one stray closing tag a browser does not drop: it puts an empty
+      // paragraph there, so the gap this reading leaves at it is a gap in the page too.
+      if (k < 0) return name === "p" && !inStructure() ? null : "a closing tag with nothing open";
+      popTo(k);
+      return null;
+    }
+    if (TABLE_NAMES.has(name) && name !== "table") {
+      if (tableOpen.length === 0) return "a part of a table outside a table";
+      if (name === "caption") { popUntil(TABLE_ONLY); if (!stage(0, 1)) return "a caption out of its place"; }
+      else if (name === "colgroup") { popUntil(TABLE_ONLY); if (!stage(1, 1)) return "columns out of their place"; }
+      else if (name === "col") { while (open[open.length - 1] !== "colgroup" && open[open.length - 1] !== "table") pop(); if (open[open.length - 1] === "table" && !stage(1, 1)) return "columns out of their place"; }
+      else if (name === "thead") { popUntil(TABLE_ONLY); if (!stage(1, 1)) return "a table head out of its place"; }
+      else if (name === "tbody") { popUntil(TABLE_ONLY); if (!stage(2, 2)) return "rows after a table foot"; }
+      else if (name === "tfoot") { popUntil(TABLE_ONLY); if (!stage(2, 3)) return "a second table foot"; }
+      else if (name === "tr") { popUntil(ROW_GROUPS); if (open[open.length - 1] === "table" && !stage(2, 2)) return "rows after a table foot"; }
+      else { popUntil(ROW_HOLDERS); if (open[open.length - 1] === "table" && !stage(2, 2)) return "rows after a table foot"; }
+    } else {
+      if (inStructure()) return "loose inside a table";
+      if (name === "li" || name === "dd" || name === "dt") {
+        for (let k = open.length - 1; k >= 0; k--) {
+          const x = open[k];
+          if (name === "li" ? x === "li" : x === "dd" || x === "dt") { popTo(k); break; }
+          if (!(INLINE_ELEMENTS.has(x) || x === "div" || x === "p")) break;
+        }
+      }
+      if (ENDS_PARAGRAPH.has(name)) { const k = find("p", SCOPE_ENDS); if (k >= 0) popTo(k); }
+      if (HEADINGS.has(name) && HEADINGS.has(open[open.length - 1])) pop();
+    }
+    if (VOID_ELEMENTS.has(name)) return null;
+    if (open.length >= OPEN_ELEMENTS_MAX) return "elements nested too deep";
+    open.push(name);
+    if (TABLE_NAMES.has(name)) tableOpen.push(name);
+    if (name === "table") stages.push(0);
+    return null;
+  };
   // The text up to `to` is kept. Answers what makes it not plain, or null: a named reference that is not a plain one, or
   // text standing loose inside a table (after a tag text cannot follow there), which a browser shows before the table.
   const flush = (to) => {
     if (to <= from) return null;
     const piece = s.slice(from, to);
     if (holdsOtherEntity(piece, false, tick)) return "a named reference that is not plain";
-    if (tableEdge) for (let k = 0; k < piece.length; k++) if (!isTagSpace(piece.charCodeAt(k))) return "text loose inside a table";
+    if (inStructure()) for (let k = 0; k < piece.length; k++) if (!isTagSpace(piece.charCodeAt(k))) return "text loose inside a table";
     pieces.push(piece);
-    mixed.push(piece);
+    if (!hiding) { mixed.push(piece); block.push(piece); } // a title's text is shown in no line of the page
     return null;
   };
-  const done = (active) => ({ active, spaced: pieces.join(" "), joined: pieces.join(""), mixed: mixed.join("") });
+  const done = (active) => { if (block.length) blocks.push(block.join("")); block = []; return { active, spaced: pieces.join(" "), joined: pieces.join(""), mixed: mixed.join(""), blocks, rtl }; };
   while (i < n) {
     tick();
     if (s.charCodeAt(i) !== 60) { i++; continue; }
@@ -583,6 +938,8 @@ function readMarkup(s, tick) {
     const wholeName = isTagSpace(nameEnd) || nameEnd === 47 || nameEnd === 62;
     if (!wholeName || !PLAIN_ELEMENTS.has(fullName)) return done("an element that is not plain");
     const textElement = HIDING.has(fullName);
+    // A tag inside a title is text to a browser: only the title's own closing tag is read there.
+    if (hidingName !== null && !(closing && fullName === hidingName)) return done("markup in a title");
     // Inside svg or math a browser reads these elements by other rules (their text is markup there, and some of them
     // switch back). That is not modeled, so a page that has one of them and any such name after it is refused.
     // Inside select a browser drops some of them. So with any of the three, a later text element name is refused.
@@ -628,6 +985,8 @@ function readMarkup(s, tick) {
       const v = linkValue(value, tick);
       for (const scheme of ACTIVE_SCHEMES) if (v.startsWith(scheme)) return done(`${attr} ${scheme}`);
       // A charset other than UTF-8 has a browser read other text than this does (some drop escape bytes, so "<" and "script" meet).
+      // Any direction but left to right (rtl, auto) can show the words of a line in the reverse of their order: read both ways.
+      if (attr === "dir" && v !== "ltr") rtl = true;
       if (attr === "charset" && v !== "utf-8") return done("a charset that is not UTF-8");
       if (attr === "name" && !META_NAMES.has(v)) return done("a meta name that is not plain");
       if (attr === "href" && !addressIsPlain(v, LINK_SCHEMES)) return done("a link that is not to a page");
@@ -636,10 +995,11 @@ function readMarkup(s, tick) {
     if (equiv !== null) return done(name === "meta" && equiv.startsWith("refresh") ? "meta refresh" : "http-equiv attribute");
     i = j;
     from = i;
-    // Words split by inline tags and set apart by the rest: a third reading, with an inline tag dropped and any other a space.
-    if (!INLINE_ELEMENTS.has(fullName)) mixed.push(" ");
-    // After these tags a browser takes no text into the table: it moves it out, before the table.
-    tableEdge = closing ? TABLE_CLOSERS.has(fullName) : TABLE_OPENERS.has(fullName);
+    const misplaced = place(fullName, closing);
+    if (misplaced) return done(misplaced);
+    // Words split by inline tags and set apart by the rest: a third reading, with a tag a browser leaves no gap at dropped
+    // (an inline element's, an image, a meta, a title, a second html, head or body) and any other a space.
+    if (!INLINE_ELEMENTS.has(fullName) && !NO_GAP_ELEMENTS.has(fullName)) { mixed.push(" "); if (block.length) { blocks.push(block.join("")); block = []; } }
     // A title's text ends only at its own closing tag: another tag inside it is text to a browser.
     if (textElement) {
       if (closing) { if (fullName === hidingName) hidingName = null; } else if (hidingName === null && ended) hidingName = fullName;
@@ -660,10 +1020,14 @@ function bodyAsks(text, { tick = NO_TICK, markup = null, unread = null } = {}) {
   const raw = String(text ?? "");
   if (namesPaymentField(raw.toLowerCase())) return true;
   const page = markup || readMarkup(raw, tick);
-  if (textAsksPayment(raw, tick)) return true;
-  if (page.spaced !== raw && textAsksPayment(page.spaced, tick)) return true;
-  if (page.joined !== raw && page.joined !== page.spaced && textAsksPayment(page.joined, tick)) return true;
-  if (page.mixed !== undefined && page.mixed !== page.spaced && page.mixed !== page.joined && textAsksPayment(page.mixed, tick)) return true;
+  // A text that turns the order of its letters is shown as other words than these readings find: left unread, never a pass.
+  if (holdsOrderOverride(raw, tick)) throw new Unread("the order of letters turned");
+  const rtl = page.rtl === true || holdsRightToLeft(raw.indexOf("&#") >= 0 ? linkEntities(raw, tick) : raw);
+  if (textAsksPayment(raw, tick, rtl)) return true;
+  if (page.spaced !== raw && textAsksPayment(page.spaced, tick, rtl)) return true;
+  if (page.joined !== raw && page.joined !== page.spaced && textAsksPayment(page.joined, tick, rtl)) return true;
+  if (page.mixed !== undefined && page.mixed !== page.spaced && page.mixed !== page.joined && textAsksPayment(page.mixed, tick, rtl)) return true;
+  if (page.blocks !== undefined && page.blocks.length > 1 && linkedAsksPayment(page.blocks, tick, rtl)) return true;
   // A body that is JSON, whatever its type says, is walked by key too.
   let i = 0;
   while (i < raw.length && i < 256 && isSpace(raw.charCodeAt(i))) i++;
@@ -764,7 +1128,7 @@ export function authAsksPayment(header) {
  * ran out of time), free_preview_active_page (not plain content) or
  * free_preview_asks_payment. Never throws. `clock` is for tests.
  */
-export function scanPreviewBody(buf, { contentType = "", clock = () => performance.now(), budgetMs = FREE_PREVIEW_SCAN_BUDGET_MS } = {}) {
+export function scanPreviewBody(buf, { contentType = "", clock = scanClock, budgetMs = FREE_PREVIEW_SCAN_BUDGET_MS } = {}) {
   const no = (errorCode) => ({ ok: false, errorCode });
   try {
     let bytes = Buffer.isBuffer(buf) ? buf : Buffer.from(buf ?? "");
@@ -787,6 +1151,8 @@ export function scanPreviewBody(buf, { contentType = "", clock = () => performan
       try { doc = JSON.parse(text); } catch { parsed = false; }
       const lines = parsed ? null : jsonLines(text, tick);
       if (!parsed && (lines.broken || lines.docs.length === 0)) verdict = "free_preview_not_a_page";
+      // The same characters that turn the order of letters (see holdsOrderOverride), written out or as a JSON escape.
+      else if (text.indexOf("\u202d") >= 0 || text.indexOf("\u202e") >= 0 || holdsOrderEscape(text.toLowerCase())) verdict = "free_preview_not_a_page";
       else if (namesPaymentField(text.toLowerCase()) || jsonAsksPayment(parsed ? doc : lines.docs, tick)) verdict = "free_preview_asks_payment";
     } else {
       const markup = readMarkup(text, tick);

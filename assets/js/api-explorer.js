@@ -7,6 +7,10 @@
   var endpoints=[];
   var activeCategory='all';
   var freeByPath={};   // path -> slug for the proof-of-work (free) tools
+  // path -> slug for every tool. The tool page link is built from this, never
+  // from the spec's operationId: a GET tool's id is its slug with "Get" on
+  // the end, and a document route's id (getAsyncJob) names no tool page.
+  var slugByPath={};
 
   function el(tag,cls,text){
     var e=document.createElement(tag);
@@ -17,7 +21,7 @@
 
   // computePayable lives in /api/pricing, not in the OpenAPI spec.
   var pricing=fetch('/api/pricing').then(function(r){return r.json()}).then(function(pr){
-    (pr.endpoints||[]).forEach(function(e){if(e.computePayable)freeByPath[e.path]=e.slug;});
+    (pr.endpoints||[]).forEach(function(e){if(typeof e.path==='string'&&typeof e.slug==='string')slugByPath[e.path]=e.slug;if(e.computePayable)freeByPath[e.path]=e.slug;});
   }).catch(function(){});
   Promise.all([fetch('/openapi.json').then(function(r){if(!r.ok)throw new Error(r.status);return r.json()}),pricing]).then(function(res){
     var spec=res[0];
@@ -30,7 +34,7 @@
         // The spec's summary names one wire ("($0.001/call via x402)"); every
         // paid route also takes MPP, so the price is shown on its own instead.
         var name=String(op.summary||op.operationId||'').replace(/\s*\([^)]*via x402\)\s*$/,'');
-        endpoints.push({method:m.toUpperCase(),path:p,slug:op.operationId||'',price:op['x-price']||'',name:name,desc:op.description||'',category:(op.tags&&op.tags[0])||'other',schema:op.requestBody&&op.requestBody.content&&op.requestBody.content['application/json']&&op.requestBody.content['application/json'].schema||null,params:op.parameters||[]});
+        endpoints.push({method:m.toUpperCase(),path:p,slug:Object.prototype.hasOwnProperty.call(slugByPath,p)?slugByPath[p]:'',price:op['x-price']||'',name:name,desc:op.description||'',category:(op.tags&&op.tags[0])||'other',schema:op.requestBody&&op.requestBody.content&&op.requestBody.content['application/json']&&op.requestBody.content['application/json'].schema||null,params:op.parameters||[]});
       });
     });
     // The count lives in the search box's own label, not a line beside it.

@@ -257,6 +257,71 @@ const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { assertFail++; con
   }
 }
 
+// --- the first days of a year, before Treasury puts that year's file up: its
+// address answers 404 (the 2027 files did on 2027-01-01, and every yield answer
+// was a 503). A fixed clock, the nominal and the real files apart. ---
+{
+  const realFetch = globalThis.fetch, realNow = Date.now, undoDns = stubGuardResolver(offlineGuardAnswer);
+  const M = await import("../src/tools/us-macro-series.js");
+  const nominal = (rows) => `Date,"1 Mo","1.5 Month","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"\n${rows.map(([d, ten]) => `${d},4.1,4.1,4.1,4.3,4.3,4.4,4.6,4.8,4.9,4.9,5.0,${ten},5.5,5.4`).join("\n")}`;
+  const real = (rows) => `Date,"5 YR","7 YR","10 YR","20 YR","30 YR"\n${rows.map(([d, ten]) => `${d},1.5,1.6,${ten},2.1,2.2`).join("\n")}`;
+  const files = {
+    "par-yield-curve-rates-2026": nominal([["12/31/2026", "4.92"], ["12/30/2026", "4.90"]]), "par-real-yield-curve-rates-2026": real([["12/31/2026", "1.90"], ["12/30/2026", "1.88"]]),
+    "par-yield-curve-rates-2025": nominal([["12/31/2025", "4.20"]]), "par-real-yield-curve-rates-2025": real([["12/31/2025", "1.70"]]),
+  };
+  const status = {}; let asked = [], clock = 0;
+  globalThis.fetch = async (url) => {
+    const f = /([^/]+)\.csv$/.exec(new URL(String(url?.url || url)).pathname)?.[1]; asked.push(f);
+    const st = status[f] ?? (files[f] ? 200 : 404);
+    return new Response(st === 200 ? files[f] : "<!doctype html>", { status: st, headers: { "content-type": st === 200 ? "text/csv" : "text/html" } });
+  };
+  const at = (iso) => { clock = Date.parse(iso); }, fresh = (iso) => { at(iso); _resetTreasuryYieldCacheForTest(); M._resetUsMacroForTest(); for (const k of Object.keys(status)) delete status[k]; asked = []; };
+  const said = async (fn) => { try { return await fn(); } catch (e) { return { refused: e.statusCode, message: e.message }; } };
+  const series = (seriesId, o = {}) => said(() => runAsRouteCall(() => M.usMacroSeries({ seriesId, limit: 1000, ...o })));
+  const last = (r) => r.observations?.at(-1) ?? r;
+  Date.now = () => clock; const RealDate = Date;
+  globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [clock])); } static now() { return clock; } };
+  try {
+    fresh("2027-01-01T02:00:00Z");
+    const curve = await said(() => h("treasury-yield-curve")({})), hist = await said(() => h("treasury-yield-history")({ days: 2 })), spread = await said(() => h("yield-curve-spread")({}));
+    ok(curve.recordDate === "2026-12-31" && curve.yr10 === 4.92 && !curve.stale, `new year, no file yet: the curve is last year's last day under its own date (${JSON.stringify(curve).slice(0, 120)})`);
+    ok(hist.count === 2 && hist.history.map((r) => r.recordDate).join() === "2026-12-30,2026-12-31" && spread.recordDate === "2026-12-31" && spread.spread2s10sBps === 12, `so are the history and the spread (${JSON.stringify(spread).slice(0, 120)})`);
+    const [n, r, b, t] = [last(await series("DGS10")), last(await series("DFII10")), last(await series("T10YIE")), last(await series("T10Y2Y"))];
+    ok([n, r, b, t].every((x) => x.date === "2026-12-31") && n.value === 4.92 && r.value === 1.9 && b.value === 3.02 && t.value === 0.12, `us-macro-series: nominal, real, breakeven and spread series too (${JSON.stringify([n, r, b, t])})`);
+    const own = await series("DGS10", { startDate: "2027-01-01" });
+    ok(own.count === 0 && !own.refused, `a window of the new year alone is an empty window, not an outage (${JSON.stringify(own).slice(0, 100)})`);
+    // The refresh: the missing file is asked again at every pass, and last year's with it, until the first row is up.
+    asked = []; at("2027-01-01T02:31:00Z"); await refreshTreasuryYields(clock);
+    ok(asked.sort().join() === "par-yield-curve-rates-2026,par-yield-curve-rates-2027", `each refresh asks for the new file, and last year's for a late last day (${asked.join()})`);
+    files["par-yield-curve-rates-2027"] = nominal([["01/04/2027", "4.95"]]); files["par-real-yield-curve-rates-2027"] = real([["01/04/2027", "1.95"]]);
+    at("2027-01-04T22:00:00Z"); await refreshTreasuryYields(clock);
+    const first = await said(() => h("treasury-yield-curve")({}));
+    ok(first.recordDate === "2027-01-04" && first.yr10 === 4.95 && !first.stale && last(await series("DFII10")).date === "2027-01-04" && last(await series("T10YIE")).date === "2027-01-04", `the first day of the new file is served at the next refresh (${first.recordDate})`);
+    // Once read, a 404 is a failure: the held rows, marked stale.
+    status["par-yield-curve-rates-2027"] = 404; at("2027-01-04T22:31:00Z"); const pass = await refreshTreasuryYields(clock); const after = await said(() => h("treasury-yield-curve")({}));
+    ok(pass.failed === 1 && after.recordDate === "2027-01-04" && after.stale === true, `a 404 after the file was read is a failed read (${JSON.stringify(after).slice(0, 90)})`);
+    delete files["par-yield-curve-rates-2027"]; delete files["par-real-yield-curve-rates-2027"];
+    // The window: through January 10 UTC, the current year, a 404 alone.
+    for (const [iso, want] of [["2027-01-10T23:59:00Z", "2026-12-31"], ["2027-01-11T00:01:00Z", 503], ["2027-02-01T12:00:00Z", 503]]) {
+      fresh(iso); const c = await said(() => h("treasury-yield-curve")({})), m = last(await series("DGS10")), d = last(await series("DFII10"));
+      ok([c.recordDate ?? c.refused, m.date ?? m.refused, d.date ?? d.refused].every((x) => x === want), `${iso}: ${want === 503 ? "a missing file is a failure" : "still an empty year"} (${[c.recordDate ?? c.refused, m.date ?? m.refused, d.date ?? d.refused].join()})`);
+    }
+    fresh("2027-01-10T23:40:00Z"); await said(() => h("treasury-yield-curve")({})); at("2027-01-11T00:10:00Z");
+    ok((await said(() => h("treasury-yield-curve")({}))).refused === 503, "a year held as not up yet is not held past the window");
+    for (const st of [500, 403, 429]) { fresh("2027-01-02T12:00:00Z"); status["par-yield-curve-rates-2027"] = st; status["par-real-yield-curve-rates-2027"] = st; const got = [(await said(() => h("treasury-yield-curve")({}))).refused, (await series("DGS10")).refused, (await series("DFII10")).refused]; ok(got.every((x) => x === 503), `a ${st} for the new file is a failure (${got.join()})`); }
+    fresh("2027-01-02T12:00:00Z"); status["par-yield-curve-rates-2026"] = 404; status["par-real-yield-curve-rates-2026"] = 404;
+    ok((await said(() => h("treasury-yield-curve")({}))).refused === 503 && (await series("DGS10")).refused === 503 && (await series("DFII10")).refused === 503, "a 404 for last year's file is a failure");
+    // The refresh failing in the window: last year's rows, marked stale from the last good check.
+    fresh("2027-01-02T12:00:00Z"); await h("treasury-yield-curve")({}); status["par-yield-curve-rates-2027"] = 500; at("2027-01-02T12:31:00Z"); await refreshTreasuryYields(clock);
+    const held = await said(() => h("treasury-yield-curve")({}));
+    ok(held.recordDate === "2026-12-31" && held.stale === true && held.staleAsOf === "2027-01-02T12:00:00.000Z", `a check that fails after that marks the answer stale, as of the last one that answered (${held.staleAsOf})`);
+    // Last year's file read in these days is not kept a month: its last day may come late.
+    files["par-yield-curve-rates-2026"] = nominal([["12/30/2026", "4.90"]]); fresh("2027-01-01T00:30:00Z");
+    const before = last(await series("DGS10")).date; files["par-yield-curve-rates-2026"] = nominal([["12/31/2026", "4.92"], ["12/30/2026", "4.90"]]); at("2027-01-01T01:45:00Z");
+    ok(before === "2026-12-30" && last(await series("DGS10")).date === "2026-12-31", "a last day added late to last year's file is served within the hour");
+  } finally { globalThis.Date = RealDate; Date.now = realNow; globalThis.fetch = realFetch; undoDns(); _resetTreasuryYieldCacheForTest(); M._resetUsMacroForTest(); }
+}
+
 // --- the background refresh starts at import in production only (each case a
 // process of its own: the switch is read once, at import). No read is made:
 // the child exits before the first pass is due.

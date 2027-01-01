@@ -192,7 +192,7 @@ export function toolsTablesText() {
   const hosted = SWITCHED_TOOLS.filter((s) => s.hosted), other = SWITCHED_TOOLS.filter((s) => !s.hosted);
   const row = (s) => `| ${s.slugs.map(code).join(", ")} | ${s.needs.map(code).join(", ")} | ${s.remark ? s.remark.replace(/\b([A-Z][A-Z0-9]*_[A-Z0-9_]+(?:=[a-z]+)?)\b/g, "`$1`") : ""} |`;
   return [
-    "**Listed, and need something of yours to run.** These stay in the catalog. Without what they need, the boot log names them, `/api/find` marks them `available: false`, and the search and browser tools answer a free 503 ahead of every payment gate (no 402 is sent for them).",
+    "**Listed, and need something of yours to run.** These stay in the catalog. Without what they need, the boot log names them, `/api/find` and `/api/route` mark them `available: false`, and the search and browser tools answer a free 503 ahead of every payment gate (no 402 is sent for them).",
     "",
     "| Tools | Need | How |",
     "|---|---|---|",

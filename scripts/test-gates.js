@@ -44,7 +44,7 @@ const GATES = [
   {
     gate: "test-package-integrity.js",
     file: "adapters/strands/package.json",
-    from: '"agent402-client": ">=0.15.4 <1.0.0"',
+    from: '"agent402-client": ">=1.0.0 <2.0.0"',
     to: '"agent402-client": "^0.1.0"',
     defect: "a published adapter pinning a client version we no longer ship",
   },

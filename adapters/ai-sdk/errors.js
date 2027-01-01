@@ -13,9 +13,17 @@
 // on the error, so an error made by one copy is an instance of the same-named
 // class of another copy.
 
+/** The `code` of a paid call made with no way to pay set up. */
+export const PAYMENT_SETUP_REQUIRED = "PAYMENT_SETUP_REQUIRED";
+/** The older name of the same constant. It equals PAYMENT_SETUP_REQUIRED, so
+ *  `e.code === WALLET_REQUIRED` still holds. The older code string itself,
+ *  "WALLET_REQUIRED", is on the error as `legacyCode`. */
+export const WALLET_REQUIRED = PAYMENT_SETUP_REQUIRED;
+const LEGACY_WALLET_REQUIRED = "WALLET_REQUIRED";
+
 /** The `code` of each named error, by class name. */
 export const ERROR_CODES = Object.freeze({
-  WalletRequiredError: "WALLET_REQUIRED",
+  WalletRequiredError: PAYMENT_SETUP_REQUIRED,
   SpendingLimitError: "SPENDING_LIMIT",
   PaymentRedirectError: "PAYMENT_REDIRECT",
   ResponseTooLargeError: "RESPONSE_TOO_LARGE",
@@ -57,27 +65,35 @@ export class Agent402Error extends Error {
 }
 
 const WALLET_WAYS = "{ x402Client } (the @x402/core client, beside the @x402/fetch payment fetch that wraps it, for x402) and/or { mppClient } (an mppx client, for MPP), which pay under the spending caps";
-const WALLET_REQUIRED_HINT = `construct with { creditsKey }, or set AGENT402_CREDITS_KEY (a prepaid credits key, bought by card where the service sells them, no wallet), or pay from a wallet with ${WALLET_WAYS}`;
+const PAYMENT_SETUP_HINT = `construct with { creditsKey }, or set AGENT402_CREDITS_KEY (a prepaid credits key, bought by card where the service sells them, no wallet), or pay from a wallet with ${WALLET_WAYS}`;
 const WALLET_ONLY_HINT = `this tool takes a wallet payment, not a credits key; construct with ${WALLET_WAYS}`;
 
 /** A paid tool was called with no way to pay: no `creditsKey` and no `fetch`
  *  that pays over x402 or MPP. Nothing was signed or paid.
- *  `code` is "WALLET_REQUIRED", so a caller can branch without reading the text. */
+ *  `code` is "PAYMENT_SETUP_REQUIRED", so a caller can branch without reading
+ *  the text. A credits key, bought by card, is one way to pay; a wallet is the
+ *  other. `legacyCode` is "WALLET_REQUIRED", the code of earlier versions. */
 export class WalletRequiredError extends Agent402Error {
-  constructor(slug, message = `call "${slug}" needs payment: HTTP 402 - paid tool; ${WALLET_REQUIRED_HINT}`, { body = null } = {}) {
+  constructor(slug, message = `call "${slug}" needs payment: HTTP 402 - paid tool; ${PAYMENT_SETUP_HINT}`, { body = null } = {}) {
     super(message);
     this.name = "WalletRequiredError";
     this.code = ERROR_CODES.WalletRequiredError;
+    // Not enumerable: the older word is for code that still reads it, and
+    // stays out of a JSON form or a log line.
+    Object.defineProperty(this, "legacyCode", { value: LEGACY_WALLET_REQUIRED, writable: true, configurable: true, enumerable: false });
     this.slug = slug;
     this.status = 402;
     this.paid = false;
     this.body = body;
   }
 }
-WalletRequiredError.HINT = WALLET_REQUIRED_HINT;
+WalletRequiredError.HINT = PAYMENT_SETUP_HINT;
 /** The default message with the page that sells credits on `baseUrl` named. */
-WalletRequiredError.messageFor = (slug, baseUrl) => `call "${slug}" needs payment: HTTP 402 - paid tool; ${WALLET_REQUIRED_HINT.replace("bought by card where the service sells them, no wallet", `bought by card at ${String(baseUrl).replace(/\/$/, "")}/credits where they are on sale, no wallet`)}`;
+WalletRequiredError.messageFor = (slug, baseUrl) => `call "${slug}" needs payment: HTTP 402 - paid tool; ${PAYMENT_SETUP_HINT.replace("bought by card where the service sells them, no wallet", `bought by card at ${String(baseUrl).replace(/\/$/, "")}/credits where they are on sale, no wallet`)}`;
 WalletRequiredError.WALLET_ONLY_HINT = WALLET_ONLY_HINT;
+/** The same class under a name that says nothing of a wallet: a credits key, bought by card, is a way to pay too.
+ *  `instanceof` holds for both names, and `e.name` stays "WalletRequiredError". */
+export const PaymentSetupRequiredError = WalletRequiredError;
 
 /** A paid call would break a spending cap, or cannot be held to one. Refused
  *  before any payment is signed unless `paid` says "unknown". */
@@ -94,15 +110,18 @@ export class SpendingLimitError extends Agent402Error {
   }
 }
 
-/** No tool has this slug in the catalog that was read. Nothing was sent. */
+/** No tool has this slug in the catalog that was read. Nothing was sent.
+ *  `findTool` names the search tool the model was given beside the one that
+ *  was called, when there is one: nextStep then points to it. */
 export class UnknownToolError extends Agent402Error {
-  constructor(slug, message = `unknown tool "${slug}" - use client.find(task) to discover one`) {
+  constructor(slug, message = `unknown tool "${slug}" - use client.find(task) to discover one`, { findTool } = {}) {
     super(message);
     this.name = "UnknownToolError";
     this.code = ERROR_CODES.UnknownToolError;
     this.slug = slug;
     this.status = 404;
     this.paid = false;
+    if (findTool) this.findTool = findTool;
   }
 }
 
@@ -280,14 +299,25 @@ export function repeatNote(until, { credits = false, opaque = false } = {}) {
     ? `The credits key was sent and the answer did not arrive, so whether it was charged is not known. Repeating the same call is safe until ${until}: it is charged once at most, and an answer already paid for is returned if it was kept.`
     : `A payment was sent and the answer did not arrive, so whether it was taken is not known. Repeating the same call is safe until ${until}: it sends the same payment, never a second one, and an answer already paid for is returned if it was kept.`;
 }
+/** `text` without its closing full stop (or colon, with `colon`) and the
+ *  white space after it; any other text is returned as it is. Read from the
+ *  end one character at a time, so a long run of spaces costs its length and
+ *  no more. White space is what a pattern's \s names. */
+const isSpaceCode = (c) => c === 32 || (c >= 9 && c <= 13) || c === 0xa0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff;
+function withoutClosingStop(text, colon = false) {
+  let end = text.length;
+  while (end > 0 && isSpaceCode(text.charCodeAt(end - 1))) end--;
+  const last = end > 0 ? text.charCodeAt(end - 1) : -1;
+  return last === 46 || (colon && last === 58) ? text.slice(0, end - 1) : text;
+}
 /** The message of a network failure: the runtime's words, the host tried, its
  *  code, and that nothing was paid when no payment left (`unpaid`). */
 function networkMessage(message, e, unpaid) {
   const host = hostOfFailure(e), code = fetchFailureCodeOf(e);
   const parts = [host && !message.includes(host) ? `no answer from ${host}` : "", code && !message.includes(code) ? `(${code})` : ""].filter(Boolean).join(" ");
-  const said = parts ? `${message.replace(/[.:]\s*$/, "")}${host && !message.includes(host) ? ": " : " "}${parts}` : message;
-  if (e?.paid === "unknown" && typeof e.repeatUntil === "string") return `${said.replace(/\.\s*$/, "")}. ${repeatNote(e.repeatUntil, { credits: e.repeatCredits === true, opaque: e.repeatOpaque === true })}`;
-  return unpaid ? `${said.replace(/\.\s*$/, "")}. No payment was sent, so nothing was paid.` : said;
+  const said = parts ? `${withoutClosingStop(message, true)}${host && !message.includes(host) ? ": " : " "}${parts}` : message;
+  if (e?.paid === "unknown" && typeof e.repeatUntil === "string") return `${withoutClosingStop(said)}. ${repeatNote(e.repeatUntil, { credits: e.repeatCredits === true, opaque: e.repeatOpaque === true })}`;
+  return unpaid ? `${withoutClosingStop(said)}. No payment was sent, so nothing was paid.` : said;
 }
 
 /** Any thrown value as a member of the family. An Agent402Error is returned
@@ -335,7 +365,7 @@ export function agent402ErrorOf(e, { slug = null, unpaid = false } = {}) {
 
 const NEXT_STEP = Object.freeze({
   INSUFFICIENT_FUNDS: "The paying wallet does not hold enough to pay for this tool. Do not call it again until the wallet is funded. Use a tool that runs free, or tell the user the wallet needs funds.",
-  WALLET_REQUIRED: "This tool is paid and no way to pay is set up: a credits key (bought by card) or a wallet. Use a tool that runs free, or tell the user to set up payment.",
+  [PAYMENT_SETUP_REQUIRED]: "This tool is paid and no way to pay is set up: a credits key (bought by card) or a wallet. Use a tool that runs free, or tell the user to set up payment.",
   BAD_INPUT: "The input was refused. Read the message, correct the parameters and call again.",
   UNKNOWN_TOOL: "No tool has this name. Call one of the tools you were given, by its exact name.",
   SPENDING_LIMIT: "A spending cap refused this call before anything was paid. Do not call it again unless the cap is raised; tell the user which cap refused it.",
@@ -346,6 +376,9 @@ const NEXT_STEP = Object.freeze({
   NETWORK_ERROR: "No answer arrived. Call it once more; if it fails again, go on without it and say so.",
   PAYMENT_REFUSED: "The payment was refused. First check that the paying wallet holds enough of the asset, on the network it pays on. Read the message; do not call again with the same payment.",
 });
+
+/** What to do about a slug the catalog does not have, where the model holds a search tool. */
+const findNextStep = (err, code) => (code === "UNKNOWN_TOOL" && typeof err?.findTool === "string" && err.findTool ? `No tool has this slug. Search for one with ${err.findTool}, then call it by the slug it returns.` : null);
 
 /** The reasons a paid tool gives for taking a wallet payment only. */
 const WALLET_ONLY_REASONS = Object.freeze(["identity-bound", "third-party-purchase", "not-priced"]);
@@ -400,6 +433,6 @@ export function toolErrorResult(e, { slug } = {}) {
   const named = err?.slug ?? slug;
   if (named != null) error.slug = named;
   if (err?.needs) error.needs = err.needs;
-  error.nextStep = creditsNextStep(err) || NEXT_STEP[code] || "The call failed. Read the message before calling again.";
+  error.nextStep = creditsNextStep(err) || findNextStep(err, code) || NEXT_STEP[code === LEGACY_WALLET_REQUIRED ? PAYMENT_SETUP_REQUIRED : code] || "The call failed. Read the message before calling again.";
   return { ok: false, error };
 }

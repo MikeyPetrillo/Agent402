@@ -52,7 +52,8 @@
 //                        the copy and its restore drill are current
 //   BACKUP_VAULT_STALE_HOURS default 50, BACKUP_DRILL_STALE_DAYS default 35
 
-import { createHash, createHmac } from "node:crypto";
+import { createHash } from "node:crypto";
+import { s3Once } from "./s3-wire.js";
 import { createReadStream, statSync, readdirSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { ensurePrivateDir, privateWriteAtomic, privateWriteStream } from "./private-file.js";
 import { createGzip, gzipSync, gunzipSync } from "node:zlib";
@@ -190,27 +191,9 @@ function order(files) {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal SigV4 for path-style S3 PUT/GET/DELETE — no SDK dependency. Bodies
-// ride UNSIGNED-PAYLOAD over https, so uploads stream instead of buffering.
-function sig({ method, host, path, query = "", headers, secret, keyId, region, now }) {
-  const amzDate = now.toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
-  const date = amzDate.slice(0, 8);
-  const all = { ...headers, host, "x-amz-date": amzDate };
-  const names = Object.keys(all).map((h) => h.toLowerCase()).sort();
-  const canonHeaders = names.map((h) => `${h}:${String(all[Object.keys(all).find((k) => k.toLowerCase() === h)]).trim()}\n`).join("");
-  const signedHeaders = names.join(";");
-  const canon = [method, path, query, canonHeaders, signedHeaders, all["x-amz-content-sha256"]].join("\n");
-  const scope = `${date}/${region}/s3/aws4_request`;
-  const toSign = ["AWS4-HMAC-SHA256", amzDate, scope, createHash("sha256").update(canon).digest("hex")].join("\n");
-  let k = createHmac("sha256", "AWS4" + secret).update(date).digest();
-  for (const part of [region, "s3", "aws4_request"]) k = createHmac("sha256", k).update(part).digest();
-  const signature = createHmac("sha256", k).update(toSign).digest("hex");
-  return {
-    ...all,
-    Authorization: `AWS4-HMAC-SHA256 Credential=${keyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-  };
-}
-
+// The S3 wire (the SigV4 signer and the one request, no SDK dependency) lives
+// in src/s3-wire.js, shared with the durable copy of a large kept answer; the
+// backup sends path-style requests, as it always has.
 // Bucket pushback. The bucket answers HTTP 503 SlowDown ("reduce your request
 // rate") or 429 when a prefix's request rate is exceeded, and one such answer
 // used to fail the whole nightly run. Every request here is idempotent (a PUT
@@ -267,31 +250,6 @@ async function bucketRequest(c, method, key, { body, contentLength, query = "" }
     retryLog(`[backup] ${method} ${key || "(list)"}: ${err ? `transport error (${String(err?.message || err).slice(0, 80)})` : `HTTP ${res.status} (bucket pushback)`}, retry ${attempt + 1}/${rc.max} in ${wait}ms`);
     await sleep(wait);
   }
-}
-
-async function s3Once(method, key, { body, contentLength, query = "", c } = {}) {
-  const url = new URL(c.endpoint);
-  // SigV4 signs the canonical URI, and the request must send exactly that, so
-  // the path is percent-encoded PER SEGMENT here and the same string is used
-  // for both. Every backup key is unreserved characters only, so this is a
-  // no-op for them; the dataset's Hive partition (dt=YYYY-MM-DD) carries an
-  // "=", which fetch normalizes and the raw-path signature did not - the
-  // first live snapshot failed SignatureDoesNotMatch on exactly that.
-  const path = `/${[c.bucket, ...(key ? String(key).split("/") : [])].map(encodeURIComponent).join("/")}`;
-  const headers = sig({
-    method, host: url.host, path,
-    query,
-    headers: {
-      "x-amz-content-sha256": "UNSIGNED-PAYLOAD",
-      ...(contentLength !== undefined ? { "content-length": String(contentLength) } : {}),
-    },
-    secret: c.secret, keyId: c.keyId, region: c.region, now: new Date(),
-  });
-  const res = await fetch(`${c.endpoint}${path}${query ? `?${query}` : ""}`, {
-    method, headers, body, duplex: body ? "half" : undefined,
-    signal: AbortSignal.timeout(120_000),
-  });
-  return res;
 }
 
 /** Object write for OTHER producers in this process (today: the dated dataset

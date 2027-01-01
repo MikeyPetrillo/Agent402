@@ -116,7 +116,6 @@ export function sinksOf(src) {
 export const ALLOWED = [
   { file: "src/algorand-sellers.js", calls: 1, values: 0, hosts: "the configured Algorand facilitator", why: "reads the seller list from the facilitator this deployment names (a constant or its setting)" },
   { file: "src/avm-sponsorship.js", calls: 0, values: 1, hosts: "the configured Algorand facilitator", why: "an injectable fetch for its suite; reads the facilitator's sponsorship terms" },
-  { file: "src/backup.js", calls: 1, values: 0, hosts: "BACKUP_S3_ENDPOINT", why: "uploads backups to the bucket endpoint the operator sets; no request input reaches it" },
   { file: "src/btc-usd-rate.js", calls: 1, values: 0, hosts: "the CoinGecko host (src/tools/coingecko-endpoint.js)", why: "reads the bitcoin price from the market data host chosen by tier" },
   { file: "src/cashcat-quote.js", calls: 0, values: 1, hosts: "the configured chain RPC", why: "an injectable fetch for its suite; a JSON-RPC caller for an RPC URL this server chose" },
   { file: "src/charge-readers.js", calls: 0, values: 1, hosts: "the configured Algorand indexers", why: "an injectable fetch for its suite; reads whether a payment of ours was confirmed" },
@@ -157,6 +156,7 @@ export const ALLOWED = [
   { file: "src/revenue-ledger.js", calls: 1, values: 0, hosts: "horizon.stellar.org", why: "reads the treasury's Stellar payments from Horizon (a constant or its setting)" },
   { file: "src/revenue-live.js", calls: 3, values: 0, hosts: "the chains' RPC and Horizon hosts", why: "reads our own wallets' revenue from constant or configured hosts" },
   { file: "src/robinhood-outage.js", calls: 0, values: 1, hosts: "the Robinhood chain RPC", why: "an injectable fetch for its suite; reads the chain head" },
+  { file: "src/s3-wire.js", calls: 1, values: 0, hosts: "BACKUP_S3_ENDPOINT, BACKUP_VAULT_S3_ENDPOINT, IDEM_LARGE_S3_ENDPOINT", why: "the one signed request to a bucket endpoint the operator sets (the backup, its vault, the durable copies of large kept answers); no request input reaches the host" },
   { file: "src/sanctions-screen.js", calls: 0, values: 2, hosts: "api.tempo.xyz, the sanctions list host", why: "injectable fetches for its suite; reads constant hosts" },
   { file: "src/search-data.js", calls: 0, values: 1, hosts: "googleapis.com, bing.com", why: "an injectable fetch for its suite; reads the search consoles' APIs" },
   { file: "src/server.js", calls: 1, values: 0, hosts: "us.i.posthog.com, us-assets.i.posthog.com", why: "the analytics proxy: the upstream is one of two constant hosts chosen by path" },

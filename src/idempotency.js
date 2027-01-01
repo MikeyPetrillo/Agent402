@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { bodyDigestOf, bodyDigestAsSentOf, bodyHasInput, readEarlierUploadDigest } from "./body-digest.js";
 import { creditsRefusalOf } from "./credits-refusal.js";
 import { paymentHeaderOf, tempoPullCredentialOf, paymentIdentifierOf, paymentNonceIdentityOf } from "./payer.js";
-import { IDEM_MAX_BODY_BYTES, IDEM_INLINE_MAX_BYTES } from "./idempotency-limits.js";
+import { IDEM_MAX_BODY_BYTES, IDEM_INLINE_MAX_BYTES, KEPT_ANSWER_HEADER, KEPT_ANSWER_VALUE } from "./idempotency-limits.js";
 import { createIdempotencyStore, IDEM_TTL_MS, INFLIGHT_RENEW_MS, INFLIGHT_MAX_MS } from "./idempotency-store.js";
 import { withLargeAnswers, isLargeBusy, answerFieldsOf, sendAnswer } from "./idempotency-large.js";
 import { onResponseEnd } from "./hangup-settlement.js";
@@ -364,7 +364,7 @@ export async function chargedReplayVerdict(tx, { voidOnClaim, rowOf }) {
 // own time).
 /** keepsFile(req): false for a call whose file is held elsewhere, on terms of
  *  its own (a run started from a page, a job): neither the file nor a note is
- *  written here. lostAnswer: { rowOf(req, res), book(row) }: the debt a charged
+ *  written here. lostAnswer: { rowOf(req, res), book(row), standing(row) }: the debt a charged
  *  answer that was cut short and is not kept makes (null: none), and its booking
  *  on the refund ledger, once per `row.tx`. contact: where a buyer writes. */
 export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = false, store = withLargeAnswers(createIdempotencyStore()), implicitReplay = null, withhold = null, onReplay = null, onCappedResend = null, settledFirstCredit = null, onCreditReader = null, onSettledFirstResend = null, settledFirstResendSpent = null, ownerOf = null, keepsFile = null, lostAnswer = null, contact = null }) {
@@ -504,11 +504,111 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
   };
   // The answer to a repeat of a charged call whose answer is not held here. An
   // answer that was cut short on its way out is owed, once.
-  const sayNotKept = async (res, key, note, { fresh = false } = {}) => {
-    if (!note.charged && note.cut && note.row && lostAnswer) {
-      try { await lostAnswer.book(note.row); note.charged = { tx: note.row.tx, network: note.row.network ?? null, wire: note.row.wire ?? null }; await putNote(store, key, note); } catch { /* said as not booked */ }
+  //
+  // A KEPT ANSWER LOST BEFORE ITS TIME. An answer that went out whole and was
+  // kept by reference, then lost with the disk it was on, is owed too, held for
+  // review, once the large store says the loss is definite (keptState: only
+  // with a durable copy configured, never for an answer that may sit on
+  // another container's disk). Booked at the repeat, not at the loss: most
+  // buyers whose answer is lost in a deploy received it.
+  //
+  // NEVER BOTH. Another process may still hold the file (the old container in
+  // a deploy's overlap), and a copy may yet be read back. So before the debt
+  // is booked the charge is written where every later send of this answer
+  // reads it: into the reference's stored form for JSON (reshell: the form a
+  // charged, undelivered answer is kept in, which this build and the one
+  // before it both read), on the note for a file. A send after that names the
+  // charge to onReplay, which voids the debt before the answer goes out, or
+  // refuses when the refund run has it: the rule every charged answer already
+  // follows. A mark the shared store did not take books nothing, and the
+  // repeat is said as not booked; the debt itself is one row per payment on
+  // the ledger's own evidence key, whatever number of repeats or processes ask.
+  const asCharged = (charged) => (shell) => (shell === undefined ? { shell: wrapStored(null, charged), part: ["body"] }
+    : shell && typeof shell === "object" && shell[STORED] === 1 ? { shell: shell.charged ? shell : { ...shell, charged }, part: ["body"] } : null);
+  // Books the note's debt and words the note by the row the ledger holds after
+  // it (`held`: for review). One payment is one row: an older one may stand in
+  // its place, and its 409 must not say another thing than that row.
+  const bookAs = async (key, note, as) => {
+    const r = await lostAnswer.book(note.row, as);
+    if (typeof r?.held !== "boolean" || r.held === (note.lost === true)) return;
+    if (r.held) note.lost = true; else delete note.lost;
+    await putNote(store, key, note);
+  };
+  const bookLostKept = async (key, keptKey, note) => {
+    const charged = { tx: note.row.tx, network: note.row.network ?? null, wire: note.row.wire ?? null };
+    let marked = false;
+    try { marked = note.file ? true : typeof store.reshell === "function" && (await store.reshell(keptKey, asCharged(charged))) === true; } catch { marked = false; }
+    if (!marked) return;
+    note.charged = charged; note.lost = true;
+    if (!(await putNote(store, key, note, { everywhere: true }))) { note.charged = null; delete note.lost; return; }
+    try { await bookAs(key, note, { lost: true, cut: note.cut === true }); } catch {
+      // Said as not booked, and asked again by the next repeat.
+      note.charged = null; delete note.lost;
+      await putNote(store, key, note);
     }
-    res.status(409).json(notKeptAnswer(note, { contact, fresh }));
+  };
+  // AN ANSWER CUT SHORT ON ITS WAY OUT, asked for where it is not held. The
+  // same rule (never both), since a cut answer may have been kept: a file, or
+  // JSON by reference, on the disk of another process that can still send it.
+  // Before: the debt was booked first and the note written after it, and for
+  // JSON nothing the holder's replay reads carried the charge at all, so the
+  // holder served the answer with its debt still owed. Now the charge is
+  // marked first, exactly as above:
+  //   - a kept file: on its note, which every process must read before the
+  //     debt is booked;
+  //   - JSON its note says was kept by reference (`ref`): in the reference's
+  //     stored form (reshell), then on the note.
+  // A mark the shared store did not take books nothing, and the next repeat
+  // asks again. A holder that read its copy just before the mark can still
+  // send it beside the debt, so the debt of a kept answer is held for review
+  // (`lost`), never sent on its own. A note with neither (a stream, an answer
+  // past the bound, a refused write: kept nowhere, so no later send exists) is
+  // booked as it always was; so is one from a build that did not record `ref`
+  // (the old container in a deploy's overlap), unless the same mark, tried for
+  // it, finds a kept copy.
+  const bookCut = async (key, note) => {
+    const charged = { tx: note.row.tx, network: note.row.network ?? null, wire: note.row.wire ?? null };
+    const named = typeof note.row.tx === "string" && Boolean(note.row.tx);
+    // null: whether a copy is kept could not be read.
+    const reshelled = async () => { try { return typeof store.reshell === "function" && (await store.reshell(key, asCharged(charged))) === true; } catch { return null; } };
+    if (!named || !(note.file === true || note.ref === true)) {
+      const kept = named && note.file !== true && note.streamed !== true && await reshelled();
+      if (kept === null) return; // not known: nothing is booked, and the next repeat asks again
+      if (kept) note.lost = true;
+      try { await bookAs(key, note, { lost: kept, cut: kept }); } catch (e) { delete note.lost; throw e; }
+      note.charged = charged;
+      await putNote(store, key, note);
+      return;
+    }
+    if (!(note.file === true || await reshelled())) return;
+    note.charged = charged; note.lost = true;
+    if (!(await putNote(store, key, note, { everywhere: true }))) { note.charged = null; delete note.lost; return; }
+    try { await bookAs(key, note, { lost: true, cut: true }); } catch {
+      // Said as not booked, and asked again by the next repeat.
+      note.charged = null; delete note.lost;
+      await putNote(store, key, note);
+    }
+  };
+  const sayReplayBusy = (res) => {
+    res.setHeader("Retry-After", "5");
+    res.status(503).json({ error: "idempotent_replay_busy", retryAfterSeconds: 5, hint: "This call's answer could not be read just now. Nothing more is charged. Retry shortly with the same request to receive it." });
+  };
+  const sayNotKept = async (res, key, note, { fresh = false } = {}) => {
+    // A read that failed is not an answer gone: the repeat is told to retry, and nothing is booked.
+    if (!note.charged && store.unreadState?.(note.file ? key + FILE_SUFFIX : key) === true) return sayReplayBusy(res);
+    // A keyless call's note is read only on a proven loss, and goes the way of one.
+    if (!note.charged && note.cut && note.row && lostAnswer && note.keyless !== true) {
+      try { await bookCut(key, note); } catch { /* said as not booked */ }
+    } else if (!note.charged && note.row && lostAnswer && typeof note.row.tx === "string" && note.row.tx) {
+      const keptKey = note.file ? key + FILE_SUFFIX : key;
+      let lost = null;
+      try { lost = typeof store.keptState === "function" ? store.keptState(keptKey) : null; } catch { lost = null; }
+      if (lost) { try { await bookLostKept(key, keptKey, note); } catch { /* said as not booked */ } }
+    }
+    // The debt may have been paid since it was booked: the row's word as it is now.
+    let refund = null;
+    if (note.charged && note.row && typeof lostAnswer?.standing === "function") { try { refund = (await lostAnswer.standing(note.row)) ?? null; } catch { refund = null; } }
+    res.status(409).json(notKeptAnswer(note, { contact, fresh, refund }));
   };
   // What a pointer names, read now: { key, hit } for a stored answer,
   // { unconfirmed } for a payment that may still land, { busy } when a kept
@@ -867,6 +967,8 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
       }
       res.setHeader("X-Idempotent-Replay", "true");
       if (implicit) res.setHeader("X-Replayed-Answer", "1");
+      // The reader of a resend learns what the first answer said (below).
+      if (implicit && kind === "x402" && !freeMode && !file) res.setHeader(KEPT_ANSWER_HEADER, KEPT_ANSWER_VALUE);
       if (keptHeaders) for (const h of KEPT_HEADERS) { if (typeof keptHeaders[h] === "string") res.setHeader(h, keptHeaders[h]); }
       if (file) { sendKeptFile(res.status(200), file); return true; }
       // A large answer goes out as the bytes it was kept as (no parse, no
@@ -880,6 +982,17 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
     // Keys an installed package makes from the input name no purchase: such a
     // caller may be buying again, so only an answer is ever read under one.
     if (noted?.note.paid && !rerun && !OLD_PACKAGE_KEY.test(bound.idem)) { await sayNotKept(res, key, noted.note); return undefined; }
+    // THE SAME PAYMENT, NO KEY, ITS LARGE ANSWER LOST. A call paid with no key
+    // has no note (below), so its resend takes the normal path. The one
+    // exception: the read above found this payment's large answer kept and
+    // definitely lost (keptState, a durable copy configured). Only then is
+    // the note its commit wrote read, and the resend told so and its charge
+    // booked as owed, instead of the handler running again for a payment the
+    // chain will refuse. Without that proof nothing here is read or changed.
+    if (implicit && !rerun && store.keepsDurable === true && typeof store.keptState === "function" && store.keptState(key)) {
+      const at = await readNoted(key);
+      if (at?.note?.paid && at.note.keyless === true && at.note.row) { await sayNotKept(res, key, at.note); return undefined; }
+    }
     if (implicit) watchUnkept(req, res, { filesOnly: true });
     const inFlight = () => {
       res.setHeader("Retry-After", "2");
@@ -895,8 +1008,10 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
     const answeredMeanwhile = async () => {
       let hit = null;
       try { hit = await store.get(key, reading); } catch { hit = null; }
-      if (hit !== null && hit !== undefined && !isLargeBusy(hit)) return replayStored(hit, key);
+      if (isLargeBusy(hit)) { sayReplayBusy(res); return true; }
+      if (hit !== null && hit !== undefined) return replayStored(hit, key);
       const at = implicit ? null : await readNoted(key, reading);
+      if (at?.busy) { sayReplayBusy(res); return true; }
       if (at?.file) return replayStored(at.file, key, { note: at.note });
       if (at?.note?.paid && !rerun && !OLD_PACKAGE_KEY.test(bound.idem)) { await sayNotKept(res, key, at.note); return true; }
       return false;
@@ -1082,8 +1197,31 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
     };
     // What a repeat is told when this charged call's answer is not simply
     // inline JSON (src/idempotency-files.js), and whether its file is kept.
+    // WHY A CALL WITH NO KEY HAS NO NOTE (`!implicit`). A note exists to stop
+    // a second charge: a credits key is reusable, so a repeat whose answer is
+    // not here would run and be debited again. The implicit key is one signed
+    // EVM payment, whose nonce the chain takes once: a resend that runs is
+    // refused at settle and can never be charged twice, so it needs no note.
+    // A file bought with no key is not kept either, and the refusal of a used
+    // payment says so. And the key is the payment's own identity, which a
+    // settled payment makes public: nothing is kept under it that the store
+    // does not already keep (the JSON answer). The one note a keyless call
+    // gets is the narrow one below (keylessNoted).
     let note = null, noteKept = false;
     const noted0 = !implicit && !(typeof keepsFile === "function" && keepsFile(req) === false);
+    // A large JSON answer kept by reference under the payment alone, where a
+    // durable copy is made: its charge is noted so that a definite loss of
+    // the answer can be booked on the resend (above). Never a file, a stream,
+    // an inline answer, or any call without a durable copy configured.
+    const keylessNoted = implicit && kind === "x402" && !freeMode && store.keepsDurable === true && Boolean(lostAnswer);
+    const writeKeylessNote = async (charged, cut) => {
+      if (req.gatewayCacheHit === true) return;
+      let row = null;
+      try { row = lostAnswer.rowOf(req, res) || null; } catch { row = null; }
+      if (!row) return;
+      note = noteFor({ paid: true, file: false, cut, row, charged: charged || null, keyless: true });
+      await putNote(store, key, note);
+    };
     const writeNote = async (charged, cut, keptJson = false) => {
       const paidCall = kind !== "pow" && !freeMode && req.gatewayCacheHit !== true;
       let row = null;
@@ -1091,13 +1229,37 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
       if (paidCall && !(captured === undefined && fileBytes === undefined)) { try { row = lostAnswer?.rowOf(req, res) || null; } catch { row = null; } }
       noteKept = fileBytes !== undefined && captured === undefined && await keepFile(store, key, { req, res, bytes: fileBytes, headers: keptHeadersOf(res), maxBytes: keptMaxOf(req) });
       if (!paidCall && !noteKept) return;
-      note = noteFor({ paid: paidCall, file: noteKept, cut, row, charged: charged || null, ...(captured === undefined && fileBytes === undefined ? { streamed: true } : {}) });
+      // `ref`: its JSON is kept by reference, so a process that holds the file can send it again (bookCut).
+      note = noteFor({ paid: paidCall, file: noteKept, cut, row, charged: charged || null, ...(captured === undefined && fileBytes === undefined ? { streamed: true } : {}), ...(keptJson && captured !== undefined ? { ref: true } : {}) });
       if (!note.charged && cut && !noteKept && !keptJson && row) {
         try { await lostAnswer.book(row); note.charged = { tx: row.tx, network: row.network ?? null, wire: row.wire ?? null }; } catch { /* asked again by a repeat */ }
       }
       await putNote(store, key, note);
       if (ownerKey && captured === undefined) await pointTo(ownerKey, { paid: key });
     };
+    // KEPT UNDER THE PAYMENT ALONE. A paid 200 whose answer the commit below
+    // keeps under the implicit key (a signed EVM payment, no Idempotency-Key
+    // and no payment identifier) says so in a header, so a caller that sent
+    // no key learns a key would bind the kept answer to its holder. Set where
+    // the status and headers become final: this wrapper is installed before
+    // the payment gates, so it is the one the settled write goes through
+    // (src/answer-headers.js), and a 402 that replaces the answer carries
+    // nothing. Only the conditions the commit itself reads: a JSON answer
+    // (never a file or a stream), a verified payment, within the kept bound.
+    // It names nothing about any other call or caller.
+    if (implicit && kind === "x402" && !freeMode) {
+      const priorHead = res.writeHead;
+      res.writeHead = function keptAnswerWriteHead(...args) {
+        try {
+          const status = typeof args[0] === "number" ? args[0] : res.statusCode;
+          const length = Number(res.getHeader("Content-Length"));
+          if (status === 200 && !res.headersSent && captured !== undefined && paymentHeaderOf(req)
+            && res.getHeader("X-Trial-Accepted") !== "true" && res.getHeader("X-Pow-Accepted") !== "true" && !allowanceServed(req)
+            && !(length > keptMaxOf(req))) res.setHeader(KEPT_ANSWER_HEADER, KEPT_ANSWER_VALUE);
+        } catch { /* never break a response */ }
+        return priorHead.apply(this, args);
+      };
+    }
     let committed = false;
     let stored0 = false; // the answer went to the store
     let storedCharged = false; // ... wrapped as charged
@@ -1149,6 +1311,7 @@ export function createIdempotency({ keptMsOf = null, isCatalogRoute, freeMode = 
       pendingSet = store.set(key, stored, m.bytes, { text: m.text, part: m.part, ...life() }).then(async (kept) => {
         // One kept in a file on this server alone may be asked for elsewhere.
         if (!inline && noted0) await writeNote(charged, cut || Boolean(charged), kept !== false);
+        else if (!inline && keylessNoted && kept === true) await writeKeylessNote(charged, cut || Boolean(charged));
         if (inline && alsoWas) await store.set(was, stored, m.bytes, { text: m.text, part: m.part, ...life() });
         if (ownerKey) await pointTo(ownerKey, { key });
         if (ownerKey && ownerWas !== ownerKey && inline && alsoWas) await pointTo(ownerWas, { key: was });

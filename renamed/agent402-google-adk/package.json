@@ -21,7 +21,7 @@
     "node": ">=18"
   },
   "dependencies": {
-    "agent402-dev-kit-tools": ">=0.2.0 <1.0.0"
+    "agent402-dev-kit-tools": "^0.2.0"
   },
   "keywords": [
     "agent402",

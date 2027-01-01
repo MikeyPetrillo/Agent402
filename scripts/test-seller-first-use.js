@@ -25,6 +25,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmdirSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-seller-first-use-"));
 process.env.REMOVED_ORIGINS_FILE = join(dir, "removed-origins.json");
@@ -34,7 +35,7 @@ process.env.ALLOW_EPHEMERAL_STATS = "true";
 
 const idx = await import("../src/x402-index.js");
 const { reservedExampleHost, reservedHostError } = await import("../src/reserved-hosts.js");
-const { validateSellerDocuments, INDEX_VALIDATE_PATH } = await import("../src/seller-validate.js");
+const { validateSellerDocuments, parseRawAnswer, INDEX_VALIDATE_PATH } = await import("../src/seller-validate.js");
 const { parseOwnerChoice, ownerListedOnly, OWNER_CHOICE_PATH, OWNER_CHOICE_API, loadOwnerListOnly, __resetOwnerListOnlyForTests, startOwnerListOnly, ownerListOnlyCount } = await import("../src/owner-listing-choice.js");
 const { applyOwnerChoice } = await import("../src/owner-choice-apply.js");
 const { sellerListedOnly } = await import("../src/router-listed-only.js");
@@ -163,6 +164,36 @@ ok(/placeholder host \(\.example is reserved/.test(reservedHostError("https://se
   ok(v.body.ok === true && v.body.checks.paymentRequired.readFrom === "PAYMENT-REQUIRED header" && v.body.checks.paymentRequired.mainnetNetworks.join() === "eip155:8453", "a 402 with its requirements in the header is read from the header");
   v = validateSellerDocuments({ paymentRequired: { status: 402, body: JSON.stringify({ accepts: [accept("base-sepolia")] }) } });
   ok(v.body.ok === false && /testnet/.test(v.body.checks.paymentRequired.error) && v.body.checks.paymentRequired.readFrom === "body", "a testnet-only 402 fails and says so");
+  // A whole answer pasted with its headers, as curl prints it.
+  {
+    const head = (name = "PAYMENT-REQUIRED", eol = "\r\n") => ["HTTP/2 402 ", "content-type: application/json", `${name}: ${b64}`, "x-other: a:b", "", '{"error":"Payment required"}'].join(eol);
+    const check = (paymentRequired) => validateSellerDocuments({ paymentRequired }).body.checks.paymentRequired;
+    const verbose = `< HTTP/1.1 402 Payment Required\n< Payment-Required: ${b64}\n< \n{}`;
+    const session = (eol = "\n", before = "") => `${before}* Host api.acme.dev:443 was resolved.${eol}*   Trying 192.0.2.1:443...${eol}* [HTTP/2] [1] [:path: /x]${eol}> GET /x HTTP/2${eol}> Host: api.acme.dev${eol}> Accept: */*${eol}> ${eol}* Request completely sent off${eol}< HTTP/2 402 ${eol}< content-type: application/json${eol}* Added cookie a="b" for domain api.acme.dev${eol}< payment-required: ${b64}${eol}< ${eol}{ [31 bytes data]${eol}{"error":"Payment required"}* Connection #0 to host api.acme.dev left intact`;
+    for (const [what, raw] of [["curl -i", head()], ["a lowercase name and bare newlines", head("payment-required", "\n")], ["curl -v", verbose], ["a whole curl -v session", session()], ["the same with its prompt and a redirect before it", `$ curl -vL https://api.acme.dev/x\n${session("\n", "* Trying\n> GET /x HTTP/1.1\n> \n< HTTP/1.1 301 Moved\n< location: /y\n< \n* Ignoring the response-body\n")}`], ["the prompt above curl -i", `me@host ~ % curl -i https://api.acme.dev/x\n${head()}`], ["the header line alone", `Payment-Required: ${b64}`], ["an earlier answer above it", `HTTP/1.1 301 Moved\r\nlocation: /x\r\n\r\n${head()}`]]) {
+      const c = check(raw);
+      ok(c.ok === true && c.status === 402 && c.readFrom === "PAYMENT-REQUIRED header", `a raw 402 is read from its header: ${what} (${c.error || "ok"})`);
+    }
+    ok(/status is 200/.test(check(head().replace("402", "200")).error) && /whole answer as text/.test(check("payment required please").error) && /no payment requirements/.test(check("HTTP/1.1 402 Payment Required\r\n\r\nnope").error), "another status, plain text and a 402 with no requirements keep their own causes");
+    const v1 = JSON.stringify({ x402Version: 1, accepts: JSON.parse(Buffer.from(b64, "base64").toString("utf8")).accepts });
+    const bodyOnly = `* Trying\n> GET /x HTTP/1.1\n>\n< HTTP/1.1 402 Payment Required\n< content-type: application/json\n<\n${v1}`;
+    ok(["", "\n* Connection #0 to host api.acme.dev left intact", "* Connection #0 to host api.acme.dev left intact\n"].every((end) => parseRawAnswer(bodyOnly + end).body.trim() === v1) && parseRawAnswer("> GET /x HTTP/1.1\n> Host: a.example") === null, "curl's own lines around a 402's body are not read as the body, and a request alone is no answer");
+    const t0 = oursMs(); check("* Connection #0 to host a left intact ".repeat(13_000)); check(`< HTTP/1.1 402 x\n< \n${"* Connection #0 to host a left intact ".repeat(13_000)}`); check("> a\n".repeat(130_000)); check(`HTTP/1.1 402 x\n${"a:b\n".repeat(120_000)}`); check("HTTP/1.1 402 x\n\n".repeat(30_000)); check("x".repeat(512 * 1024));
+    const readMs = oursMs() - t0;
+    ok(readMs < 1000, `a paste at the size limit is read quickly (${Math.round(readMs)} ms)`);
+    // The paste box sends such a paste whole, and only the body of an answer that is no 402.
+    const { runInNewContext } = await import("node:vm");
+    const js = (await import("node:fs")).readFileSync(new URL("../assets/js/seller-check.js", import.meta.url), "utf8");
+    const sent = (text) => {
+      let submit, body; const el = (value = "") => ({ value, textContent: "", focus() {}, appendChild() {}, addEventListener: (_t, f) => { submit = f; } });
+      const els = { "check-doc": el(), "check-out": el(), "check-text": el(text), "check-origin": el("") };
+      runInNewContext(js, { document: { getElementById: (id) => els[id], createElement: () => el() }, fetch: (_u, o) => { body = JSON.parse(o.body); return new Promise(() => {}); }, atob });
+      submit({ preventDefault() {} }); return body;
+    };
+    ok(sent(head()).paymentRequired === head() && sent(verbose).paymentRequired === verbose && check(sent(session()).paymentRequired).readFrom === "PAYMENT-REQUIRED header" && check(sent(bodyOnly).paymentRequired).status === 402 && check(sent(`$ curl -i https://api.acme.dev/x\n${head()}`).paymentRequired).ok && check(sent(head()).paymentRequired).ok, "the paste box sends a raw 402 whole");
+    ok(sent('$ curl -v https://a.example\n* Trying\n> GET / HTTP/1.1\n> \n< HTTP/1.1 200 OK\n< x: y\n< \n{"resources":[]}* Connection #0 to host a.example left intact').manifest === '{"resources":[]}', "a manifest pasted from a curl -v session is sent as the manifest");
+    ok(sent('HTTP/2 200\r\ncontent-type: application/json\r\n\r\n{"resources":[]}').manifest === '{"resources":[]}' && sent('{"resources":[]}').manifest === '{"resources":[]}' && sent(b64).paymentRequired.headers["PAYMENT-REQUIRED"] === b64, "a manifest pasted with its headers is sent as the manifest; the other pastes are sent as before");
+  }
   v = validateSellerDocuments({ paymentRequired: { status: 200, body: {} } });
   ok(v.body.ok === false && /status is 200/.test(v.body.checks.paymentRequired.error), "an answer that is not a 402 fails on its status");
   v = validateSellerDocuments({ paymentRequired: { status: 402, body: "payment required" } });

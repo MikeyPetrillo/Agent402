@@ -35,6 +35,7 @@ import { sellerOrgLd } from "./site-org.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { siteOrgRef } from "./site-org.js";
 import { createJsonDocument } from "./json-document.js";
+import { relatedLinksHtml } from "./related-links.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, breadcrumbLd as sharedBreadcrumbLd, sepRowCss, HOME_CRUMB } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 import { HUMAN_PRODUCTS, NOT_ON_SALE_HERE, cardReportsOnSale } from "./human-checkout.js";
@@ -641,7 +642,7 @@ function shell({ title, description, canonical, baseUrl, body, jsonLd, degraded 
     // the X-Robots-Tag header the route sends with it.
     ...(degraded ? { robots: "noindex, follow" } : {}),
     extraCss: REPORTS_CSS + PROGRAMMATIC_CSS,
-    body: `<div class="wrap ml-col">${breadcrumbNavFromLd(baseUrl, jsonLd)}${body}</div>${ledgerFooterCompact()}<script src="/js/report-buy.js"></script><script src="/js/alert-signup.js"></script>`,
+    body: `<div class="wrap ml-col">${breadcrumbNavFromLd(baseUrl, jsonLd)}${body}</div>${relatedLinksHtml("report")}${ledgerFooterCompact()}<script src="/js/report-buy.js"></script><script src="/js/alert-signup.js"></script>`,
     jsonLd,
   });
 }

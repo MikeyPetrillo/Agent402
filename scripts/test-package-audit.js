@@ -16,7 +16,11 @@
 // pins that), so a new upstream advisory never holds a deploy. An advisory
 // that cannot be fixed yet is accepted in scripts/package-audit-accepted.json,
 // keyed "<package>@<version>:<dependency>" (one exact version of ours, so the
-// next release is judged afresh), each with a reason. A missing npm fails; an
+// next release is judged afresh), each naming the advisory ids it accepts
+// (GHSA ids) and a reason. Only those advisories are accepted: a newer
+// advisory on the same dependency, in the same version of ours, is open and
+// fails, since an entry that named only the dependency would have let it
+// through unread. A missing npm fails; an
 // unreachable registry (a network error, a registry 5xx) is a loud ::warning::
 // and exit 0, as in scripts/socket-check.js: someone else's outage is not
 // evidence about our packages, and the publish that follows needs the same
@@ -50,13 +54,42 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
-// High and critical counts from an `npm audit --json` answer (npm 7+ shape).
-function highFindings(auditJson) {
+const GHSA_ID = /^GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}$/i;
+const isHigh = (severity) => severity === "high" || severity === "critical";
+// The high and critical advisories behind one entry of an audit answer, by
+// id (lower case). An entry's `via` holds advisories (objects, each with the
+// advisory's address) and the names of other entries it gets its advisories
+// through; those are followed. An advisory whose address names no GHSA id is
+// kept under that address, so it can match no accepted id.
+export function advisoryIdsOf(vulnerabilities, name, seen = new Set()) {
+  const ids = new Set();
+  if (seen.has(name)) return ids;
+  seen.add(name);
+  for (const via of vulnerabilities?.[name]?.via || []) {
+    if (typeof via === "string") { for (const id of advisoryIdsOf(vulnerabilities, via, seen)) ids.add(id); continue; }
+    if (!via || typeof via !== "object" || !isHigh(via.severity)) continue;
+    const last = String(via.url || "").split("/").pop() || "";
+    ids.add(GHSA_ID.test(last) ? last.toLowerCase() : `unnamed:${String(via.url || via.source || via.title || "advisory")}`);
+  }
+  return ids;
+}
+// High and critical counts from an `npm audit --json` answer (npm 7+ shape),
+// each named entry with the ids of the advisories behind it.
+export function highFindings(auditJson) {
   const v = auditJson?.metadata?.vulnerabilities || {};
-  const names = Object.entries(auditJson?.vulnerabilities || {})
-    .filter(([, x]) => x?.severity === "high" || x?.severity === "critical")
-    .map(([n, x]) => `${n} (${x.severity})`);
-  return { count: Number(v.high || 0) + Number(v.critical || 0), names };
+  const all = auditJson?.vulnerabilities || {};
+  const high = Object.entries(all).filter(([, x]) => isHigh(x?.severity));
+  const names = high.map(([n, x]) => `${n} (${x.severity})`);
+  const findings = high.map(([n, x]) => ({ name: n, label: `${n} (${x.severity})`, ids: [...advisoryIdsOf(all, n)].sort() }));
+  return { count: Number(v.high || 0) + Number(v.critical || 0), names, findings };
+}
+// The advisories of one finding that `entry` (an accepted entry, or
+// undefined) does not accept. A finding with no entry, or one whose
+// advisories could not be read (no id at all), is open whole.
+export function openAdvisories(finding, entry) {
+  if (!entry) return finding.ids.length ? finding.ids : ["not accepted"];
+  if (!finding.ids.length) return ["its advisories could not be read"];
+  return finding.ids.filter((id) => !entry.advisories.has(id));
 }
 
 const ACCEPTED_FILE = join(ROOT, "scripts", "package-audit-accepted.json");
@@ -75,7 +108,8 @@ export function tarballNotServedYet(text) {
   return /\bE404\b/.test(String(text || "")) && /404 Not Found - GET \S+\/-\/\S+\.tgz\b/.test(String(text || ""));
 }
 
-// The accepted list: { "<package>@<version>:<dependency>": "reason" }.
+// The accepted list: { "<package>@<version>:<dependency>": { advisories: ["GHSA-...", ...], reason: "..." } }.
+// An entry is kept as { advisories: a Set of ids in lower case, reason }.
 export function readAccepted(raw) {
   const out = new Map(), bad = [];
   const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
@@ -83,8 +117,10 @@ export function readAccepted(raw) {
   for (const [k, v] of Object.entries(obj)) {
     if (k.startsWith("_")) continue;
     if (!/^(@[a-z0-9._-]+\/)?[a-z0-9._-]+@\d+\.\d+\.\d+[^:]*:(@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(k)) bad.push(`${k}: key is not "<package>@<version>:<dependency>"`);
-    else if (typeof v !== "string" || v.trim().length < 20) bad.push(`${k}: needs a reason`);
-    else out.set(k, v);
+    else if (!v || typeof v !== "object" || Array.isArray(v)) bad.push(`${k}: needs { advisories, reason } (an entry names the advisories it accepts)`);
+    else if (!Array.isArray(v.advisories) || v.advisories.length === 0 || !v.advisories.every((id) => typeof id === "string" && GHSA_ID.test(id))) bad.push(`${k}: needs the GHSA ids it accepts`);
+    else if (typeof v.reason !== "string" || v.reason.trim().length < 20) bad.push(`${k}: needs a reason`);
+    else out.set(k, { advisories: new Set(v.advisories.map((id) => id.toLowerCase())), reason: v.reason });
   }
   return { accepted: out, bad };
 }
@@ -162,8 +198,18 @@ async function main() {
     ok(h.count === 1 && h.names.join() === "ws (high)", `control: a high advisory is counted and named (${h.count}, ${h.names})`);
     ok(highFindings({ metadata: { vulnerabilities: { low: 3, moderate: 1 } } }).count === 0, "control: low and moderate advisories are not counted");
     ok(registryUnreachable("npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/x failed") && registryUnreachable("npm error code E503") && !registryUnreachable("npm error code ERESOLVE") && !registryUnreachable("npm error code E404"), "control: a network failure or registry 5xx reads unreachable; ERESOLVE and 404 do not");
-    const a = readAccepted({ _note: "x", "a402-example@1.2.3:ws": "held by a pinned dependency with no patched release; drop on the next bump", "client:ws": "a reason that is long enough", "x@1.0.0:y": "" });
-    ok(a.accepted.size === 1 && a.accepted.has("a402-example@1.2.3:ws") && a.bad.length === 2, `control: an accepted entry needs an exact version and a reason (${a.accepted.size} kept, ${a.bad.length} refused)`);
+    const why = "held by a pinned dependency with no patched release; drop on the next bump";
+    const a = readAccepted({ _note: "x", "a402-example@1.2.3:ws": { advisories: ["GHSA-aaaa-bbbb-cccc"], reason: why }, "client:ws": { advisories: ["GHSA-aaaa-bbbb-cccc"], reason: why }, "x@1.0.0:y": { advisories: ["GHSA-aaaa-bbbb-cccc"], reason: "" }, "x@1.0.0:old": why, "x@1.0.0:none": { advisories: [], reason: why }, "x@1.0.0:cve": { advisories: ["CVE-2026-0001"], reason: why }, "x@1.0.0:no-list": { reason: why } });
+    ok(a.accepted.size === 1 && a.accepted.has("a402-example@1.2.3:ws") && a.bad.length === 6, `control: an accepted entry needs an exact version, the GHSA ids it accepts and a reason; a bare reason, as entries were once written, is refused (${a.accepted.size} kept, ${a.bad.length} refused)`);
+    // An entry accepts its own advisories only: a newer advisory on the same dependency, direct or reached through another package, is open.
+    const adv = (id, severity = "high") => ({ source: 1, name: "ws", url: `https://github.com/advisories/${id}`, severity });
+    const answer = (wsVia) => ({ metadata: { vulnerabilities: { high: 2 } }, vulnerabilities: { ws: { severity: "high", via: wsVia }, viem: { severity: "high", via: ["ws"] }, loop: { severity: "high", via: ["loop", "viem"] }, low: { severity: "low", via: [adv("GHSA-llll-llll-llll", "low")] } } });
+    const entry = a.accepted.get("a402-example@1.2.3:ws");
+    const known = highFindings(answer([adv("GHSA-AAAA-BBBB-CCCC")])), newer = highFindings(answer([adv("GHSA-aaaa-bbbb-cccc"), adv("GHSA-nnnn-eeee-wwww"), adv("GHSA-mmmm-mmmm-mmmm", "moderate")])), unnamed = highFindings(answer([{ source: 7, name: "ws", url: "https://example.test/advisory/7", severity: "critical" }])), blank = highFindings(answer([]));
+    const openOf = (h) => h.findings.map((f) => openAdvisories(f, entry).join("+") || "none").join(" ");
+    ok(known.findings.length === 3 && openOf(known) === "none none none" && openOf(newer) === "ghsa-nnnn-eeee-wwww ghsa-nnnn-eeee-wwww ghsa-nnnn-eeee-wwww" && openAdvisories(known.findings[0], undefined).join() === "ghsa-aaaa-bbbb-cccc",
+      `control: an accepted entry covers the advisories it names, on the dependency and on what reaches it, and a newer advisory on the same dependency is open (${openOf(known)} | ${openOf(newer)})`);
+    ok(unnamed.findings.length === 3 && unnamed.findings.every((f) => openAdvisories(f, entry).join().startsWith("unnamed:")) && blank.findings.length === 3 && blank.findings.every((f) => openAdvisories(f, entry).join() === "its advisories could not be read"), `control: an advisory with no GHSA id, or a finding whose advisories cannot be read, is never accepted (${openOf(blank)})`);
     ok(tarballNotServedYet("npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/a/-/a-1.0.0.tgz - Not found") && !tarballNotServedYet("npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/a - Not found") && !tarballNotServedYet("npm error code ERESOLVE"), "control: a 404 on a listed version's tarball reads not served yet; a 404 on the package does not");
     ok(dryRun({ PACKAGE_AUDIT_DRY_RUN: "1" }) && !dryRun({}) && !dryRun({ PACKAGE_AUDIT_DRY_RUN: "true" }), "control: the dry run is on only for PACKAGE_AUDIT_DRY_RUN=1");
   }
@@ -173,7 +219,7 @@ async function main() {
     let raw = null;
     try { raw = JSON.parse(readFileSync(ACCEPTED_FILE, "utf8")); } catch (e) { raw = null; }
     const r = readAccepted(raw);
-    ok(raw && !r.bad.length, `scripts/package-audit-accepted.json reads, every entry keyed to one version with a reason${r.bad.length ? ` (${r.bad.join("; ")})` : ""}`);
+    ok(raw && !r.bad.length, `scripts/package-audit-accepted.json reads, every entry keyed to one version, with the advisory ids it accepts and a reason${r.bad.length ? ` (${r.bad.join("; ")})` : ""}`);
     accepted = r.accepted;
   }
 
@@ -259,8 +305,9 @@ async function main() {
       ok(read, `${label}: npm audit answered${read ? "" : ` (${String(audit?.error?.summary || out).slice(0, 300)})`}`);
       if (!read) continue;
       const h = highFindings(audit);
-      const open = h.names.filter((n) => !accepted.has(`${pkg.name}@${pkg.version}:${n.replace(/ \((high|critical)\)$/, "")}`));
-      const kept = h.names.length - open.length;
+      // A finding is accepted only when every advisory behind it is one its entry names.
+      const open = h.findings.map((f) => ({ f, left: openAdvisories(f, accepted.get(`${pkg.name}@${pkg.version}:${f.name}`)) })).filter((x) => x.left.length).map((x) => `${x.f.label}: ${x.left.join(", ")}`);
+      const kept = h.findings.length - open.length;
       const auditLine = `${label}: npm audit --omit=dev finds no high or critical advisory in a consumer install${kept ? ` beyond ${kept} accepted` : ""}${open.length ? ` (${open.length}: ${open.join(", ")})` : ""}`;
       if (open.length && dryRun()) warn(`dry run, not a failure here (the release gate fails on it): ${auditLine}`);
       else ok(open.length === 0, auditLine);

@@ -39,12 +39,12 @@ import { wholeAnswer, OwedAnswers } from "./whole-answer.js";
 export { AsyncJobPendingError } from "./async-job.js";
 // The settings read from the environment (./settings.js, the same file too).
 import { baseUrlSetting, creditsKeySetting, maxPerCallSetting, dailyLimitSetting, readCreditsBalance } from "./settings.js";
-export { Agent402Error, ERROR_CODES, SpendingLimitError, WalletRequiredError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, FUNDING_REASONS, errorClassFor, errorOfAnswer, agent402ErrorOf, isNetworkFailure, saysNotCharged, toolErrorResult } from "./errors.js";
+export { Agent402Error, ERROR_CODES, PAYMENT_SETUP_REQUIRED, WALLET_REQUIRED, SpendingLimitError, WalletRequiredError, PaymentSetupRequiredError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, FUNDING_REASONS, errorClassFor, errorOfAnswer, agent402ErrorOf, isNetworkFailure, saysNotCharged, toolErrorResult } from "./errors.js";
 
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-runner-tools/0.4.5";
+const USER_AGENT = "agent402-runner-tools/0.5.0";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -457,7 +457,7 @@ export function agent402ToolSpecs({ baseUrl, fetch: payFetch, fetchImpl = global
     {
       name: "agent402_about",
       description:
-        "Return the Agent402 service manifest (/.well-known/x402): identity, payment options (x402 networks + proof-of-work), capability map, MCP connector, the neutral cross-seller discovery surface, and trust signals.",
+        "Return the Agent402 service manifest (/.well-known/x402): identity, payment options (x402 networks + proof-of-work), capability map, MCP connector, the cross-seller discovery surface, and trust signals.",
       parametersJsonSchema: { type: "object", properties: {} },
       execute: () => getJSON(`/.well-known/x402`),
     },
@@ -800,7 +800,7 @@ async function runCall({ base, slug, params, payFetch, fetchImpl, spend, trail, 
   const pricingRes = await discoveryFetch(namedFetch(fetchImpl), "could not load catalog (GET /api/pricing)", `${base}/api/pricing`);
   const pricing = await jsonOf(pricingRes);
   const entry = (pricing.endpoints || []).find((e) => e.slug === slug);
-  if (!entry) throw new UnknownToolError(slug, `unknown tool "${slug}": use agent402_find or agent402_route to discover one`);
+  if (!entry) throw new UnknownToolError(slug, `unknown tool "${slug}": use agent402_find or agent402_route to discover one`, { findTool: "agent402_find" });
 
   let idem = `a402oa2-${createHash("sha256").update(`${slug}:${JSON.stringify(params)}:${Date.now()}:${Math.random()}`).digest("hex").slice(0, 24)}`;
   // The same call made while its paid run is still going: that run is

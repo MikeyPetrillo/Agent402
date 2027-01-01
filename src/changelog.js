@@ -1,6 +1,7 @@
 import { freePreviewOn } from "./seller-free-preview-copy.js";
 import { newsletterOn, newsletterFormHtml, newsletterScript } from "./newsletter-form.js";
 import { weeklyNoteOn } from "./seller-weekly-note-copy.js";
+import { firstSaleMailOn } from "./seller-first-sale-copy.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { upstreamKeyEnabled, upstreamKeyAnyTool } from "./upstream-key.js";
@@ -55,6 +56,7 @@ import { lifetimeMs as priceWebhookLifetimeMs, maxPerRegistrant as priceWebhookM
 import { UPTO_GAS_SPONSOR_DEFAULTS } from "./upto-gas-budget.js";
 import { cheaperRetryEnabled } from "./cheaper-retry.js";
 import { receiptLogEnabled } from "./receipt-log-switch.js";
+import { keptAnswerCopiesOn } from "./idempotency-durable.js";
 import { burnEnabled } from "./tools/video-join-kit.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
 import { proseHtml, proseCodeHtml } from "./prose-html.js";
@@ -112,6 +114,157 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  // 2.29.22 begin
+  {
+    date: "2027-01-01",
+    title: "A new error code in the packages, a header on answers kept without a key, privacy page updates and corrected price claims",
+    items: [
+      "Packages: Breaking: in agent402-client and every adapter package, JavaScript and Python, the error thrown when a paid tool is called with no way to pay now has `code` `\"PAYMENT_SETUP_REQUIRED\"`. It was `\"WALLET_REQUIRED\"`. agent402-client and the two Python packages, agent402-structured-tools and agent402-worker-functions, move to 1.0.0 for this change; the other adapter packages move to a new 0.x version. Earlier versions of the adapter packages that install agent402-client keep the earlier client and the earlier code. Code that compares `e.code` with the string `\"WALLET_REQUIRED\"`, or uses that string as a `switch` case, stops matching once you update: compare with `\"PAYMENT_SETUP_REQUIRED\"`. With `returnErrors: true` (`return_errors=True` in Python), `error.code` in the result changed the same way. So did `agent402Code` in the results of agent402-actions-plugin and the Python agent402-worker-functions, and the code in brackets in the failure text of the JavaScript agent402-worker-functions. Code that checks `instanceof WalletRequiredError`, `e.name` or `ERROR_CODES.WalletRequiredError` keeps working. The old string is on the error as `e.legacyCode` (`legacy_code` in Python). Two constants are new, `PAYMENT_SETUP_REQUIRED` and `WALLET_REQUIRED`, and both equal the new string. The class keeps its name and is also exported as `PaymentSetupRequiredError`; `instanceof` holds for both names.",
+      "Packages: agent402-client 1.0.0: the new code. `verifyReceipt` and `verifyReceiptInclusion` also accept the published key document or a saved pin file as `keys`, and `verifyReceiptInclusion` answers with `detail`, one sentence on the reason.",
+      "Packages: agent402-messages-tools, agent402-function-tools, agent402-function-calling, agent402-agent-loop-tools and agent402-actions-plugin 0.7.0, agent402-action-provider 0.6.0 and agent402-worker-functions 0.4.0: the new code, and each needs agent402-client 1.0.0 or later.",
+      "Packages: agent402-stream-tools and agent402-structured-tools 0.6.0, agent402-dev-kit-tools and agent402-runner-tools 0.5.0: the new code.",
+      "Packages: The Python packages agent402-structured-tools 1.0.0 and agent402-worker-functions 1.0.0: the new code, with `legacy_code`.",
+      "Packages: The READMEs of agent402-messages-tools, agent402-function-tools, agent402-function-calling and agent402-agent-loop-tools open with an example that needs no LLM key, credits key or wallet: it loads the tools and runs one free tool.",
+      "Packages: agent402-receipt-verify 0.3.0: a command that is missing a value names it in one line before the usage text, and an option with no value, an empty value or an unknown name exits 2 and is named. Before, the check it asked for was skipped without a word. `<command> --help` on its own prints the usage; for the `check` commands it exits 2, so a receipt read from elsewhere cannot pass as a request for help. In code, `verifyReceipt` checks every value it is given, also an empty one, and both the body and the digest when it is given both. `read-root` refuses a node address that is not an http or https URL, and says when a day has not ended yet or is too far back to have an entry. A JSON file that does not parse is named. A check with no pin file yet says which `pin` command to run. A receipt whose `iat` is not a date string is refused as `iat_not_a_date`, where it was `key_not_valid_at_issue`. `check-report` on a file that is not a report gives only that reason. The package holds a sample receipt with its own test key to try `check` on; no server's keys accept it.",
+      "Packages: agent402-mcp 0.25.4 uses the current MPP package. With `AGENT402_PURCHASE_RECORD_URL` set to the `https` address of a purchase record you choose, `pay.fetch` sends it the URL it is about to call, without the query, and the HTTP method, and shows the date of the last delivery it has in the approval prompt. It is off unless you set it, and it never changes what is paid.",
+      "Packages: agent402-mcp: when a seller's 402 can be paid on more than one network, `pay.fetch` reads what your wallet holds on Base and on Solana and pays the cheapest option, Base first when prices are equal, leaving out one a balance read shows it cannot cover. On Solana it counts only the token account the payment is signed from. Before, it signed for the cheapest option without looking, and the payment was refused when the coin was on another network. If every balance can be read and none is enough, it signs no payment for them and says how much is short on each network. A balance on any other network is not read: such an option is still paid first when it costs less, and if it is refused for lack of funds the answer names the dearer option a balance read covers, and its price. A catalog call chooses between Base and Solana the same way when both an EVM key and a Solana key are set.",
+      "Packages: agent402-mcp: `pay.fetch` now honors `AGENT402_NETWORKS`, which it ignored before: it pays an x402 or Tempo offer only on a network you list, and refuses a 402 with none of them before anything is signed. In `pay.fetch` and in catalog calls the order you list decides between options of equal price; in catalog calls it used to come before the price. If you already set it, add `tempo` to keep paying Tempo offers. Your own Link card is not limited by it.",
+      "Packages: agent402-mcp: in `pay.fetch`, an approval pays only the kind of payment it was given for. A retry with a `linkSpendRequestId` is paid by card or not at all, and a `quoteId` that has not expired is refused when the payment would now be of a different kind than the one quoted. Before, if the seller changed its offer between the approval and the retry, the payment could come from the wallet instead of the approved card, or a charge could take the place of a quoted session deposit. A quote or prompt for an MPP session now covers the price of a call as well as the deposit, and the prompt shows both. If the seller later changes that price, a new session is opened under the usual approval rule. One `linkSpendRequestId` runs one card payment, also when two calls send it at the same time. Card payments are off unless you turn them on.",
+      "Packages: agent402-tollbooth 0.15.2: the README says what the default does: people browse free, and AI crawlers and clients that name no user agent get a `402 Payment Required`. The Docker image installs 0.15.2.",
+      "Packages: agent402-mcp: when `AGENT402_CONFIG_DIR` or `AGENT402_KEY_STORE` is set, `init`, `setup` and `wallet new` put it in the client config they write or print, and `upgrade` adds it to an entry that has neither setting and no wallet key. Before, the server your client started could miss the wallet or credits key stored there. No key is ever written.",
+      "Packages: agent402-mcp: when a seller answers a `pay.fetch` payment by saying the wallet holds too little, our answer now starts with the wallet's address, its balance where it can be read, and how to fund it. A quote warns when a balance read earlier is below the price. A payment whose settlement is not confirmed is still reported as unconfirmed.",
+      "Packages: agent402-mcp: a name in `AGENT402_NETWORKS` that is no network is named in the log at start, in `payment.info` and in the refusal, and still allows nothing. An entry that may be a key, or more than one such name, is reported without its text. An `AGENT402_PURCHASE_RECORD_URL` that cannot be used is named in the log. A page that answers an error without asking for payment is reported with its HTTP status, and the refusal of a local `http` address names the setting that allows it.",
+      "Packages: agent402-mcp: `catalog.find` rows carry `free` and `freeVia`. `init` names a wallet already stored instead of offering a new one, and asks for a restart only after a change. `receipts`, `setup` and `wallet new` refuse an argument they do not know and exit 1. The warning about a key kept in a file gives the actual reason.",
+      "Packages: The adapter packages, JavaScript and Python: for a tool slug that does not exist, the answer points to the search tool the model was given. In some of them `nextStep` said to call one of the tools by its exact name. `UnknownToolError` in agent402-client takes that search tool's name as `findTool`.",
+      "Packages: agent402-mcp: our answers print a network or scheme name from a seller's 402 only when it is one we know or an EVM chain number; anything else there is called unrecognized, and long lists are cut. An argument a command does not know is named only when it is an option of letters and hyphens, so a key typed there by mistake is not printed. `pay.fetch` also refuses a private address written in IPv6 form.",
+      "Packages: agent402-client: the errors of `withNetworkPreference` and `withPayeeAllowlist` print a seller's network only when it is one we know or an EVM chain number, and its address only when it decodes as one.",
+      "Packages: agent402-tollbooth, agent402-receipt-verify and agent402-model-provider 0.9.9: an argument a command does not know is named only when it is an option of letters and hyphens, so a key typed there by mistake is not printed. agent402-tollbooth and agent402-receipt-verify also say when an option was written with `=`, since they take its value after a space. agent402-model-provider also refuses a spending cap that starts with `0x`, such as a key pasted there, which it read as a very large cap.",
+      "Packages: agent402-mcp, agent402-tollbooth and agent402-model-provider: an error about a setting that cannot be used names the setting and no longer prints its value, in case it is a key. Two are still shown: a single short name in `AGENT402_NETWORKS`, and a file or folder path that does not look like a key. In agent402-mcp a spending cap that starts with `0x` is no longer read as an amount; it was read as a very large cap.",
+      "Packages: agent402-mcp does not start when `AGENT402_URL` is not a full `http` or `https` address, or when `AGENT402_CONFIG_DIR` does not read as a folder. agent402-model-provider checks `AGENT402_HOME` and `AGENT402_OPENCLAW_HOME` the same way, and agent402-tollbooth refuses a stats or replay file whose name reads as a key or an address.",
+      "Packages: agent402-mcp: `pay.fetch` and the local payment log show a recipient and a transaction only in the form their network uses. For a card payment, `payTo` no longer gives the seller's Stripe profile id, only a short fingerprint of it. A Solana transaction id that could not be checked against the payment signed here is marked as reported by the seller.",
+      "Packages: agent402-tollbooth: the demo no longer opens with warnings about its own setup.",
+      "Packages: agent402-tollbooth: a payment that settles late, while the same payment is being checked again, gets its page on that second request. Before, that second answer could still say the outcome was unknown, and a gate with the owner's own payment check, or the edge gate, could keep saying so. An MPP buyer whose page comes on such a second request now gets its `Payment-Receipt` too.",
+      "Payments: A JSON answer to a call paid with a signed EVM payment and sent with no `Idempotency-Key` carries the response header `X-Agent402-Kept-Answer: same-payment` when it is kept under the payment itself, and so does its replay. The OpenAPI document lists the header, and a browser can read it across origins.",
+      "Payments: When a charge was owed back because its answer could not be kept, and the refund has since been sent or paid, a repeat of the call now says so in its `409 answer_not_kept`, and `refundOwed` is `false` once it is paid. It went on saying the charge was owed.",
+      "Payments: When our store cannot be read for a moment, a repeat of a paid call can get a `503` with a time to retry, where before it could be told that its answer was lost, though the answer was intact.",
+      "Credits: More tools count under a second topic for a balance's May not buy list: tools a model answers (embeddings, images, speech, transcripts, reports and briefs), clock and calendar tools, and wallet, payment and onchain tools. A key with one of those topics ticked is now refused these tools too, and is not charged.",
+      "Credits: The email sent after two balances are combined shows each amount rounded down to the cent. It could round up before.",
+      "Privacy: `/privacy` says that the details of a settled payment may be public on its network, and what that means for an answer kept without a key.",
+      "Privacy: `/privacy` and `/dpa` say that a kept answer over 1 MB may also be stored as an encrypted copy in object storage at our hosting provider, and when the copy is deleted. `/trust` lists those copies while they are made.",
+      "Privacy: `/privacy`, `/trust` and `/dpa` say that our hosting provider takes a snapshot of the database's disk each day and deletes each one within a week.",
+      "Privacy: `/privacy` and `/dpa` are dated 2027-01-01.",
+      "Tools: `funding-screener` puts every funding rate whose hours are known on 8 hours before it compares, ranks or annualizes. Until now each rate was read as an 8-hour one, so a venue that pays hourly came out eight times too small and one that pays every 4 hours came out at half. Each venue in `highest` and `lowest` now shows `rateHours` and `rateHoursFrom`. A venue whose hours no source we read states is counted under `hoursUnknown`, which names the largest, and kept out of the funding figures, and `funding.coverage` says how much of the open interest they cover. `annualizationAssumes` is gone.",
+      "Tools: `perp-basis` answers `null` for `fundingIntervalHours`, `per8h` and `aprPct` when a venue's interval is not stated, where it assumed 8 hours.",
+      "Tools: `treasury-yield-curve`, `treasury-yield-history`, `yield-curve-spread`, the Treasury series of `us-macro-series` and the reports built on them now answer in the first days of January with the last rates of the old year, under their own dates. Before, they could answer `503` until the U.S. Treasury posted its first file of the new year.",
+      "Tools: Some of our price claims were wrong, and we removed them. `multi-search` promised a 20% volume discount and `search` called it cheaper, but the same searches cost less one at a time. `screenshot` called `render` cheaper; it costs more. `evm-rpc` said six named reads cost less; three do. `ticker-pack` said it was cheaper than its parts bought separately, but the dossier and the insider report cost less on their own. No price changed.",
+      "Tools: `tts-lite` said it costs a fraction of the `/api/tts` price, which was wrong for short texts. It now says what holds: one flat price, under the `/api/tts` quote at every length.",
+      "Tools: The \"from\" prices of `tts` and `tts-hd` were too low: they were the quote for an empty text, which is refused. Our pages and agent402-mcp 0.25.4 now show the least a real request pays. The quotes themselves did not change.",
+      "Tools: `/api/route` now puts first, among this server's own tools, the one `/api/find` answers the task with. For \"convert 100 USD to EUR\" that was an audio converter; it is now `fx-rate`. No outside seller loses a place.",
+      "Tools: When no row within the request's filters matches the words of a task, `/api/route` answers with the one tool `/api/find` leads with, and says so in `matchNote`. A tool this server cannot run is marked `available: false` there too.",
+      "Tools: `/api/find` and `/api/route` called without a task name the missing field, `q`, in `missing` and `hint`. They suggested filing a wish, or said nothing.",
+      "Tools: `perp-basis` no longer gives a `nextFundingTime` in the past. A time that has just passed is moved on by the venue's own interval. It is `null` when no interval is stated or the time is more than one interval old. `perp-signal` reads the same time.",
+      "Tools: `perp-basis`, `perp-funding` and `perp-funding-screener` say which funding rate they give, current or settled. `funding-screener` says in a new `rateType` field that its source does not state which one it lists, so its rate can differ from theirs, even in sign.",
+      "Tools: `us-macro-series` takes `order`: `desc` gives the newest rows first, so `limit` keeps the newest. Without it, rows are oldest first and `limit` keeps the oldest, as before; the description now says so. A cut answer names its `order`.",
+      "Tools: `us-macro-series` and `world-bank-indicator` refuse a range whose end is before its start with a `400`, before asking for payment. `us-macro-series` also refuses a month that is not 01 to 12 or a day that is not 01 to 31. `world-bank-indicator` with an `endYear` before 2018 and no `startYear` starts at that year.",
+      "Tools: The Treasury yield, Treasury debt, CPI, unemployment, Fed funds and Sahm Rule tools, `fx-rate`, `fx-dashboard` and `us-macro-series` now list in `ignoredParams` a date or range field you sent that they do not read.",
+      "Tools: When the Bureau of Labor Statistics refuses a read because its daily limit is used up, the answer says to retry tomorrow. It said 60 seconds.",
+      "Index: The crawl of MPP sellers is no longer put off each time the server restarts.",
+      "Index: When many listings are shown at once, their shown and opened counts are saved sooner.",
+      "Index: A route written as a template, such as `/items/{id}`, that names no price reads \"price not published\", and no longer \"free\". A route whose OpenAPI documents a 402 answer without a price reads the same way. A paid route is no longer folded into a template its seller marks free. At most five such routes are listed for each template.",
+      "Index: A route that one `410` took out of the listing, and that your own manifest, OpenAPI, agents.json or llms.txt still lists, is now usually asked again about once a week and returns when it answers a live `402`. It used to stay out for 30 days. A route you no longer list still does.",
+      "Index: The agent demand report names each entry under what to build by the need itself, in a new `need` field. `topic` still says which group of requests it was counted in, and the audio and video group is now \"Audio, video and live streams\".",
+      "Index: The status page at `/marketplace/seller/<host>` now normally shows a new listing as soon as the registration answers that it is listed. For up to about half a minute it could still say \"Not listed yet\", and a cache could keep that answer for a minute more.",
+      "Index: A seller's status page says in one sentence per network whether our router buys from that seller now. It could give a reason for not buying beside a route it does buy.",
+      "Index: Moving hosts: the form on `/sell` takes the old host under Moving hosts, and the answer to a registration with `replaces` says in a `note` what happened to the old listing. With a shared wallet alone, it says that the old listing stays.",
+      "Index: The answer past the registration limit says that nothing was read and when to try again, and `/sell` states the limit: 5 registrations an hour from one IP address.",
+      "Agents: `/sitemap.xml.gz`, `/.well-known/mcp.json` and `/agents.json` now redirect to the sitemap, the MCP server card and `/.well-known/ai-catalog.json`. They answered `404` before.",
+      "Agents: The preview image of a retired tool answers `410`, or redirects to its replacement's image when there is one. It answered `404` before.",
+      "Agents: `robots.txt` asks every crawler to skip `/api/consent-region` and `/e/`, which only our pages' own scripts call.",
+      "Agents: Tool descriptions, the OpenAPI document and the text files for agents no longer print a period right after an address, so a program that copies the address does not copy the period too.",
+      "Site: `/crawler` says a kept file is sent again only when the call carried an `Idempotency-Key` or a payment identifier.",
+      "Site: `/sell` and each listing's status page say how to prove a move to a new host, with a file on each host or a shared payout wallet, and that only the date the listing was first listed carries over.",
+      "Site: Four new guides: a headless browser API for LLM agents, a web search API with citations, barcode decoding, and tools that need no API key.",
+      "Site: The web scraping guide now starts with web search, `/pricing` says in sentences what common calls cost, and `/guides` lists the guides for sellers and server operators in their own section at the end.",
+      "Site: The OpenClaw guide said a credits key pays for any paid route. That was wrong: it pays for most, but not for routes tied to a wallet's identity or routes that buy from an outside seller.",
+      "Site: The transactions page, the chain pages, the marketplace, its tool directory, `/sell`, the changelog and the company, insider and fund report pages end with a short list of related pages: prices, how to pay per call, and guides on the same subject.",
+      "Site: The API explorer's links to the pages of `GET` tools work again.",
+      "Site: The check on `/sell` and `POST /api/index/validate` read a whole `402` answer pasted with its headers, as `curl -i` prints it.",
+      "Site: On a phone, the lines between rows in stacked tables no longer cross the text, and the tables of the buying at volume guide stack instead of scrolling sideways.",
+      "Site: The year in the footer follows the calendar.",
+      "Site: On a self-hosted copy: `/pricing` names card payment only when reports are on sale by card there, the footer's sentence wraps on a phone, a sentence that opens with \"This server\" has its capital, and in free mode `/llms.txt` says that the connector refuses paid tools.",
+      "Operations: A self-hosted server can keep an encrypted copy of each kept answer over 1 MB in a private bucket of its own, so the answer can be sent again after a restart. Six `IDEM_LARGE_S3_*` settings turn the copies on and `IDEM_LARGE_DURABLE=off` turns them off; `docs/configuration.md` lists them. With none set, nothing changes.",
+      "Operations: `ROUTER_WORKER_HEAP_MB` caps the memory one search worker may hold.",
+      "Operations: After a restart, the search workers start loading before the server takes calls.",
+      "Operations: The refunds alarm leaves out a debt to one of our own wallets or our own credits key; the row stays on the ledger.",
+      "Operations: The MPP payment library is updated to its current release (mppx 0.26.0).",
+      "Operations: Dependencies: docx 9.20.0, music-metadata 13.6.5, posthog-node 6.13.5.",
+    ],
+  },
+  {
+    date: "2027-01-01",
+    title: "Large kept answers after a restart",
+    shownWhen: keptAnswerCopiesOn,
+    items: [
+      "Payments: On a server that keeps encrypted copies of large kept answers (the `IDEM_LARGE_S3_*` settings), a large answer kept for a repeat can be sent again after the server restarts. Before, a repeat that arrived after a restart could find the answer gone.",
+      "Payments: On a server that keeps encrypted copies of large kept answers (the `IDEM_LARGE_S3_*` settings), when a kept answer is lost before its time ends and the call is sent again, the `409` `answer_not_kept` says `refundOwed: true`: a refund of the charge is recorded and held for review. This also covers a large JSON answer paid with a signed payment and no key.",
+      "Payments: On a server that keeps encrypted copies of large kept answers (the `IDEM_LARGE_S3_*` settings), the refund lookup reads `held` for that refund, as the `409` that recorded it says.",
+    ],
+  },
+  {
+    date: "2027-01-01",
+    title: "When a payment for a seller ad is turned away",
+    shownWhen: sellerAdsShown,
+    items: [
+      "Legal: On a server that sets `SELLER_ADS=on`, the advertising terms, dated 2027-01-01, name a time for the refund of a payment we turn away when it arrives (no place free, a card billed outside the country you gave, or another reason on our side): a person here approves it, and we send it to the card within 5 business days of turning the payment away. Your bank may take longer to show it, and the terms name the exceptions.",
+      "Search: On a server that sets `SELLER_ADS=on`, the order's status and our email name the day by which that refund is sent.",
+      "Operations: On a server that sets `SELLER_ADS=on`, a self-hosted server sells no ad until `OPERATOR_TERMS_URL` is set; the order form then asks the buyer to accept the terms at that address.",
+      "Privacy: On a server that sets `SELLER_ADS=on`, when a person's data is erased, an unpaid ad order's payment page that may still be open is closed before the order is deleted.",
+    ],
+  },
+  {
+    date: "2027-01-01",
+    title: "Stricter rules for a free preview link",
+    shownWhen: freePreviewOn,
+    items: [
+      "Index: On a server that sets `SELLER_FREE_PREVIEW=on`, a free preview link has stricter rules, listed on `/sell`: the page must be text, JSON, markdown or simple HTML in UTF-8 with the matching Content-Type, and may hold only headings, text, lists, tables, links and images with basic attributes. A page already shown that no longer passes stops being shown; the seller stays listed.",
+      "Index: On a server that sets `SELLER_FREE_PREVIEW=on`, the three refusals a free preview link can get say more about what to change.",
+      "Index: On a server that sets `SELLER_FREE_PREVIEW=on`, a valid free preview page could be refused when the server was busy. The check now counts only its own processing time.",
+    ],
+  },
+  {
+    date: "2027-01-01",
+    title: "One email at a listing's first purchase",
+    shownWhen: firstSaleMailOn,
+    items: [
+      "Marketplace: On a server that sets `SELLER_FIRST_SALE_MAIL=on`, a listed seller that asks for the weekly note can also ask for one email the first time our router buys from its listing for an outside buyer. It names no buyer.",
+    ],
+  },
+  {
+    date: "2027-01-01",
+    title: "Weekly seller note: a damaged link, and no second note",
+    shownWhen: () => weeklyNoteOn(),
+    items: [
+      "Marketplace: On a server that sets `SELLER_WEEKLY_NOTE=on`, a damaged link from the weekly seller note opens a page that also says how to stop the note, where the server names a contact address.",
+      "Marketplace: On a server that sets `SELLER_WEEKLY_NOTE=on`, a server that stops while it sends a weekly seller note no longer sends the same note a second time.",
+    ],
+  },
+  {
+    date: "2027-01-01",
+    title: "Receipt log on a self-hosted server",
+    shownWhen: receiptLogEnabled,
+    items: [
+      "Receipts: On a server that sets `RECEIPT_LOG=on`, is self-hosted and names no repository of its own, `/receipt-log` and `/api/receipt-log` link no repository and tell the reader to ask the operator where a day's root is published.",
+    ],
+  },
+  {
+    date: "2027-01-01",
+    title: "Request board before it can take posts",
+    shownWhen: requestBoardOn,
+    items: [
+      "Index: On a server that sets `REQUEST_BOARD=on` and is not yet set up to take posts, the request board says it cannot take new requests or answers right now, and leaves out how to post.",
+    ],
+  },
+  // 2.29.22 end
   // 2.29.21 begin
   {
     date: "2026-12-30",

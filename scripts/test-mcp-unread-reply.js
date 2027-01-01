@@ -43,7 +43,8 @@ try {
       let two = await m.call(q);
       const asked = two.err ? two.text : "";
       if (two.err) await waitUntil(async () => { two = await m.call(q); return !two.err; }, { deadlineMs: 15_000, stepMs: 400 });
-      await wait(60);
+      // The kept answer is dropped once its reply is read; on a busy machine that write trails the reply by more than a fixed wait.
+      await waitUntil(async () => rows() === 0, { deadlineMs: 5_000, stepMs: 60 }).catch(() => {});
       const left = rows(), three = await m.call(q);
       // The kept answer is dropped once its reply is read; on a slow machine that write can trail the reply.
       await waitUntil(async () => rows() === 0, { deadlineMs: 5_000, stepMs: 60 }).catch(() => {});

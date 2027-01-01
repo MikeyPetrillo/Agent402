@@ -15,6 +15,7 @@ import { apiExplorerPage } from "../api-explorer.js";
 import { badgeSvg } from "../badges.js";
 import { BLOG_FEED_PATH, blogIndex, blogPost, blogRss } from "../blog.js";
 import { changelogArchivePage, changelogPage, changelogRss } from "../changelog.js";
+import { withRelatedLinks } from "../related-links.js";
 import { contributePage } from "../contribute.js";
 import { DOCS_SITE_ROUTES, docsSlugs } from "../docs.js";
 import { setChainPageFactsReader } from "../market-page.js";
@@ -50,7 +51,9 @@ app.get("/api/x402-economy", async (_req, res) => {
 app.get("/x402-economy", (_req, res) => {
   res.redirect(301, "/marketplace#economy");
 });
-app.get("/changelog", (_req, res) => htmlCache(res, 300, 900).send(changelogPage(BASE_URL)));
+// The changelog closes with its Related list (src/related-links.js), placed
+// here: the page module is the entries' own file.
+app.get("/changelog", (_req, res) => htmlCache(res, 300, 900).send(withRelatedLinks(changelogPage(BASE_URL), "changelog")));
 app.get("/changelog/archive", (_req, res) => htmlCache(res, 300, 900).send(changelogArchivePage(BASE_URL)));
 // The use cases page became the Examples section of /docs (same live prices).
 app.get("/use-cases", (_req, res) => res.redirect(301, "/docs#examples"));

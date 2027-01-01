@@ -121,7 +121,12 @@ export function payPerCallApiPage(baseUrl, catalog, { mpp = mppOffered(), card =
   const free = freeToolCount(catalog);
   const wires = mpp ? "x402 and MPP" : "x402";
   const receipt = receiptsServed() ? "a signed receipt" : "the settlement receipt";
-  const costs = `<p>Most tools cost ${esc(TYPICAL_PRICE_RANGE.text)} per call, and every price is listed on the tool's page and in <a href="/api/pricing">/api/pricing</a> before you pay.${free ? ` ${free} pure-CPU tool${free === 1 ? " is" : "s are"} also free through proof-of-work: the agent solves a small puzzle instead of paying.` : ""}</p>`;
+  // Three priced examples, each read from the catalog and linked to its page;
+  // printed only when all three tools are served.
+  const eg = { search: defOf(catalog, "search"), render: defOf(catalog, "render"), speech: defOf(catalog, "tts-lite") };
+  const egAll = eg.search && eg.render && eg.speech;
+  const examples = egAll ? ` For example, a <a href="/tools/search">web search</a> costs ${esc(eg.search.price)}, a page read in a <a href="/tools/render">real browser</a> costs ${esc(eg.render.price)}, and <a href="/speech">text to speech</a> costs ${esc(eg.speech.price)} a call on the lite tier (model-backed).` : "";
+  const costs = `<p>Most tools cost ${esc(TYPICAL_PRICE_RANGE.text)} per call, and every price is listed on the tool's page and in <a href="/api/pricing">/api/pricing</a> before you pay.${examples}${free ? ` ${free} pure-CPU tool${free === 1 ? " is" : "s are"} also free through proof-of-work: the agent solves a small puzzle instead of paying.` : ""}</p>`;
   const extract = card ? defOf(catalog, "extract") : null;
   const read = extract ? routeParts(extract) : null;
   const creditsOnly = Object.values(catalog).some((d) => d?.creditsOnly === true);
@@ -160,6 +165,7 @@ ${costs}
     { q: "Am I charged when a call fails?", a: "A credits key is debited only when the call succeeds." },
     { q: "Can I limit what the agent spends?", a: "Yes. A key spends only the balance you bought, and on your balance page you can set a limit per call and per day." },
     { q: "Who can buy credits?", a: `Credits are sold ${creditsUsePhrase()}. The credits page has the current terms.` },
+    ...(egAll ? [{ q: "Which tools can an agent pay for per use?", a: `Web search (${eg.search.price} a call), reading a page in a real browser (${eg.render.price}) and text to speech (${eg.speech.price} a call on the lite tier, model-backed) are three of the 500+ tools. Each tool's page lists its price.` }] : []),
   ] : [];
   const body = `
 ${card ? "" : `<p class="sl-lead">A pay-per-call API prices each request on its own and takes payment with it. ${noSignupSentence("No account, no API key and no monthly plan.")} The agent reads the price, pays it and gets the answer.</p>`}
@@ -180,7 +186,7 @@ ${costs}
 </ul>
 ${faq.length ? `${faqHtml(faq)}
 ` : ""}<h2>${card ? "More" : "Start"}</h2>
-${links([...(card ? [["/credits", "Buy credits"]] : []), ["/start", "First call"], ["/learn/pay-per-call-api", "The headers, step by step"], ["/tools", "Browse tools"], ["/paid-mcp-tools", card ? "Our connector for Claude" : "Paid MCP tools"], [ONE_API_GUIDE_PATH, "One API, 500+ tools"], ["/compare", "Compare"]])}`;
+${links([...(card ? [["/credits", "Buy credits"]] : []), ["/start", "First call"], ["/learn/pay-per-call-api", "The headers, step by step"], ["/tools", "Browse tools"], ["/paid-mcp-tools", card ? "Our connector for Claude" : "Paid MCP tools"], [ONE_API_GUIDE_PATH, "One API, 500+ tools"], ["/speech", "Text to speech"], ...(eg.search ? [["/tools/search", "Web search"]] : []), ["/compare", "Compare"]])}`;
   if (card) return page(baseUrl, {
     path: "/pay-per-call-api",
     title: "Pay-per-call API for AI agents by credit card | Agent402",
@@ -240,6 +246,7 @@ ${links([["/guides/add-paid-tools-to-mcp-client", "Add paid tools to your MCP cl
       { q: "Do I need a crypto wallet?", a: `Not for most paid tools: they are paid from credits you buy by card. ${CREDITS_NOT_PAID_TEXT}` },
       { q: "Can I limit what Claude spends?", a: "Yes. You set a daily cap when you connect, and calls are paid only from the balance you bought." },
       { q: "Am I charged when a call fails?", a: "Credits are debited only when the call succeeds." },
+      { q: "Do I need a subscription to add tools to Claude?", a: "Not for these tools. You buy a pack of credits by card, and each successful call comes off the balance at its list price. Claude's own plan is separate." },
       { q: "Does it work on Claude's Free plan?", a: `Yes. ${START_FREE_PLAN_NOTE} ${START_TEAM_NOTE}` },
     ];
     return page(baseUrl, {
@@ -458,7 +465,7 @@ ${pegBlock}${lookbackBlock}
 <p>The figures are computed from market data. Powered by <a href="${esc(COINGECKO_API_URL)}" rel="noopener">CoinGecko</a>; every answer carries the same credit. Agent402 is not affiliated with or endorsed by CoinGecko.</p>
 <p>Information only, not investment advice. A past return, drawdown or volatility describes what happened, and says nothing about what happens next.</p>
 <h2>More</h2>
-${links([[`/tools/${year.slug}`, "Token diligence tool"], ...(peg ? [[`/tools/${peg.slug}`, "Stablecoin depeg watch"]] : []), [INSIDER_TRADES_PATH, "Insider trades by API"], [CLAUDE_FILINGS_PATH, "Crypto stats in Claude"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
+${links([[`/tools/${year.slug}`, "Token diligence tool"], ...(peg ? [[`/tools/${peg.slug}`, "Stablecoin depeg watch"]] : []), [INSIDER_TRADES_PATH, "Insider trades by API"], [CLAUDE_FILINGS_PATH, "Crypto stats in Claude"], ["/markets", "Blockchain data"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
   return page(baseUrl, {
     path: CRYPTO_HISTORY_STATS_PATH,
     title: "Crypto history stats API: return and drawdown | Agent402",

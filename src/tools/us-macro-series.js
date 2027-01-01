@@ -274,6 +274,13 @@ export function _resetUsMacroForTest() { cache.clear(); inflight.clear(); blsDay
 // not use or a 4xx it gave our request is not.
 const busy = (what, cause = null) => markIfSourceOutage(Object.assign(bad(`${what} did not answer or refused the read (the publisher's own limit or outage); retry shortly.${notChargedHere()}`, 503), { retryAfter: 60, attribution: "upstream" }), cause);
 
+// The BLS API's own daily limit (its message names a daily threshold), spent
+// by every caller of this server's key or address: a wait of a minute is
+// wrong for it, and BLS states no reset time, so a day is named.
+const DAY_S = 86_400;
+const blsDailyLimit = (j) => (Array.isArray(j?.message) ? j.message : [j?.message]).some((m) => /\bdaily threshold\b/i.test(String(m ?? "").slice(0, 500)));
+const blsDayUsedUp = () => Object.assign(bad(`The U.S. Bureau of Labor Statistics daily query allowance of this server is used up; its API refused the read. Retry tomorrow, or ask for a window this server has read today.${notChargedHere()}`, 503), { retryAfter: DAY_S, attribution: "upstream" });
+
 // ---- BLS ---------------------------------------------------------------------
 /** One decade of a BLS series (startYear a multiple of 10), oldest first. */
 async function blsDecade(id, startYear) {
@@ -282,7 +289,7 @@ async function blsDecade(id, startYear) {
   const hit = cached(k);
   if (hit) return hit;
   return once(k, async () => {
-    if (!takeBlsQuery()) throw Object.assign(bad(`The U.S. Bureau of Labor Statistics daily query allowance of this server is used up; this decade of the series is not held yet. Retry tomorrow, or ask for a window this server has read today.${notChargedHere()}`, 503), { retryAfter: 3600, capRefusal: CAP_NAMES.blsDay });
+    if (!takeBlsQuery()) throw Object.assign(bad(`The U.S. Bureau of Labor Statistics daily query allowance of this server is used up; this decade of the series is not held yet. Retry after 00:00 UTC, or ask for a window this server has read today.${notChargedHere()}`, 503), { retryAfter: Math.max(1, Math.ceil(DAY_S - (Date.now() / 1000) % DAY_S)), capRefusal: CAP_NAMES.blsDay });
     const key = blsKey();
     const body = { seriesid: [id], startyear: String(startYear), endyear: String(endYear), ...(key ? { registrationkey: key } : {}) };
     const url = key ? "https://api.bls.gov/publicAPI/v2/timeseries/data/" : "https://api.bls.gov/publicAPI/v1/timeseries/data/";
@@ -294,6 +301,7 @@ async function blsDecade(id, startYear) {
       if (e?.statusCode && e.statusCode < 500 && e.statusCode !== 429) throw e;
       throw busy("The U.S. Bureau of Labor Statistics API", e);
     }
+    if (j?.status !== "REQUEST_SUCCEEDED" && blsDailyLimit(j)) throw blsDayUsedUp();
     if (j?.status !== "REQUEST_SUCCEEDED") throw busy("The U.S. Bureau of Labor Statistics API");
     const rows = [];
     for (const d of j?.Results?.series?.[0]?.data || []) {
@@ -431,6 +439,33 @@ export function treasuryArchiveUrl(year, real = false) {
   return `${TREASURY_ARCHIVE_BASE}/${real ? "par-real-yield-curve-rates" : "par-yield-curve-rates"}-${span ? `${span[0]}-${span[1]}` : year}.csv`;
 }
 const treasuryYieldsUrl = (year, real = false) => treasuryArchiveUrl(year, real);
+// A NEW YEAR'S FILE. Treasury puts a year's file up with that year's first
+// rate, and until then its address answers 404 (the 2027 files on 2027-01-01).
+// In that window a 404 for the current year is an empty year, and the answer
+// is the year before's rows under their own dates. The window ends with
+// January 10 (UTC): rates are published on business days, and the first ten
+// days of a January always hold at least five of them, so a file still missing
+// after that is a moved address or an outage, and is answered as a failure. It
+// also ends once this process has read that file: a 404 after a 200 is a
+// failure. Any other status, and a 404 for a past year, always is one.
+export const TREASURY_NEW_YEAR_LAST_DAY = 10;
+const treasuryFilesRead = new Set(); // "nominal:2027": a file read in its own year
+const treasuryFileKey = (year, real) => `${real ? "real" : "nominal"}:${year}`;
+/** Whether `now` is in the days of January in which `year`'s file may not be up yet. */
+export function inTreasuryNewYear(year, now = Date.now()) {
+  const d = new Date(now);
+  return d.getUTCFullYear() === year && d.getUTCMonth() === 0 && d.getUTCDate() <= TREASURY_NEW_YEAR_LAST_DAY;
+}
+/** A file of the current year was read: from here a 404 for it is a failure. */
+export function noteTreasuryFileRead(year, real = false, now = Date.now()) {
+  if (new Date(now).getUTCFullYear() === year) treasuryFilesRead.add(treasuryFileKey(year, real));
+}
+/** Whether the failed read `e` says only that `year`'s file is not up yet. */
+export function treasuryFileNotUpYet(e, year, real = false, now = Date.now()) {
+  return e?.upstreamStatus === 404 && inTreasuryNewYear(year, now) && !treasuryFilesRead.has(treasuryFileKey(year, real));
+}
+/** Test seam: forget which files were read. */
+export function _resetTreasuryFilesReadForTest() { treasuryFilesRead.clear(); }
 // The archive files are not written alike (2026-12-01): the older multi-year
 // files date rows M/D/YY, and the 2020-2023 files name their columns in lower
 // case ("date", "10 yr"). Both readers put every file in one form: a date as
@@ -496,11 +531,16 @@ function treasuryYieldsYear(year, real = false) {
     try {
       ({ html } = await safeFetch(treasuryYieldsUrl(year, real), { timeoutMs: 45_000, maxBytes: 5 * 1024 * 1024, ownUpstream: true }));
     } catch (e) {
+      // Not up yet: an empty year, asked again within half an hour.
+      if (treasuryFileNotUpYet(e, year, real)) return keep(k, [], HOUR / 2);
       throw busy("The U.S. Treasury yield curve file", e);
     }
     // A multi-year archive file holds other years too: this year's rows only.
     const rows = parseTreasuryYieldsCsv(html, real).filter((r) => r.date.startsWith(`${year}-`));
-    const current = year >= new Date().getUTCFullYear();
+    noteTreasuryFileRead(year, real);
+    // Last year's file may still gain its last day in the first days of January.
+    const nowYear = new Date().getUTCFullYear();
+    const current = year >= nowYear || (year === nowYear - 1 && inTreasuryNewYear(nowYear));
     return keep(k, rows, current ? HOUR : 30 * 24 * HOUR);
   });
 }
@@ -896,9 +936,10 @@ const yearOf = (iso) => Number(iso.slice(0, 4));
 /**
  * Observations of a supported FRED series ID from its publisher, in
  * us-macro-series' answer shape. `frequency` and `units` follow FRED's codes
- * (frequency: d, w, m, q, sa, a).
+ * (frequency: d, w, m, q, sa, a). Rows are oldest first and `limit` keeps the
+ * first of them; order "desc" turns both around, newest first.
  */
-export async function usMacroSeries({ seriesId, startDate, endDate, limit = 1000, units = "lin", frequency }) {
+export async function usMacroSeries({ seriesId, startDate, endDate, limit = 1000, units = "lin", frequency, order = "asc" }) {
   const s = SERIES[seriesId];
   if (!s) return null;
   if (frequency && !SUPPORTED_FREQ.includes(frequency === "wef" ? "w" : frequency)) {
@@ -992,6 +1033,7 @@ export async function usMacroSeries({ seriesId, startDate, endDate, limit = 1000
   if (from) rows = rows.filter((r) => r.date >= from);
   if (endDate) rows = rows.filter((r) => r.date <= endDate);
   const matched = rows.length;
+  if (order === "desc") rows.reverse();
   const observations = rows.slice(0, limit);
   return {
     seriesId,
@@ -1007,7 +1049,7 @@ export async function usMacroSeries({ seriesId, startDate, endDate, limit = 1000
     ...(derived ? { derived: true } : {}),
     ...(s.note ? { note: s.note } : {}),
     ...(windowNote ? { window: windowNote } : {}),
-    ...(matched > observations.length ? { returned: observations.length, matched, complete: false, truncated: true } : {}),
+    ...(matched > observations.length ? { returned: observations.length, matched, complete: false, truncated: true, order } : {}),
   };
 }
 

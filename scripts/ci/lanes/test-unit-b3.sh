@@ -40,7 +40,7 @@ t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (60 scripts, one process each)
+# @step 2: Offline suites (61 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 # Rendered prose and the wiki: no spaced hyphen as a dash, no bare ampersand, routes and setting names set as code (boots FREE_MODE)
@@ -153,5 +153,7 @@ t node scripts/test-push-alert.js
 t node scripts/test-rollback-plan.js
 # The report-quality run's spend cap (list prices; a report past it is not asked for and the run fails) and its weekly schedule, off unless REPORT_QUALITY_WEEKLY is on; the listing pass keeps its own schedule (offline, nothing spent)
 t node scripts/test-report-quality-cap.js
+# The golden run of /api/decide: its spending cap on metered cost (an unmetered call counts at the ceiling), its pass floor, and its weekly schedule, off unless DECIDE_GOLDEN_WEEKLY is on (stub target on loopback, nothing spent)
+t node scripts/test-decide-golden-cap.js
 # No number a caller sends holds the process: every free tool on its example with each number replaced by zero, negatives, fractions and huge ones, in worker threads with a deadline (offline)
 t node scripts/test-free-tier-endless.js

@@ -586,7 +586,8 @@ const L = await import("../src/lightning-rail.js");
   const inv = await W2.createInvoice({ amountSats: 50, memo: "c", expirySeconds: 600 });
   const chal = lightningChallengeFor({ ...inv, sats: inv.amountSats, expiresAt: Date.now() + 600_000 }, { realm: "x", secretKey: "k", network: "regtest" });
   const seen = [];
-  const srv = createServer((req, res) => { seen.push(req.headers["x-heartbeat-token"] || null); res.writeHead(402, { "www-authenticate": `Payment id="e", realm="x", method="evm", intent="charge", request="e30", ${chal.header}` }); res.end("{}"); });
+  const builds = [];
+  const srv = createServer((req, res) => { (req.url === "/health" ? builds : seen).push(req.headers["x-heartbeat-token"] || null); res.writeHead(402, { "www-authenticate": `Payment id="e", realm="x", method="evm", intent="charge", request="e30", ${chal.header}` }); res.end("{}"); });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const target = `http://127.0.0.1:${srv.address().port}`;
   const out1 = join(dir, "r1.txt");
@@ -597,6 +598,7 @@ const L = await import("../src/lightning-rail.js");
   const minute = Math.floor(Date.now() / 60_000);
   const want = [minute, minute - 1].map((m) => createHmac("sha256", pow).update(`heartbeat:${m}`).digest("base64url").slice(0, 32));
   ok(seen.length === 3 && seen.every((t) => want.includes(t)), `each leg's call (MPP, x402 lnbtc, L402) carries the heartbeat marker the tokens job made, so its sale is booked as our own (${seen.length} calls)`);
+  ok(builds.length === 1 && builds.every((t) => want.includes(t)), `the leg's one read of the server's build, for its deploy hold, carries the marker too (${builds.length} read)`);
   ok(skipped.legs?.lnbtc?.kind === "skip" && skipped.legs?.l402?.kind === "skip" && /no x402 lnbtc accept/.test(skipped.legs.lnbtc.detail) && /no L402 challenge/.test(skipped.legs.l402.detail), `the result line carries the x402 lnbtc and L402 legs beside the MPP one (${JSON.stringify(skipped.legs)})`);
   srv.close();
 

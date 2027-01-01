@@ -73,7 +73,17 @@ ok(!/#[0-9a-fA-F]{3,6}\b/.test(readFileSync(new URL("../src/dpa.js", import.meta
     const h = dpaPage(B);
     if (prev === undefined) delete process.env.OPERATOR_SESSION_IDLE_SECONDS; else process.env.OPERATOR_SESSION_IDLE_SECONDS = prev;
     ok(/ends after 10 minutes without use and 8 hours at most/.test(h), "the operator session figures are read from the limits the server enforces");
-    ok(/identical calls \(up to\s+one day\)/.test(h), "the cache bound matches /privacy (up to one day)");
+    ok(/identical calls \(up to\s+one day; an encrypted copy of a large one can remain in storage, unreadable, for up to two days\), memory data until you delete it or its time to live ends, and job and task results\s+for the periods the privacy policy states\./.test(h), "the cache bound matches /privacy (up to one day), with the encrypted copy's two days inside the same parenthesis");
+    // One sentence in both states: the clause says a copy "can" remain, so it
+    // reads true with the copies configured and with them off.
+    const { keptAnswerCopiesOn } = await import("../src/idempotency-durable.js");
+    const COPY_ENV = { IDEM_LARGE_S3_ENDPOINT: "https://storage.example", IDEM_LARGE_S3_BUCKET: "b", IDEM_LARGE_S3_KEY_ID: "k", IDEM_LARGE_S3_SECRET: "s", REDIS_URL: "redis://127.0.0.1:1" };
+    const before = Object.fromEntries(Object.keys(COPY_ENV).map((k) => [k, process.env[k]]));
+    const offState = keptAnswerCopiesOn();
+    Object.assign(process.env, COPY_ENV);
+    const onState = keptAnswerCopiesOn(), hOn = dpaPage(B);
+    for (const [k, v] of Object.entries(before)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    ok(offState === false && onState === true && hOn === dpaPage(B), "the duration clause is the same text with kept-answer copies configured and with them off");
   }
   const server = serverSource();
   ok(/const OP_SESSION_IDLE_MS = opSessionIdleMs\(\);/.test(server) && /import \{ OP_SESSION_TTL_MS, opSessionIdleMs \} from "\.\/operator-session-limits\.js";/.test(server), "the server enforces the same session limits the page states");

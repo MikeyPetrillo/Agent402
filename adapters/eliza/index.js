@@ -12,11 +12,11 @@
 import { Agent402, Agent402Error, errorOfAnswer, agent402ErrorOf, isNetworkFailure, noteHost, normalizeCreditsKey, baseUrlSetting, envKeyGoesTo, dailyLimitSetting, evmKeyOrNull, toolErrorResult } from "agent402-client";
 // The error family of agent402-client: every failure of a tool call is an
 // Agent402Error with a stable `code`, the same classes the client throws.
-export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
+export { Agent402Error, ERROR_CODES, PAYMENT_SETUP_REQUIRED, WALLET_REQUIRED, WalletRequiredError, PaymentSetupRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
 
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-actions-plugin/0.6.4";
+const USER_AGENT = "agent402-actions-plugin/0.7.0";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -426,11 +426,12 @@ export const callAction = {
     try {
       out = await client.call(slug, params);
     } catch (e) {
-      const msg = errorText(e);
+      // The agent holds AGENT402_FIND, not the client.
+      const msg = e?.code === "UNKNOWN_TOOL" ? `unknown tool "${slug}": use AGENT402_FIND to discover one` : errorText(e);
       const code = e?.name === "SpendingLimitError" || /exceeds maxPerCallUsd|dailyLimitUsd|maxPerHostUsd/.test(msg) ? "spend_limit"
         : e?.code === "INSUFFICIENT_FUNDS" ? "insufficient_funds"
         : e?.code === "BAD_INPUT" ? "invalid_parameters"
-        : e?.code === "WALLET_REQUIRED" || e?.status === 402 || /HTTP 402\b|refused by credits/.test(msg) ? "payment_required" : "upstream_error";
+        : e?.code === "PAYMENT_SETUP_REQUIRED" || e?.code === "WALLET_REQUIRED" || e?.status === 402 || /HTTP 402\b|refused by credits/.test(msg) ? "payment_required" : "upstream_error";
       const hint = code === "insufficient_funds" ? " The paying wallet does not hold enough: fund it, or use a tool that runs free, before calling this one again."
         : e?.credits === true ? ` ${toolErrorResult(e).error.nextStep}`
         : code === "payment_required" ? " Set AGENT402_CREDITS_KEY (a prepaid credits key, bought by card) or AGENT402_WALLET_KEY to pay for this tool."

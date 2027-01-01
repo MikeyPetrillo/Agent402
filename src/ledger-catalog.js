@@ -17,6 +17,7 @@ import { creditsPay } from "./credits-coverage.js";
 import { creditsConnectorOn, creditsSalesEnabled } from "./credits-sales.js";
 import { previewGridHtml, CATALOG_PREVIEW_SLUGS, TOOL_PREVIEW_CSS } from "./tool-previews.js";
 import { proseHtml } from "./prose-html.js";
+import { callPriceLabel } from "./quoted-from.js";
 
 /**
  * The tool filters a /tools query asks for, read strictly: `pay` is free or
@@ -88,7 +89,9 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
   const countText = (n) => (n ? `${fmtNum(n)} ${n === 1 ? "tool" : "tools"}` : "No tool matches these filters.");
   const rowsHtml = [...tools].sort((a, b) => String(a.name || a.slug).localeCompare(String(b.name || b.slug))).map((t) => {
     const free = isComputePayable(t);
-    return `<li class="tl-row" data-pay="${free ? "free" : "paid"}" data-phone="${phoneSlugs.has(t.slug) ? "1" : "0"}"${active && matches(t) ? "" : " hidden"}><a href="/tools/${esc(t.slug)}">${esc(t.name || t.slug)}</a><span class="tl-price">${free ? "free" : esc(t.price || "")}</span></li>`;
+    // A route quoted per request reads "from" and the least a served request
+    // pays, the one rule every listing prints (src/quoted-from.js).
+    return `<li class="tl-row" data-pay="${free ? "free" : "paid"}" data-phone="${phoneSlugs.has(t.slug) ? "1" : "0"}"${active && matches(t) ? "" : " hidden"}><a href="/tools/${esc(t.slug)}">${esc(t.name || t.slug)}</a><span class="tl-price">${free ? "free" : esc(callPriceLabel(t))}</span></li>`;
   }).join("");
   const chip = (type, name, value, label, n, checked) => `<label class="tl-chip"><input type="${type}" name="${name}" value="${value}"${checked ? " checked" : ""}><span>${esc(label)}</span><span class="tl-n">${fmtNum(n)}</span></label>`;
   const filterHtml = `<section id="filter" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">

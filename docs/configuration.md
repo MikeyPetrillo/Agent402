@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1442 variables in 136 groups.
+1451 variables in 136 groups.
 
 ## Contents
 
@@ -52,7 +52,7 @@ holds it.
 | `AGENT402_MCP_TASK_RUN_MS` | Agent402 MCP task and async job run bound, in milliseconds; the loopback dispatcher's waits are derived from it (src/run-limits.js). | `360000` | `src/run-limits.js` |
 | `AGENT402_MCP_TASK_TTL_MS` | Agent402 MCP task lifetime, in milliseconds. |  | `src/mcp-tasks.js` |
 | `AGENT402_OPERATOR_TOKEN` | Token that unlocks /__operator/* and the operator view of public surfaces (a credential, set on the host). |  | `src/operator-actors.js`, `src/server.js` |
-| `AGENT402_REPO_URL` | Agent402 repo URL. |  | `src/repo-link.js` |
+| `AGENT402_REPO_URL` | Agent402 repo URL. |  | `src/receipt-log-page.js`, `src/repo-link.js` |
 | `AGENT402_ROUTER_WORKER` | Agent402 router worker. |  | `src/router-pool.js` |
 | `AGENT402_SHOW_ROUTER` | Agent402 show router. |  | `src/changelog.js`, `src/discovery.js`, `src/mcp-http.js` and 1 more |
 | `AGENT402_TASK_DATA_DIR` | Agent402 task data directory. |  | `src/mcp-tasks.js` |
@@ -170,15 +170,15 @@ holds it.
 | `BACKUP_RETRY_BASE_MS` | Wait before the first retry of a backup bucket request, in milliseconds (default 1000); it doubles per retry, with jitter. |  | `src/backup.js` |
 | `BACKUP_RETRY_CAP_MS` | Longest wait between retries of a backup bucket request, in milliseconds (default 30000). |  | `src/backup.js` |
 | `BACKUP_RETRY_MAX` | Extra attempts for one backup bucket request that answers HTTP 429 or 503 or fails in transport (default 6, held to 0 to 12). |  | `src/backup.js` |
-| `BACKUP_S3_BUCKET` | Bucket that holds encrypted state backups. |  | `src/backup.js` |
-| `BACKUP_S3_ENDPOINT` | https URL of the S3-compatible endpoint the backup bucket is reached at (path-style requests); with the bucket, key id and secret it turns the nightly offsite backup on. |  | `src/backup.js` |
+| `BACKUP_S3_BUCKET` | Bucket that holds encrypted state backups. |  | `src/backup.js`, `src/idempotency-durable.js` |
+| `BACKUP_S3_ENDPOINT` | https URL of the S3-compatible endpoint the backup bucket is reached at (path-style requests); with the bucket, key id and secret it turns the nightly offsite backup on. |  | `src/backup.js`, `src/idempotency-durable.js` |
 | `BACKUP_S3_KEY_ID` | Access key id the backup bucket requests are signed with (SigV4). |  | `src/backup.js` |
 | `BACKUP_S3_REGION` | Region the backup bucket requests are signed for (default auto). | `auto` | `src/backup.js` |
 | `BACKUP_S3_SECRET` | Secret access key the backup bucket requests are signed with (a credential, set on the host). |  | `src/backup.js` |
 | `BACKUP_STALE_HOURS` | Hours without a successful backup run before the backup status word reads stale (default 26). |  | `src/backup.js` |
 | `BACKUP_UTC_HOUR` | UTC hour the nightly backup starts in (default 4, 0 to 23); one attempt per UTC day. |  | `src/backup.js` |
-| `BACKUP_VAULT_S3_BUCKET` | The backup vault's bucket: the protected second copy the vault job writes and this server only reads. |  | `src/backup.js` |
-| `BACKUP_VAULT_S3_ENDPOINT` | The backup vault's bucket endpoint. |  | `src/backup.js` |
+| `BACKUP_VAULT_S3_BUCKET` | The backup vault's bucket: the protected second copy the vault job writes and this server only reads. |  | `src/backup.js`, `src/idempotency-durable.js` |
+| `BACKUP_VAULT_S3_ENDPOINT` | The backup vault's bucket endpoint. |  | `src/backup.js`, `src/idempotency-durable.js` |
 | `BACKUP_VAULT_S3_KEY_ID` | The backup vault's read-only key id on this server (the vault job holds the read and write one). |  | `src/backup.js` |
 | `BACKUP_VAULT_S3_REGION` | The backup vault's bucket region. | `auto` | `src/backup.js` |
 | `BACKUP_VAULT_S3_SECRET` | The backup vault's read-only secret on this server (a credential, set on the host). |  | `src/backup.js` |
@@ -200,7 +200,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `BATCH_DISCOUNT_BPS` | Batch call discount in basis points off each input of a call that holds at least BATCH_DISCOUNT_MIN_ITEMS inputs (default 1000; 0 turns it off; at most 5000; a tool sold on the referral routes is batched at list price). |  | `src/tools/batch-kit.js` |
+| `BATCH_DISCOUNT_BPS` | Batch call discount in basis points off the total of a call that holds at least BATCH_DISCOUNT_MIN_ITEMS inputs (default 1000; 0 turns it off; at most 5000; a tool sold on the referral routes is batched at list price). |  | `src/tools/batch-kit.js` |
 | `BATCH_DISCOUNT_MIN_ITEMS` | Fewest inputs a batch call holds for the batch discount (default 10; 2 to 100). |  | `src/tools/batch-kit.js` |
 | `BATCH_JOBS` | Set to on to list the batch tool (POST /api/batch: one fixed-price tool on many inputs for one payment); unset, it is unlisted and answers 503. |  | `src/tool-requirements.js`, `src/tools/batch-kit.js` |
 | `BATCH_MAX_ITEMS` | Most inputs one batch call takes (default 20; 1 to 100). |  | `src/tools/batch-kit.js` |
@@ -681,9 +681,16 @@ holds it.
 | --- | --- | --- | --- |
 | `IDEM_INFLIGHT_MAX_MS` | Idem inflight maximum, in milliseconds. |  | `src/idempotency-store.js` |
 | `IDEM_KEEP_FILES` | Set to off to keep no bought file for a repeat with the same Idempotency-Key. A repeat of a charged call is then refused with 409 answer_not_kept and does not run again. |  | `src/idempotency-files.js` |
-| `IDEM_LARGE_DIR` | Directory for replay answers past the inline bound, kept by reference as private files on this process's disk (default agent402-idempotency-answer-cache under the data root, AGENT402_DATA_DIR); keep "cache" in its name so the file backup leaves it out. |  | `src/idempotency-large.js` |
+| `IDEM_LARGE_DIR` | Directory for replay answers past the inline bound, kept by reference as private files on this process's disk (default agent402-idempotency-answer-cache under the data root, AGENT402_DATA_DIR); keep "cache" in its name so the file backup leaves it out. Where a bucket is configured (IDEM_LARGE_S3_ENDPOINT), each is also copied there, encrypted. |  | `src/idempotency-large.js` |
 | `IDEM_LARGE_DISK_MAX_MB` | Most megabytes of large replay answers kept on disk at once (default 2048). |  | `src/idempotency-large.js` |
+| `IDEM_LARGE_DURABLE` | Set to off to make no copy of a large kept answer in its bucket even when one is configured (default: copies are made when IDEM_LARGE_S3_ENDPOINT, IDEM_LARGE_S3_BUCKET, IDEM_LARGE_S3_KEY_ID and IDEM_LARGE_S3_SECRET are all set and REDIS_URL names a shared store). |  | `src/idempotency-durable.js`, `src/idempotency-large.js` |
 | `IDEM_LARGE_MEMORY_MAX_MB` | Most megabytes of large replay answers being written, or read whole, at once (default 96, one answer at the replay bound). A replay sent from its file holds a slice and is not counted here. |  | `src/idempotency-large.js` |
+| `IDEM_LARGE_S3_ADDRESSING` | How the bucket for large kept answers is named in a request: path (default, https://endpoint/bucket/key) or virtual (https://bucket.endpoint/key). |  | `src/idempotency-durable.js` |
+| `IDEM_LARGE_S3_BUCKET` | Private bucket that holds the encrypted copies of large kept answers, so one can be sent again after a restart. Use a bucket of its own, with a rule that deletes objects after one day. |  | `src/idempotency-durable.js` |
+| `IDEM_LARGE_S3_ENDPOINT` | https URL of the S3-compatible endpoint that bucket is reached at; with the bucket, key id and secret it turns the copies on. Unset, a large kept answer stays on this process's disk only. |  | `src/idempotency-durable.js` |
+| `IDEM_LARGE_S3_KEY_ID` | Access key id the requests to that bucket are signed with (SigV4). |  | `src/idempotency-durable.js` |
+| `IDEM_LARGE_S3_REGION` | Region the requests to that bucket are signed for (default auto). | `auto` | `src/idempotency-durable.js` |
+| `IDEM_LARGE_S3_SECRET` | Secret access key the requests to that bucket are signed with (a credential, set on the host). |  | `src/idempotency-durable.js` |
 | `IDEM_TTL_MS` | Idem lifetime, in milliseconds. |  | `src/idempotency-store.js` |
 
 ## INDEX
@@ -1045,7 +1052,7 @@ holds it.
 | `OPERATOR_SESSION_IDLE_SECONDS` | Idle lifetime of a browser operator session, in seconds. |  | `src/operator-session-limits.js` |
 | `OPERATOR_SIGN_IN_WATCH_FILE` | Operator sign-in watch file path when the server runs without a state database. |  | `src/operator-sign-in-watch.js` |
 | `OPERATOR_SITE_NAME` | Optional name of a self-hosted site. It replaces Agent402 in the header, the footer and page titles, a plain mark replaces the Agent402 logo there and in the icon files, and the structured data, the outbound SEC User-Agent, the agent card, /llms.txt, the OpenAPI title, the x402 manifest, the connector's server name and outgoing mail use it. Unset, those machine documents carry the server's host name. See TRADEMARKS.md for what a copy of the software may call itself. |  | `src/changelog.js`, `src/operator-identity.js` |
-| `OPERATOR_TERMS_URL` | URL of the operator's own terms of service. A self-hosted server's /terms links it; unset, /terms says the terms are set by the operator and that none are published. |  | `src/operator-identity.js` |
+| `OPERATOR_TERMS_URL` | URL of the operator's own terms of service. A self-hosted server's /terms links it; unset, /terms says the terms are set by the operator and that none are published. A self-hosted server sells seller ads only while this is set, because each buyer accepts these terms with the order. |  | `src/changelog.js`, `src/operator-identity.js` |
 | `OPERATOR_TOOLS_DIR` | A folder on this machine with your own tools: each .js or .mjs file in it has one tool, or a list of them, as its default export. Read and checked at boot; a mistake stops the boot with the file and the tool named. The files run as part of the server. See Self-Hosting, Your own tools and upgrades. |  | `src/changelog.js`, `src/own-tools.js` |
 
 ## OUR
@@ -1192,7 +1199,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `READY_DIRECTORY_WAIT_MS` | How long after process start (not listen: the healthcheck timeout runs from container start) the deploy readiness read (/health?ready=1, /health/ready, or Railway's healthcheck host) answers not-ready while the seller index and tool directory warm, in milliseconds (default 40000, under the healthcheck timeout; a larger value is held to 50000); past it readiness reports ready anyway, and once it has passed nothing is held. 0 turns the wait off. |  | `src/server.js` |
+| `READY_DIRECTORY_WAIT_MS` | How long after process start (not listen: the healthcheck timeout runs from container start) the deploy readiness read (/health?ready=1, /health/ready, or Railway's healthcheck host) answers not-ready while the seller index and tool directory warm, in milliseconds (default 30000, under the healthcheck timeout; a larger value is held to 30000); past it readiness reports ready anyway, and once it has passed nothing is held. 0 turns the wait off. |  | `src/server.js` |
 | `READY_ROUTER_WAIT_MS` | Ready router wait, in milliseconds. | `30000` | `src/server.js` |
 | `READY_TEST_DIRECTORY_COLD` | With READY_TEST_HOOKS=1, the directory reads as still warming so a booted test sees the readiness hold and its end. Never set in production. |  | `src/server.js` |
 | `READY_TEST_HOOKS` | Test seam for the readiness suite: 1 lets READY_TEST_DIRECTORY_COLD act. Never set in production. |  | `src/server.js` |
@@ -1205,7 +1212,7 @@ holds it.
 | `RECEIPT_FETCH_DAYS` | Days a streamed paid answer's signed receipt stays fetchable at /api/receipt/<token> (the token its head names). | `30` | `src/receipt-store.js` |
 | `RECEIPT_FETCH_MAX_ROWS` | Row bound of the streamed-receipt store; past it the oldest go first. | `500000` | `src/receipt-store.js` |
 | `RECEIPT_FETCH_MEMORY` | How many recent streamed receipts are also held in memory (served before a queued database write lands). | `2000` | `src/receipt-store.js` |
-| `RECEIPT_LOG` | Set to on to keep the receipt log: a signed receipt is added by its hash to its UTC day's tree, each finished day gets one root, and the list and proof routes are served. The log starts with the next UTC day. Needs RECEIPT_SIGNING_KEY (off by default). |  | `src/receipt-log-legal.js`, `src/receipt-log-switch.js` |
+| `RECEIPT_LOG` | Set to on to keep the receipt log: a signed receipt is added by its hash to its UTC day's tree, each finished day gets one root, and the list and proof routes are served. The log starts with the next UTC day. Needs RECEIPT_SIGNING_KEY and RECEIPT_SIGNING_KEY_ID, and is ignored in FREE_MODE (off by default). |  | `src/receipt-log-legal.js`, `src/receipt-log-switch.js` |
 | `RECEIPT_LOG_CLOSE_GRACE_MINUTES` | Minutes after a UTC day ends before the receipt log builds that day's tree. | `15` | `src/receipt-log-switch.js` |
 | `RECEIPT_LOG_DB` | SQLite file for the receipt log when no state database is set. Default agent402-receipt-log.db under the data root. |  | `src/receipt-log-store.js` |
 | `RECEIPT_LOG_MAX_LEAVES_PER_DAY` | Most receipts one process adds to one day's tree in the receipt log. | `250000` | `src/receipt-log-switch.js` |
@@ -1230,7 +1237,7 @@ holds it.
 | `REDIS_PERSISTENCE_FIRST_MS` | Redis persistence first, in milliseconds. | `2000` | `src/redis-persistence.js` |
 | `REDIS_PERSISTENCE_OP_MS` | Redis persistence op, in milliseconds. |  | `src/redis-persistence.js` |
 | `REDIS_PERSISTENCE_RETRY_MS` | Redis persistence retry, in milliseconds. |  | `src/redis-persistence.js` |
-| `REDIS_URL` | Redis connection string for shared limits, journals and caches across replicas. |  | `src/batch-settlement.js`, `src/cache.js`, `src/credits-sales.js` and 9 more |
+| `REDIS_URL` | Redis connection string for shared limits, journals and caches across replicas. |  | `src/batch-settlement.js`, `src/cache.js`, `src/credits-sales.js` and 11 more |
 
 ## REFERRAL
 
@@ -1409,6 +1416,7 @@ holds it.
 | `ROUTER_QUEUE_MAX` | Router queue maximum. | `256` | `src/router-pool.js` |
 | `ROUTER_WARMUP_MS` | Router worker warm-up bound, in milliseconds: a worker runs one query of its own before it takes any, and past this bound readiness stops waiting for it (0 turns the warm-up off). | `15000` | `src/router-pool.js` |
 | `ROUTER_WORKERS` | Router worker threads (0 or off keeps queries on the serving thread; unset: 1 while the index crawler runs, else 0; at most 4). |  | `src/router-pool.js` |
+| `ROUTER_WORKER_HEAP_MB` | Most heap one router worker thread may hold, in megabytes (unset, 0 or under 64: no limit of ours). A worker that reaches it is replaced, and its queries run on the serving thread meanwhile. |  | `src/changelog.js`, `src/router-pool.js` |
 | `ROUTER_WORKER_TEST_HOOKS` | Router worker test hooks. |  | `src/router-worker-thread.js` |
 | `ROUTER_WORKER_TEST_WARM_DELAY_MS` | Router worker test warm delay, in milliseconds. |  | `src/router-worker-thread.js` |
 
@@ -1479,6 +1487,7 @@ holds it.
 | `SELLER_FAULT_SPREAD_CLEAR_BUYERS` | Distinct buyers a seller must fall under before sellerFaults reads ok again (never above the raise mark). |  | `src/tool-failure-monitor.js` |
 | `SELLER_FAULT_SPREAD_MIN_BUYERS` | Distinct buyers one outside seller's relayed failures must reach inside the window before the operator word sellerFaults reads spreading. |  | `src/tool-failure-monitor.js` |
 | `SELLER_FAULT_SPREAD_WINDOW_MS` | Window, in milliseconds, over which the seller-fault spread alarm counts distinct buyers. |  | `src/tool-failure-monitor.js` |
+| `SELLER_FIRST_SALE_MAIL` | The first purchase email (on, exactly; off by default): a listed seller that ticks its box beside the weekly note's form on its status page, and confirms the address, gets one email the first time the router buys from its listing for an outside buyer. Needs SELLER_WEEKLY_NOTE on. It is sent once, names no buyer, and counts against NEWSLETTER_DAILY_MAX. The weekly note's unsubscribe link stops both (src/seller-first-sale.js). |  | `src/seller-first-sale-copy.js`, `src/seller-weekly-note-legal.js` |
 | `SELLER_FREE_PREVIEW` | Set to on to let a listed outside seller that proves it runs its origin name one https address on its own host as a free preview in POST /api/index/register (the host and one word from a fixed list, such as /sample); the address is read through the guarded fetcher (200, plain content, no payment request we recognize, 5 s, 64 KB), read again on the listing's own re-read cycle, and shown only as a link labeled as the seller's claim on the seller status page and beside the seller's rows; it is never fetched for a buyer and changes no ranking or routing; unset, naming a link is not read, no address is read or shown and no page or document mentions it, while links already held can still be removed by their owner and are deleted about 7 days after the switch goes off, with the /privacy item printed until then (off by default). |  | `src/seller-free-preview-copy.js`, `src/seller-free-preview-legal.js` |
 | `SELLER_FREE_PREVIEW_FILE` | File holding the sellers' free preview links without a state database (default seller-free-previews.json under the data root). |  | `src/seller-free-preview.js` |
 | `SELLER_LOOKUP_REBUILD_MS` | Seller lookup index rebuild interval, in milliseconds. |  | `src/x402-index.js` |
@@ -1495,7 +1504,7 @@ holds it.
 | `SELLER_REPUTATION_META_FILE` | File for seller reputation re-check requests and the days a crawl cycle failed broadly on our side. | `/data/seller-reputation-meta.json` | `src/seller-reputation.js` |
 | `SELLER_REPUTATION_RECHECK_HOST_MS` | How long one accepted seller reputation re-check request holds before another is accepted for the same seller, in milliseconds. Default 21600000 (6 hours), at least 1000. | `21600000` | `src/seller-reputation.js` |
 | `SELLER_REVISIT_MAX_HOURS` | Seller revisit maximum, in hours. | `12` | `src/seller-load.js` |
-| `SELLER_WEEKLY_NOTE` | The weekly seller note (on, exactly; off by default): a listed seller that passed its owner proof may ask, on its status page, for a free weekly email about its own listing, confirmed by a link first. Also needs everything NEWSLETTER needs to send mail (NEWSLETTER_FROM or EMAIL_FROM, RESEND_API_KEY, COMPANY_POSTAL_ADDRESS, NEWSLETTER_SECRET), though not NEWSLETTER itself. Its mail counts against NEWSLETTER_CONFIRM_DAILY_MAX and NEWSLETTER_DAILY_MAX. Unsubscribe links in mail already sent work either way. Switched off, every address is deleted within 30 days (src/seller-weekly-note.js). |  | `src/seller-weekly-note-copy.js`, `src/seller-weekly-note-legal.js` |
+| `SELLER_WEEKLY_NOTE` | The weekly seller note (on, exactly; off by default): a listed seller that passed its owner proof may ask, on its status page, for a free weekly email about its own listing, confirmed by a link first. Also needs everything NEWSLETTER needs to send mail (NEWSLETTER_FROM or EMAIL_FROM, RESEND_API_KEY, COMPANY_POSTAL_ADDRESS, NEWSLETTER_SECRET, and on a self-hosted server OPERATOR_NAME and OPERATOR_CONTACT_EMAIL), though not NEWSLETTER itself. With any of them missing the note stays off and its routes answer 404. Its mail counts against NEWSLETTER_CONFIRM_DAILY_MAX and NEWSLETTER_DAILY_MAX. Unsubscribe links in mail already sent work either way. Switched off, every address is deleted within 30 days (src/seller-weekly-note.js). |  | `src/seller-weekly-note-copy.js`, `src/seller-weekly-note-legal.js` |
 
 ## SETTLE
 

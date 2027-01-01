@@ -91,6 +91,13 @@ export const ownExample = (value, env = process.env) => deep(value, env, (r) => 
 /** The host a sample names: this server's. */
 export const ownHost = (env = process.env) => (operatorIdentity(env.BASE_URL, env).hosted ? "agent402.tools" : hostOf(String(env.BASE_URL || "").trim()) || "this-server");
 
+// "this server", the name of a site with none, opens a sentence with a capital:
+// at the start of the text or of a block, or after a full stop, inline tags aside.
+// A blank line is read as two line breaks with no third between them, so a long
+// run of them is read once.
+const SENTENCE_START = /(?:^|[.!?]["')\]]?\s+|<(?:h[1-6]|p|li|td|th|div|title|summary|dd|dt|figcaption|button)\b[^>]{0,300}>\s*|\n[^\S\n]*\n[^\S\n]*|\n[^\S\n]*[#>*-]+\s+)(?:<(?:a|b|strong|em|i|span)\b[^>]{0,300}>\s*)*$/;
+const atStart = (name, text, at) => (name === "this server" && /^[\w.]+ \w/.test(text.slice(at, at + 40)) && SENTENCE_START.test(text.slice(Math.max(0, at - 700), at)) ? "This server" : name);
+
 // The replacements for one environment, read once per document. Null on the
 // hosted service.
 function rewriter(env) {
@@ -113,8 +120,8 @@ function rewriter(env) {
   const mailContacts = (t, put = plain) => promises(ownSamples(addresses(t), base), put)
     .replace(ONE_OF_MANY, "$1 $2")
     .replace(/(snippets below run against\s)(?:<a href="https:\/\/agent402\.tools">agent402\.tools<\/a>|\[agent402\.tools\]\(https:\/\/agent402\.tools\))/g, "$1this server")
-    .replace(/(?<![\w@./-])Agent402\.Tools\b/g, () => put(site))
-    .replace(/(?<![\w@./-])Agent402(?= lets it act\b| is its applied layer\b)/g, () => put(site))
+    .replace(/(?<![\w@./-])Agent402\.Tools\b/g, (_m, at, all) => put(atStart(site, all, at)))
+    .replace(/(?<![\w@./-])Agent402(?= lets it act\b| is its applied layer\b)/g, (_m, at, all) => put(atStart(site, all, at)))
     .replace(SAMPLE_BASE, (m) => (base ? m.replace(HOSTED_ORIGIN, () => base) : m))
     .replace(/(realm=\\?(?:"|&quot;))agent402\.tools/g, (_m, p) => `${p}${hostOf(base) || "agent402.tools"}`)
     .replace(MAIL_LINK, (_m, a) => (who.contactEmail ? `[${mail(a)}](mailto:${mail(a)})` : "[this server's operator](/company#contact)"))
@@ -128,7 +135,7 @@ function rewriter(env) {
     .replaceAll(SETTLE_FIRST_TEXT, () => put(ownSettleFirst(who.refundUrl)))
     .replaceAll(REVIEW_PROMISE, () => put(ownReviewWords(who.refundUrl)))
     .replace(UNSPENT_REFUND, (m) => put(`${/^[TU]/.test(m) ? "R" : "r"}efunds of an unspent balance follow the refund terms the operator of this server sets${who.refundUrl ? ` (${who.refundUrl})` : ""}`));
-  const names = (t, put = plain) => t.replace(NAMED, () => put(site));
+  const names = (t, put = plain) => t.replace(NAMED, (_m, at, all) => put(atStart(site, all, at)));
   const voice = (text, put) => {
     let t = mailContacts(text, put);
     // A bare "agent402.tools" can be the site a buyer asked us to watch: only

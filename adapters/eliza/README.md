@@ -13,6 +13,8 @@ Works with elizaOS. Agent402 is not affiliated with or endorsed by the elizaOS p
 
 Formerly `elizaos-plugin-agent402`: the same API under a new name. Change the dependency and the import specifier; nothing else changes.
 
+> **Breaking in 0.7.0:** `data.agent402Code` `"WALLET_REQUIRED"` is now `"PAYMENT_SETUP_REQUIRED"`. See [When a call fails](#when-a-call-fails).
+
 ## Install
 
 ```bash
@@ -147,7 +149,7 @@ with a flag, pass the key there too, or no key is used and a warning says so.
 
 ## When a call fails
 
-A failed `AGENT402_CALL` is a result with `success: false`; its `data.errorCode` is the plugin's own word (`payment_required`, `insufficient_funds`, `invalid_parameters`, `spend_limit`, `upstream_error`) and, from this release, `data.agent402Code` is the code `agent402-client` gives the same failure (`INSUFFICIENT_FUNDS`, `WALLET_REQUIRED`, `BAD_INPUT`, `UNKNOWN_TOOL`, `SERVER_ERROR` and so on) with `data.status` beside it. The error classes are re-exported for hosts that call the client directly.
+A failed `AGENT402_CALL` is a result with `success: false`; its `data.errorCode` is the plugin's own word (`payment_required`, `insufficient_funds`, `invalid_parameters`, `spend_limit`, `upstream_error`) and `data.agent402Code` is the code `agent402-client` gives the same failure (`INSUFFICIENT_FUNDS`, `PAYMENT_SETUP_REQUIRED`, `BAD_INPUT`, `UNKNOWN_TOOL`, `SERVER_ERROR` and so on) with `data.status` beside it. `data.agent402Code` is `PAYMENT_SETUP_REQUIRED` when a tool needs a way to pay. A credits key, bought by card, pays for most paid tools. A few take only a wallet. **Breaking in 0.7.0:** for that failure `data.agent402Code` was `"WALLET_REQUIRED"`. This version needs `agent402-client` 1.0.0 or later, and earlier versions of this package keep the earlier client and the earlier code. Code that compares `data.agent402Code` with the string `"WALLET_REQUIRED"`, or uses that string as a `switch` case, stops matching once you update: compare with `"PAYMENT_SETUP_REQUIRED"`. `data.errorCode` is still `payment_required`. The error classes are re-exported for hosts that call the client directly. There `e.code` changed the same way: code that checks `instanceof WalletRequiredError`, `e.name` or `ERROR_CODES.WalletRequiredError` keeps working, and the old string is on the error as `e.legacyCode`.
 
 ## Verified against the real runtime
 

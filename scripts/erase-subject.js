@@ -51,7 +51,7 @@
 //   followups.json             seqs[*].email               -> record deleted
 //   newsletter.json            subs[*].email               -> record deleted
 //   newsletter.json            off[code], never[code] (keyed codes of the mailbox) -> kept on purpose (printed)
-//   seller-weekly-note.json    subs[*].email               -> record deleted
+//   seller-weekly-note.json    subs[*].email               -> record deleted (with its choice of the first purchase email)
 //   wallet-digest.json         subs[*].email (leftover)    -> record deleted
 //   stripe-subscriptions.json  {subId: rec.email}          -> email nulled, record kept (billing history)
 //   mpp-subscriptions.json     {mpp_*: rec.email}          -> email nulled, record kept (billing history)
@@ -108,7 +108,7 @@ if (args.includes("--wallet")) {
     const dest = val("--out");
     if (dest) { writeFileSync(dest, body, { mode: 0o600 }); console.log(`export written to ${dest}`); } else console.log(body);
   } else if (!dryW) {
-    console.log("Backups hold the erased rows until they age out (see /privacy, Backups).");
+    console.log("Backups and the provider's disk snapshots hold the erased rows until they age out (see /privacy, Backups).");
   }
   await sdb.closeStateDb().catch(() => {});
   process.exit(out.failed ? 1 : 0);
@@ -317,25 +317,48 @@ await step("request-board", async () => {
 // kept follows /privacy (src/seller-ad-erase.js): an unpaid order goes; a paid one is a record /privacy keeps, so it
 // is printed under KEPT with its id, what is kept, why and until when.
 await step("seller-ads", async () => {
-  const { eraseSubjectAds, SELLER_AD_PRIVACY_SECTION } = await import("../src/seller-ad-erase.js");
+  const { eraseSubjectAds, subjectCardPages, closeCardPage, SELLER_AD_PRIVACY_SECTION } = await import("../src/seller-ad-erase.js");
   const { ADVERTISER_RECORD_KEEP_YEARS, SELLER_AD_EMAIL_KEEP_DAYS } = await import("../src/sponsored-switch.js");
   const file = process.env.SELLER_ADS_FILE || null;
   if (!PG && !file) return report.push("seller-ads: no stored document (without a state database and SELLER_ADS_FILE the orders live in the server's memory and end with it)");
   // A file that is there and cannot be read is a failure, never "absent".
   if (!PG && existsSync(file) && readJson(file) === null) return failed("seller-ads", "the file could not be read as JSON; nothing was changed");
   const doc = createJsonDocument({ name: "seller-ads", file: PG ? null : file, log: () => {}, failLog: () => {}, importFromFile: false, writeThroughFiles: false });
+  // An unpaid order's card page that may still be open is closed at the card processor before the order is deleted:
+  // left open it could still be paid, and the payment would be owed back. A dry run closes nothing and says how many.
+  let pages = null;
+  if (!dry) {
+    const held = await doc.read({ quiet: true });
+    if (!held.ok) return failed("seller-ads", held.error);
+    pages = new Map();
+    const open = held.exists && isObj(held.body) ? subjectCardPages(held.body.ads, matches) : [];
+    if (open.length) {
+      const key = String(process.env.STRIPE_SECRET_KEY || "").trim();
+      const stripe = key ? (await import("../src/stripe-api-version.js")).newStripeClient(key, { maxNetworkRetries: 1, timeout: 20_000 }) : null;
+      for (const p of open) pages.set(p.session, stripe ? await closeCardPage(stripe, p.session) : "no-key");
+    }
+  }
   let out = null, present = false;
   const r = await doc.update((b) => {
     present = isObj(b); out = null;
     if (!present) return SKIP_UPDATE;
     const before = JSON.stringify(b.ads ?? null), body = dry ? JSON.parse(JSON.stringify(b)) : b; // on a copy for a dry run
-    out = eraseSubjectAds(body.ads, matches);
+    out = eraseSubjectAds(body.ads, matches, { pages });
     return !dry && JSON.stringify(body.ads ?? null) !== before ? body : SKIP_UPDATE;
   }, { fallback: null });
   if (!r.ok) return failed("seller-ads", r.error);
   if (!present) return report.push("seller-ads: absent");
   for (const o of out.origins) sellerOrigins.add(o);
   report.push(`seller-ads: ${out.drafts} unpaid order(s) ${dry ? "would be deleted" : "deleted"}${out.payTries ? ` (with what was kept of ${out.payTries} payment${out.payTries === 1 ? "" : "s"} that did not go through)` : ""}`);
+  if (out.openPages) report.push(`seller-ads: ${out.openPages} of those unpaid order(s) hold a card page that may still be open; it would be closed at the card processor first`);
+  if (out.pagesClosed) report.push(`seller-ads: ${out.pagesClosed} open card page(s) closed at the card processor before the order was deleted`);
+  const PAGE_LEFT = {
+    paid: "a payment was made on its card page before the page could be closed, so it was left as it is and the server decides that payment. Run again once it is decided: not kept, the order is deleted; kept, it is a record /privacy keeps",
+    confirming: "its payment is being confirmed right now, so it was left as it is. Run again once the payment is decided: unpaid, it is deleted; paid, it is a record /privacy keeps",
+    "no-key": "its card page may still be open, and STRIPE_SECRET_KEY is not set here to close it, so it was left as it is: deleted with the page open, it could still be paid. Run again with the server's own variables",
+    unread: "its card page may still be open and the card processor did not say it is closed, so it was left as it is: deleted with the page open, it could still be paid. Run again shortly",
+  };
+  for (const p of out.pageLeft) { failures++; notCheckedLines.push(`seller-ads order ${p.id}: NOT CHECKED (${PAGE_LEFT[p.state] || PAGE_LEFT.unread})`); }
   if (out.expired) report.push(`seller-ads: ${out.expired} order(s) past the ${ADVERTISER_RECORD_KEEP_YEARS} years its record is kept ${dry ? "would be deleted" : "deleted"}`);
   const stays = dry ? "would be kept" : "kept";
   for (const k of out.kept) keptLines.push(`seller-ads order ${k.id} (${k.status}): ${stays}: ${k.keeps.join(", ")}; why: ${k.why} (/privacy, "${SELLER_AD_PRIVACY_SECTION}"); until ${k.until}; email: ${k.email}${k.erased.length ? `; erased: ${k.erased.join(", ")}` : ""}`);

@@ -11,7 +11,7 @@ import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
 import { sponsoredListingsEnabled, anyAdsShown, sellerAdsShown, sellerAdTextsServed, sellerAdsReadFirst, sellerAdUsdcTextsServed, sellerAdFreeTextsServed, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, AD_LABEL, REDEMPTION_KEEP_MONTHS, ADVERTISER_RECORD_KEEP_YEARS } from "./sponsored-switch.js";
 import { legalSwitchDate } from "./legal-switch-days.js";
 import { CARD_REFUND_DAYS } from "./sponsored-budget.js";
-import { SELLER_ADS_TERMS_DATE, SELLER_AD_ABROAD_DATE, SELLER_AD_READ_FIRST_DATE, SELLER_AD_USDC_DATE, SELLER_AD_FREE_DATE, SELLER_AD_PRIVACY_ITEM_DATE, sellerAdTerms, sellerAdsPolicySection, sellerAdsRunningSection, sellerAdsPrivacyItem, vatRegisterAsked, adsSaleLine } from "./seller-ads-copy.js";
+import { SELLER_ADS_TERMS_DATE, SELLER_AD_ABROAD_DATE, SELLER_AD_READ_FIRST_DATE, SELLER_AD_USDC_DATE, SELLER_AD_FREE_DATE, SELLER_AD_PRIVACY_ITEM_DATE, SELLER_AD_TERMS_ITEM_DATE, sellerAdTerms, sellerAdsPolicySection, sellerAdsRunningSection, sellerAdsPrivacyItem, vatRegisterAsked, adsSaleLine } from "./seller-ads-copy.js";
 
 const YEARS_WORD = { 7: "seven" };
 
@@ -34,11 +34,12 @@ export const adTextsDate = (env = process.env, today = new Date().toISOString().
 /**
  * The date of the advertising terms served now, and the terms version an ad's order records. The seller ad terms
  * read SELLER_ADS_REVIEW (an ad read before it starts, or started at its payment), so while they are served the
- * date also follows that text's own day and the day the switch last moved: two texts never share one date.
+ * date also follows that text's own day and the day the switch last moved: two texts never share one date. The day
+ * the terms' own words were last written (SELLER_AD_TERMS_ITEM_DATE) dates this page and no other.
  */
 export function advertisingTermsDate(env = process.env, today = new Date().toISOString().slice(0, 10)) {
   const d = adTextsDate(env, today);
-  return sellerAdTextsServed(env) ? withUsdcDate(legalSwitchDate(d, "SELLER_ADS_REVIEW", { on: sellerAdsReadFirst(env), textDate: SELLER_AD_READ_FIRST_DATE, today }), env, today) : d;
+  return sellerAdTextsServed(env) ? legalSwitchDate(withUsdcDate(legalSwitchDate(d, "SELLER_ADS_REVIEW", { on: sellerAdsReadFirst(env), textDate: SELLER_AD_READ_FIRST_DATE, today }), env, today), "SELLER_ADS", { on: true, textDate: SELLER_AD_TERMS_ITEM_DATE, today }) : d;
 }
 
 /** One sentence for the connector's catalog.search and catalog.find descriptions. */

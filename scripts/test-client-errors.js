@@ -37,6 +37,7 @@ import { x402Client as X402Client } from "@x402/core/client";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import * as sdk from "../client/index.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const { Agent402, Agent402Error, InsufficientFundsError, BadInputError, WalletRequiredError, UnknownToolError, ServerError, SpendingLimitError } = sdk;
@@ -71,6 +72,31 @@ const CLIENT_BASED = {
   for (const d of ["mcp", "openclaw"]) ok(read(`${d}/whole-answer.js`) === read("client/whole-answer.js") && JSON.parse(read(`${d}/package.json`)).files.includes("whole-answer.js"), `${d}/whole-answer.js is client/whole-answer.js, byte for byte, and ships`);
   ok(!/^import /m.test(canon), "errors.js imports nothing, so a copy stands alone");
   ok(JSON.parse(read("client/package.json")).files.includes("errors.js"), "agent402-client ships errors.js");
+  // A network failure's message loses one closing full stop (or colon, before the host) and the white space after it, read off the end with no pattern.
+  {
+    const { agent402ErrorOf } = await import("../client/errors.js");
+    const down = (message, withHost = true) => Object.assign(new TypeError(message), withHost ? { cause: { code: "ECONNREFUSED", hostname: "h.example" } } : {});
+    const said = (message, withHost = true) => agent402ErrorOf(down(message, withHost), { unpaid: true }).message;
+    const tail = ": no answer from h.example (ECONNREFUSED). No payment was sent, so nothing was paid.";
+    const cases = [
+      ["fetch failed", `fetch failed${tail}`],
+      ["fetch failed.", `fetch failed${tail}`],
+      ["fetch failed. \t\n\u00a0\u2003\u3000\ufeff", `fetch failed${tail}`],
+      ["fetch failed:  ", `fetch failed${tail}`],
+      ["fetch failed.. ", `fetch failed.${tail}`],
+      ["fetch failed.: ", `fetch failed.${tail}`],
+      ["fetch failed.x", `fetch failed.x${tail}`],
+      ["fetch failed. x ", `fetch failed. x ${tail}`],
+      ["fetch failed.\u200b", `fetch failed.\u200b${tail}`], // a zero-width space is not white space to a pattern either
+    ];
+    const bad = cases.filter(([m, want]) => said(m) !== want).map(([m]) => JSON.stringify(m));
+    ok(bad.length === 0, `a network failure's closing full stop or colon and the space after it are dropped once, before the host (${bad.join(", ") || "all as before"})`);
+    const bare = [["fetch failed.  ", "fetch failed. No payment was sent, so nothing was paid."], ["fetch failed", "fetch failed. No payment was sent, so nothing was paid."], ["fetch failed:", "fetch failed:. No payment was sent, so nothing was paid."], ["fetch failed..", "fetch failed.. No payment was sent, so nothing was paid."]];
+    ok(bare.every(([m, want]) => said(m, false) === want), "with no host or code to add, only a closing full stop is dropped before the line that nothing was paid");
+    const t0 = oursMs();
+    const long = said(`fetch failed.${" ".repeat(300_000)}`), inner = said(`fetch failed${" .".repeat(100_000)}x`);
+    ok(long === `fetch failed${tail}` && inner.endsWith(`x${tail}`) && oursMs() - t0 < 1000, "a long run of spaces or full stops costs its length and no more");
+  }
   const codes = Object.values(sdk.ERROR_CODES);
   ok(new Set(codes).size === codes.length && codes.every((c) => /^[A-Z0-9_]+$/.test(c)), `the codes are distinct upper-case words (${codes.length})`);
   // Every code the declarations name is a code the runtime has, and the reverse.
@@ -240,7 +266,7 @@ try {
 
     const bare = new Agent402({ baseUrl: BASE, cache: false });
     const noWallet = await errOf(() => bare.call("extract", GOOD));
-    ok(noWallet instanceof WalletRequiredError && noWallet.code === "WALLET_REQUIRED" && noWallet.status === 402 && noWallet.paid === false && noWallet.reason === null && noWallet.body && typeof noWallet.body === "object",
+    ok(noWallet instanceof WalletRequiredError && noWallet.code === "PAYMENT_SETUP_REQUIRED" && noWallet.code === sdk.WALLET_REQUIRED && noWallet.legacyCode === "WALLET_REQUIRED" && noWallet.status === 402 && noWallet.paid === false && noWallet.reason === null && noWallet.body && typeof noWallet.body === "object",
       `no wallet: WalletRequiredError with the 402's body (${noWallet?.name}, ${noWallet?.status})`);
     const badBare = await errOf(() => bare.call("extract", BAD));
     ok(badBare instanceof BadInputError && !(badBare instanceof WalletRequiredError) && badBare.status === 400 && /Invalid URL/.test(badBare.message) && !/wallet-only/.test(badBare.message),
@@ -299,6 +325,19 @@ try {
   const NAMES = ["Agent402Error", "WalletRequiredError", "SpendingLimitError", "UnknownToolError", "RequestFailedError", "InsufficientFundsError", "PaymentRefusedError", "BadInputError", "RateLimitedError", "ServerError", "NetworkError", "CallFailedError"];
   for (const [a, mod] of Object.entries(mods)) {
     ok(NAMES.every((n) => typeof mod[n] === "function") && typeof mod.toolErrorResult === "function" && JSON.stringify(mod.ERROR_CODES) === JSON.stringify(sdk.ERROR_CODES), `${a} exports the error classes, the codes and toolErrorResult`);
+    // The code of a paid call with no way to pay: the constant's older name
+    // equals the new code, and the older code string rides on the error,
+    // out of its keys and its JSON form.
+    const setup = new mod.WalletRequiredError("x");
+    ok(mod.PaymentSetupRequiredError === mod.WalletRequiredError && setup instanceof mod.PaymentSetupRequiredError && new mod.PaymentSetupRequiredError("x") instanceof mod.WalletRequiredError && new mod.PaymentSetupRequiredError("x").name === "WalletRequiredError" && mod.PaymentSetupRequiredError.name === "WalletRequiredError",
+      `${a}: PaymentSetupRequiredError is the same class as WalletRequiredError: instanceof holds for both names and e.name does not change`);
+    ok(mod.PAYMENT_SETUP_REQUIRED === "PAYMENT_SETUP_REQUIRED" && mod.WALLET_REQUIRED === mod.PAYMENT_SETUP_REQUIRED && mod.ERROR_CODES.WalletRequiredError === mod.WALLET_REQUIRED && setup.code === mod.WALLET_REQUIRED,
+      `${a}: WALLET_REQUIRED is the constant PAYMENT_SETUP_REQUIRED, and the error's code (${mod.WALLET_REQUIRED}, ${setup.code})`);
+    ok(setup.legacyCode === "WALLET_REQUIRED" && !Object.keys(setup).includes("legacyCode") && !/WALLET_REQUIRED/.test(JSON.stringify({ ...setup, m: setup.message })) && new mod.BadInputError("x", { status: 400 }).legacyCode === undefined,
+      `${a}: the error carries legacyCode "WALLET_REQUIRED", kept out of its keys, and no other error has one`);
+    const asTool = mod.toolErrorResult(setup).error;
+    ok(asTool.code === "PAYMENT_SETUP_REQUIRED" && /credits key \(bought by card\)/.test(asTool.nextStep) && !("legacyCode" in asTool) && mod.toolErrorResult(Object.assign(new mod.Agent402Error("old"), { code: "WALLET_REQUIRED" })).error.nextStep === asTool.nextStep,
+      `${a}: the tool result names the new code, with the same next step for an error of an older copy`);
     // The client's classes for the adapters built on it; for the others the
     // same classes by name, each an instance of the client's.
     if (a in CLIENT_BASED) ok(NAMES.every((n) => mod[n] === sdk[n]), `${a}: they are agent402-client's own classes`);
@@ -320,7 +359,7 @@ try {
     ok(bad instanceof BadInputError && bad.code === "BAD_INPUT" && bad.status === 400 && bad.body?.error === "Invalid URL" && verifies.length === at2, `${a}: a refused input is BadInputError from the server's 400, nothing signed (${bad?.name}, ${bad?.status})`);
     const bare = build({});
     const noWallet = await errOf(() => bare("extract", GOOD));
-    ok(noWallet instanceof WalletRequiredError && noWallet.code === "WALLET_REQUIRED" && noWallet.status === 402, `${a}: no wallet is WalletRequiredError (${noWallet?.name}, ${noWallet?.code})`);
+    ok(noWallet instanceof WalletRequiredError && noWallet.code === "PAYMENT_SETUP_REQUIRED" && noWallet.legacyCode === "WALLET_REQUIRED" && noWallet.status === 402, `${a}: no wallet is WalletRequiredError (${noWallet?.name}, ${noWallet?.code})`);
     const badBare = await errOf(() => bare("extract", BAD));
     ok(badBare instanceof BadInputError && badBare.status === 400, `${a}: a refused input with no wallet is the bad input (${badBare?.name})`);
     const unknown = await errOf(() => bare("no-such-tool", {}));
@@ -335,10 +374,15 @@ try {
     // returnErrors: the same failures as the tool's result.
     const soft = build({ returnErrors: true });
     const asResult = await soft("extract", GOOD);
-    ok(asResult?.ok === false && asResult.error?.code === "WALLET_REQUIRED" && asResult.error.status === 402 && asResult.error.slug === "extract" && typeof asResult.error.nextStep === "string" && asResult.error.nextStep.length > 20,
+    ok(asResult?.ok === false && asResult.error?.code === "PAYMENT_SETUP_REQUIRED" && asResult.error.status === 402 && asResult.error.slug === "extract" && typeof asResult.error.nextStep === "string" && asResult.error.nextStep.length > 20,
       `${a}: returnErrors hands the failure back as { ok: false, error: { code, nextStep } } (${JSON.stringify(asResult?.error?.code)})`);
     const softBad = await soft("extract", BAD);
     ok(softBad?.ok === false && softBad.error.code === "BAD_INPUT" && /Invalid URL/.test(softBad.error.message), `${a}: returnErrors on a refused input carries the server's message`);
+    // A slug the catalog does not have: message and nextStep both name the search tool the model holds.
+    const finds = STANDALONE.includes(a) ? "agent402_find" : "catalog_find";
+    const softUnknown = STANDALONE.includes(a) ? await soft("no-such-tool", {}) : await soft("catalog_call", { slug: "no-such-tool", params: {} });
+    ok(softUnknown?.error?.code === "UNKNOWN_TOOL" && softUnknown.error.message.includes(`use ${finds}`) && softUnknown.error.nextStep === `No tool has this slug. Search for one with ${finds}, then call it by the slug it returns.`,
+      `${a}: an unknown slug's message and nextStep both point to ${finds} (${softUnknown?.error?.message} / ${softUnknown?.error?.nextStep})`);
     const softGood = await soft("hash", { text: "hello world", algo: "sha256" });
     ok(softGood?.hex?.startsWith("b94d27b9"), `${a}: returnErrors leaves a good answer as it is`);
   }
@@ -384,17 +428,25 @@ try {
     const noWallet = await call.executable({ slug: "extract", params: JSON.stringify(GOOD) });
     ok(noWallet.status === "failed" && /no way to pay/.test(noWallet.feedback), "virtuals-game: no wallet keeps its own sentence");
 
+    const noTool = await call.executable({ slug: "no-such-tool", params: "{}" });
+    ok(noTool.status === "failed" && /\[UNKNOWN_TOOL\]/.test(noTool.feedback) && /agent402_find/.test(noTool.feedback) && !/client\.find/.test(noTool.feedback), `virtuals-game: an unknown slug points to agent402_find (${noTool.feedback})`);
+
     const runtime = { getSetting: (k) => (k === "AGENT402_BASE_URL" ? BASE : null) };
     const res = await mods.eliza.callAction.handler(runtime, { content: {} }, null, { parameters: { slug: "extract", params: BAD } }, null);
     ok(res.success === false && res.data.errorCode === "invalid_parameters" && res.data.agent402Code === "BAD_INPUT" && res.data.status === 400, `eliza: a refused input carries agent402Code BAD_INPUT and the status (${JSON.stringify({ errorCode: res.data.errorCode, agent402Code: res.data.agent402Code })})`);
     const res2 = await mods.eliza.callAction.handler(runtime, { content: {} }, null, { parameters: { slug: "extract", params: GOOD } }, null);
-    ok(res2.success === false && res2.data.errorCode === "payment_required" && res2.data.agent402Code === "WALLET_REQUIRED", "eliza: no wallet is payment_required with agent402Code WALLET_REQUIRED");
+    ok(res2.success === false && res2.data.errorCode === "payment_required" && res2.data.agent402Code === "PAYMENT_SETUP_REQUIRED", "eliza: no wallet is payment_required with agent402Code PAYMENT_SETUP_REQUIRED");
+
+    const res3 = await mods.eliza.callAction.handler(runtime, { content: {} }, null, { parameters: { slug: "no-such-tool", params: {} } }, null);
+    ok(res3.success === false && res3.data.agent402Code === "UNKNOWN_TOOL" && /AGENT402_FIND/.test(JSON.stringify(res3)) && !/client\.find/.test(JSON.stringify(res3)), `eliza: an unknown slug points to AGENT402_FIND (${JSON.stringify(res3).slice(0, 300)})`);
 
     const zod = await import("zod");
     const actions = await mods.agentkit.agent402Actions({ baseUrl: BASE, zod: zod.z, creditsKey: null });
     const invoke = actions.find((x) => x.name === "agent402_call").invoke;
     const akBad = await errOf(() => invoke(null, { slug: "extract", params: BAD }));
     ok(akBad instanceof BadInputError && akBad.code === "BAD_INPUT", `agentkit: a refused input throws BadInputError (${akBad?.name})`);
+    const akNone = await errOf(() => invoke(null, { slug: "no-such-tool", params: {} }));
+    ok(akNone instanceof UnknownToolError && /use agent402_find/.test(akNone.message) && sdk.toolErrorResult(akNone).error.nextStep.includes("agent402_find"), `agentkit: an unknown slug points to agent402_find (${akNone?.message})`);
   }
 } catch (e) {
   fail++;

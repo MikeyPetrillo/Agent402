@@ -27,7 +27,7 @@ import { markEndsAtCeiling, ceilingLeftMs } from "../run-ceiling.js";
 import { attribute, creditAnswers, ECB_ATTRIBUTION, US_AGENCIES_ATTRIBUTION, BLS_ATTRIBUTION, NYFED_ATTRIBUTION, WORLD_BANK_LICENSE, WORLD_BANK_LICENSE_URL, worldBankCredit } from "../data-attribution.js";
 import { notChargedOn, notChargedHere } from "../not-charged.js";
 import { markSourceOutage, isFetchSourceOutage } from "../source-outage.js";
-import { useHeldTreasuryYields, treasuryArchiveUrl, treasuryCsvDate, treasuryCsvHeader, usMacroSeries, unsupportedSeriesError, SUPPORTED_IDS as US_MACRO_SUPPORTED_IDS, SUPPORTED_FREQ as US_MACRO_SUPPORTED_FREQ, TERMS as US_MACRO_TERMS } from "./us-macro-series.js";
+import { useHeldTreasuryYields, inTreasuryNewYear, noteTreasuryFileRead, treasuryFileNotUpYet, _resetTreasuryFilesReadForTest, treasuryArchiveUrl, treasuryCsvDate, treasuryCsvHeader, usMacroSeries, unsupportedSeriesError, SUPPORTED_IDS as US_MACRO_SUPPORTED_IDS, SUPPORTED_FREQ as US_MACRO_SUPPORTED_FREQ, TERMS as US_MACRO_TERMS } from "./us-macro-series.js";
 import { ratesUrl, latestShape, seriesShape, isUnknownCurrency, ECB_FX_SOURCE, fxSourceUnavailable, ecbRateBasis } from "./frankfurter.js";
 import { markResaleCleared, markResaleBarred, NYFED_PASS_ON_RESALE_REASON } from "../resale-terms.js";
 
@@ -227,12 +227,12 @@ const TREASURY_YIELD_RETRY_AFTER_S = 30;
 const TREASURY_YIELD_FAIL_BACKOFF_MS = 60_000;
 /** The oldest last good read whose rows are still served (marked stale). */
 export const TREASURY_YIELD_MAX_AGE_MS = 3 * 24 * 3600 * 1000;
-const treasuryYieldYears = new Map(); // year -> { at, rows, failedAt }
+const treasuryYieldYears = new Map(); // year -> { at, rows, failedAt, notUp: true while the year's file is not up yet }
 const treasuryYieldReads = new Map(); // year -> in-flight read (single flight)
 const treasuryYieldTimer = { interval: null, boot: null };
 // us-macro-series' Treasury constant maturities read the years held here.
 useHeldTreasuryYields((year) => treasuryYieldYears.get(year) || null);
-export function _resetTreasuryYieldCacheForTest() { stopTreasuryYieldRefresh(); treasuryYieldYears.clear(); treasuryYieldReads.clear(); }
+export function _resetTreasuryYieldCacheForTest() { stopTreasuryYieldRefresh(); treasuryYieldYears.clear(); treasuryYieldReads.clear(); _resetTreasuryFilesReadForTest(); }
 // Settles once every read in flight now has ended and filled (or marked) the cache.
 export function _treasuryYieldReadsSettledForTest() { return Promise.allSettled([...treasuryYieldReads.values()]); }
 // Moves every held year's read and failure times `ms` into the past.
@@ -255,11 +255,18 @@ function readTreasuryYear(year) {
       const { html } = await safeFetchRetry(treasuryYieldCsvUrl(year), { maxBytes: 5 * 1024 * 1024, retries: 0, timeoutMs: TREASURY_YIELD_READ_MS });
       // A multi-year archive file holds other years too: this year's rows only.
       const rows = parseTreasuryYieldCsv(html).filter((r) => r.recordDate.startsWith(`${year}-`));
+      noteTreasuryFileRead(year);
       treasuryYieldYears.set(year, { at: Date.now(), rows, failedAt: 0 });
       const keep = new Date().getUTCFullYear() - 2;
       for (const y of [...treasuryYieldYears.keys()]) if (y < keep) treasuryYieldYears.delete(y);
       return rows;
     } catch (e) {
+      // The first days of January, before the year's file is up: an empty year
+      // (us-macro-series treasuryFileNotUpYet), read again like any current year.
+      if (treasuryFileNotUpYet(e, year)) {
+        treasuryYieldYears.set(year, { at: Date.now(), rows: [], failedAt: 0, notUp: true });
+        return [];
+      }
       const held = treasuryYieldYears.get(year);
       if (held) held.failedAt = Date.now();
       console.warn(`[treasury-yield] ${year} file read failed (${String(e?.message || e).slice(0, 120)})`);
@@ -274,14 +281,17 @@ function readTreasuryYear(year) {
 }
 
 /** One refresh pass: the current year's file when older than the refresh
- *  period, last year's when older than a day. Never throws. */
+ *  period, last year's when older than a day, or, while the current year holds
+ *  no row (the answers are then last year's last days), than the refresh
+ *  period too. Never throws. */
 export async function refreshTreasuryYields(now = Date.now()) {
   const year = new Date(now).getUTCFullYear();
   const due = [];
   const cur = treasuryYieldYears.get(year);
   if (!cur || now - cur.at >= TREASURY_YIELD_REFRESH_MS - 60_000) due.push(year);
   const prev = treasuryYieldYears.get(year - 1);
-  if (!prev || now - prev.at >= TREASURY_YIELD_PAST_TTL_MS) due.push(year - 1);
+  const prevTtl = cur?.rows.length ? TREASURY_YIELD_PAST_TTL_MS : TREASURY_YIELD_REFRESH_MS - 60_000;
+  if (!prev || now - prev.at >= prevTtl) due.push(year - 1);
   const results = await Promise.allSettled(due.map(readTreasuryYear));
   return { read: due, failed: results.filter((r) => r.status === "rejected").length };
 }
@@ -347,6 +357,8 @@ function rowsSoFar(now) {
 async function fetchTreasuryYields(count = 1) {
   const now = Date.now();
   const year = new Date(now).getUTCFullYear();
+  // Past the window a year held as "not up yet" is not held: it is read again, and its 404 is a failure.
+  if (treasuryYieldYears.get(year)?.notUp && !inTreasuryNewYear(year, now)) treasuryYieldYears.delete(year);
   const cur = treasuryYieldYears.get(year);
   // Refresh, not awaited; held off for a while after a failed read.
   if (cur && now - cur.at >= TREASURY_YIELD_REFRESH_MS && !(cur.failedAt > cur.at && now - cur.failedAt < TREASURY_YIELD_FAIL_BACKOFF_MS)) readTreasuryYear(year);
@@ -383,7 +395,15 @@ async function fetchTreasuryYields(count = 1) {
   for (let y = year; y >= year - 2 && rows.length < count; y--) {
     const e = treasuryYieldYears.get(y);
     if (!e) break;
-    if (!e.rows.length) continue;
+    if (!e.rows.length) {
+      // No row of this year yet: last year's are the answer, and how lately
+      // that was checked follows the same rules as held rows do.
+      if (y === year) {
+        if (now - e.at >= TREASURY_YIELD_MAX_AGE_MS) throw treasuryYieldUnavailable(new Error(`${y} was last found empty ${Math.round((now - e.at) / 3_600_000)} h ago`));
+        if (e.failedAt > e.at || now - e.at >= TREASURY_YIELD_STALE_MS) staleAt = e.at;
+      }
+      continue;
+    }
     // Past the age limit the held rows are not an answer (the read the call
     // started above, or the timer's, brings them back).
     if (now - e.at >= TREASURY_YIELD_MAX_AGE_MS) throw treasuryYieldUnavailable(new Error(`held ${y} yields are ${Math.round((now - e.at) / 3_600_000)} h old, past the ${TREASURY_YIELD_MAX_AGE_MS / 3_600_000} h limit`));
@@ -434,6 +454,8 @@ function readWorldBankIndicatorInput(i) {
   const indicator = String(i.indicator ?? "").trim().toUpperCase();
   if (!/^[A-Z]{2,3}$/.test(country)) throw bad('"country" must be a 2- or 3-letter ISO country code');
   if (!/^[A-Z0-9.]{3,40}$/.test(indicator)) throw bad('"indicator" must look like a World Bank indicator code (e.g. NY.GDP.MKTP.CD)');
+  const startYear = parseInt(i.startYear, 10), endYear = parseInt(i.endYear, 10);
+  if (startYear && endYear && endYear < startYear) throw bad('"endYear" must not precede "startYear"');
   return { country, indicator };
 }
 /** The input checks of fx-timeseries, run before payment and before any source is read. */
@@ -733,7 +755,7 @@ export const MACRO_TOOLS = [
         properties: {
           country: { type: "string", maxLength: 3, description: "ISO-2 or ISO-3 country code (e.g. US, USA, DE)" },
           indicator: { type: "string", maxLength: 40, description: "World Bank indicator code, e.g. NY.GDP.MKTP.CD (nominal GDP USD)" },
-          startYear: { type: "number", description: "First year (default 2018)" },
+          startYear: { type: "number", description: "First year (default 2018, or endYear when that is earlier)" },
           endYear: { type: "number", description: `Last year (default: the previous calendar year, ${worldBankDefaultEndYear()} when this catalog was built)` },
         },
         required: ["country", "indicator"],
@@ -743,7 +765,7 @@ export const MACRO_TOOLS = [
     validateInput: readWorldBankIndicatorInput,
     handler: async (i, req) => {
       const { country, indicator } = readWorldBankIndicatorInput(i);
-      const startYear = Math.min(Math.max(parseInt(i.startYear, 10) || 2018, 1960), 2100);
+      const startYear = Math.min(Math.max(parseInt(i.startYear, 10) || Math.min(2018, parseInt(i.endYear, 10) || 2018), 1960), 2100);
       const endYear = Math.min(Math.max(parseInt(i.endYear, 10) || worldBankDefaultEndYear(), startYear), 2100);
       const url = `https://api.worldbank.org/v2/country/${country}/indicator/${indicator}?format=json&date=${startYear}:${endYear}&per_page=200`;
       // The World Bank API routinely takes 15-25 s on a cold indicator: the
@@ -788,7 +810,7 @@ export const MACRO_TOOLS = [
   {
     route: "GET /api/world-bank-search", name: "Search World Bank indicators", slug: "world-bank-search", category: "data", price: "$0.002",
     description:
-      "Search the World Bank indicator catalog (1,400+ indicators across GDP, demographics, health, environment, education, etc.) by keyword. Returns indicator codes you can feed into /api/world-bank-indicator. ?q=inflation&rows=10",
+      "Search the World Bank indicator catalog (1,400+ indicators across GDP, demographics, health, environment, education, etc.) by keyword. Returns indicator codes that /api/world-bank-indicator takes. ?q=inflation&rows=10",
     tags: ["world-bank", "indicators", "search", "macro", "economic-data", "catalog"],
     discovery: {
       input: { q: "inflation", rows: 5 },
@@ -931,13 +953,19 @@ function readUsMacroSeriesInput(i) {
   const endDate = i.endDate ? String(i.endDate).trim() : undefined;
   if (startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw bad('"startDate" must be ISO YYYY-MM-DD');
   if (endDate && !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) throw bad('"endDate" must be ISO YYYY-MM-DD');
+  for (const [name, d] of [["startDate", startDate], ["endDate", endDate]]) {
+    if (d && !/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(d)) throw bad(`"${name}" is not a calendar date (YYYY-MM-DD)`);
+  }
+  if (startDate && endDate && endDate < startDate) throw bad('"endDate" must not precede "startDate"');
   const limit = Math.min(Math.max(parseInt(i.limit, 10) || 1000, 1), 100000);
+  const order = i.order ? String(i.order).trim().toLowerCase() : "asc";
+  if (order !== "asc" && order !== "desc") throw bad('"order" must be asc (oldest first) or desc (newest first)');
   const units = i.units ? String(i.units).trim().toLowerCase() : "lin";
   if (!FRED_UNITS.has(units)) throw bad(`"units" must be one of: ${[...FRED_UNITS].join(", ")}`);
   const frequency = i.frequency ? String(i.frequency).trim().toLowerCase() : undefined;
   const freqs = [...US_MACRO_SUPPORTED_FREQ, "wef"];
   if (frequency && !freqs.includes(frequency)) throw bad(`"frequency" must be one of: ${freqs.join(", ")} (w and wef are weeks ending Friday)`);
-  return { seriesId, startDate, endDate, limit, units, frequency };
+  return { seriesId, startDate, endDate, limit, units, frequency, order };
 }
 
 MACRO_TOOLS.push(
@@ -948,16 +976,20 @@ MACRO_TOOLS.push(
     route: "GET /api/us-macro-series", name: "US economic time series by series ID", slug: "us-macro-series", category: "data", attribution: "us-agencies", price: "$0.001",
     upstreamHosts: ["api.bls.gov", "markets.newyorkfed.org", "api.fiscaldata.treasury.gov", "home.treasury.gov", "www.federalreserve.gov", "apps.bea.gov"],
     description:
-      `US economic series by series ID, from the agency that publishes each; accepts the common series IDs: GDP and PCE (GDPC1, PCEPI), jobs and prices (UNRATE, CPIAUCSL), Treasury yields (DGS10, T10YIE), money (M2SL), FX (DEXUSEU), rates (FEDFUNDS). Units and frequencies; other IDs answer 404 listing those served. ${US_AGENCIES_ATTRIBUTION}`,
+      `US economic series by series ID from each publisher; common IDs: GDP and PCE (GDPC1, PCEPI), jobs and prices (UNRATE, CPIAUCSL), Treasury yields (DGS10, T10YIE), money (M2SL), FX (DEXUSEU), rates (FEDFUNDS). Units and frequencies; rows oldest first (order=desc for newest); other IDs answer 404 listing those served. ${US_AGENCIES_ATTRIBUTION}`,
     tags: ["series", "time-series", "gdp", "cpi", "inflation", "unemployment", "fed-funds", "sofr", "treasury-yields", "money-supply", "bls", "bea", "macro", "economic-data", "treasury"],
     discovery: {
+      // The 402 listing has no room for a seventh input beside the full
+      // description, which names it (order=desc); every other surface lists it.
+      listingOmitsInputs: ["order"],
       input: { seriesId: "GDPC1", startDate: "2024-01-01", endDate: "2024-12-31" },
       inputSchema: {
         properties: {
           seriesId: { type: "string", maxLength: 40, description: `series ID, one of: ${US_MACRO_SUPPORTED_IDS.join(", ")}` },
           startDate: { type: "string", description: "ISO start date (YYYY-MM-DD), optional; without one a Bureau of Labor Statistics series answers its last 10 years, a daily Treasury or exchange-rate series its last 2 calendar years" },
           endDate: { type: "string", description: "ISO end date (YYYY-MM-DD), optional" },
-          limit: { type: "number", description: "Max observations, 1-100000 (default 1000)" },
+          limit: { type: "number", description: "Max observations, 1-100000 (default 1000). Rows are oldest first and the oldest are kept; for the newest, send order=desc" },
+          order: { type: "string", enum: ["asc", "desc"], description: "asc: oldest first (default). desc: newest first, so limit keeps the newest" },
           units: { type: "string", enum: [...FRED_UNITS], description: "Transformation: lin, chg, ch1, pch, pc1 (YoY %), pca, cca, log" },
           frequency: { type: "string", enum: [...US_MACRO_SUPPORTED_FREQ, "wef"], description: "Average to a lower frequency: d, w (weeks ending Friday, also wef), m, q, sa, a (optional)" },
         },
@@ -967,8 +999,8 @@ MACRO_TOOLS.push(
     },
     validateInput: readUsMacroSeriesInput,
     handler: async (i) => {
-      const { seriesId, startDate, endDate, limit, units, frequency } = readUsMacroSeriesInput(i);
-      const out = await usMacroSeries({ seriesId, startDate, endDate, limit, units, frequency });
+      const { seriesId, startDate, endDate, limit, units, frequency, order } = readUsMacroSeriesInput(i);
+      const out = await usMacroSeries({ seriesId, startDate, endDate, limit, units, frequency, order });
       if (!out) throw unsupportedSeriesError(seriesId);
       return out;
     },

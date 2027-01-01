@@ -42,7 +42,11 @@ function runQuery(m) {
       const until = performance.now() + Number(m.args.__testHangMs);
       while (performance.now() < until) { /* a hung worker, on purpose */ }
     }
-    const { catalogId, memoId, __testHangMs, ...rest } = m.args || {};
+    if (testHooks && m.args && m.args.__testFillHeap) {
+      const hog = [];
+      for (;;) hog.push(new Array(1_000_000).fill(1.5)); // until the heap limit ends this thread, on purpose
+    }
+    const { catalogId, memoId, __testHangMs, __testFillHeap, ...rest } = m.args || {};
     const cat = catalogId != null ? catalogs.get(catalogId) : null;
     let memo = null;
     if (memoId != null) {

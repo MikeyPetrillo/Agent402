@@ -70,10 +70,12 @@ try {
     const listed = String(row.price || "");
     // The catalog's price: a fixed route its list price per call; a route
     // quoted per request (/api/pricing `quoted`, its floor `fromUsd`) or priced
-    // by its model (`pricedByModel`) the floor it starts at, as its HTML page says.
+    // by its model (`pricedByModel`) the floor it starts at, as its HTML page says;
+    // a row whose floor no request reaches (it publishes `fromInputQuoteUsd`)
+    // the quote of its smallest real body (src/quoted-from.js leastServedUsdOf).
     const priceLine = (t.match(/^- Price: (.*)$/m) || [])[1] || "";
     const fixed = `${displayPrice(listed)} per call`;
-    const from = row.quoted && Number.isFinite(row.fromUsd) ? row.fromUsd : Number(listed.replace(/^\$/, ""));
+    const from = row.quoted && Number.isFinite(row.fromInputQuoteUsd) ? row.fromInputQuoteUsd : row.quoted && Number.isFinite(row.fromUsd) ? row.fromUsd : Number(listed.replace(/^\$/, ""));
     const quotedOk = (row.quoted || row.pricedByModel) && Number(priceLine.match(/^quoted per request from \$([\d.]+)/)?.[1]) === from;
     if (!(priceLine.startsWith(fixed) || quotedOk)) bad.price.push(`${row.slug} ${listed} / ${priceLine}`);
     if (!/## Example request\n\n`{3,}bash\ncurl -i /.test(t) || !t.includes(`${SITE}${row.path}`)) bad.example.push(row.slug);

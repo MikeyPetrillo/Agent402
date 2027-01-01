@@ -484,6 +484,12 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 @media (min-width: 1181px) { .ml-col { padding-left:var(--gutter) !important; } }
 /* The page columns that used to set these inline. */
 .ml-col-980 { max-width:1180px;padding:var(--sp-8) var(--sp-6) var(--sp-8); }
+/* The Related list that closes a page (src/related-links.js): classes, so a
+   page that gains it after the shell is built carries no style attribute. */
+.ml-related { max-width:var(--container);padding:0 var(--gutter) var(--sp-7); }
+.ml-related h2 { font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0 0 var(--sp-3); }
+.ml-related ul { list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--sp-2);font-size:var(--fs-md);line-height:1.6; }
+.ml-related a { color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent); }
 .ml-col-1100 { max-width:1180px;padding:var(--sp-8) var(--sp-6); }
 .ml-col-1080 { max-width:1180px;padding:var(--sp-7) var(--gutter); }
 .ml-col-1000 { max-width:1180px;padding:var(--sp-8) var(--sp-6) var(--sp-8); }
@@ -674,6 +680,8 @@ ${sepRowCss(".ml-meta", 10, { balance: true })}
 /* The legal line: the entity and the contact address are two whole items, joined by a dot on one row and stacked when the row is too narrow, so neither breaks inside itself. */
 .ml-foot-legal { display: flex; flex-wrap: wrap; row-gap: var(--sp-1); }
 .ml-foot-legal > span { white-space: nowrap; }
+/* A self-hosted copy's line is a sentence, so it wraps as one. */
+.ml-foot-legal > .ml-foot-own { white-space: normal; }
 .ml-foot-legal a, .ml-foot-brand { display: inline-flex; align-items: center; min-height: 24px; }
 ${sepRowCss(".ml-foot-legal", 8)}
 @media (max-width: 600px) { .ml-foot-legal { flex-direction: column; } .ml-foot-legal > span::before { content: none; } }
@@ -689,8 +697,15 @@ ${sepRowCss(".ml-foot-legal", 8)}
   .ml-rowlist table, .ml-rowlist caption, .ml-rowlist tbody, .ml-rowlist tr, .ml-rowlist th, .ml-rowlist td { display: block; width: auto !important; }
   .ml-rowlist thead { display: none; }
   .ml-rowlist th { padding: var(--sp-3h) var(--sp-4) var(--sp-1) !important; }
-  .ml-rowlist td { padding: 0 var(--sp-4) var(--sp-3h) !important; text-align: left !important; }
+  .ml-rowlist td { padding: 0 var(--sp-4) var(--sp-3h) !important; min-width: 0 !important; text-align: left !important; }
+  .ml-rowlist td:first-child { padding-top: var(--sp-3h) !important; color: var(--ink); }
+  .ml-rowlist td:empty { display: none; }
   .ml-rowlist td + td { margin-top: -6px; }
+  /* One rule under each row: a cell's own would cross the cell pulled up over it. */
+  .ml-rowlist tbody th, .ml-rowlist tbody td { border-top: 0 !important; border-bottom: 0 !important; }
+  .ml-rowlist tbody tr + tr { border-top: 1px solid var(--hairline); }
+  /* The column's label, where a value does not say what it is once the head is hidden. */
+  .ml-rowlist td[data-col]::before { content: attr(data-col); display: block; font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
 }
 /* Market stat tiles: one per row on a narrow phone, so a tile's label never shares a half-width column. */
 @media (max-width: 420px) { .ml-2col.ml-4col { grid-template-columns: minmax(0,1fr) !important; } }
@@ -1615,7 +1630,7 @@ export function ledgerFooterCompact({ credits = true, newsletter = true } = {}) 
       <span class="ml-foot-links"><a href="/reports" class="mlc-fl">reports</a><a href="/monitors" class="mlc-fl">monitors</a><a href="/tools" class="mlc-fl">tools</a>${DECIDE_LIVE ? `<a href="/decide" class="mlc-fl">decide</a>` : ""}${credits && creditsSalesEnabled() ? `<a href="/credits" class="mlc-fl">credits</a>` : ""}<a href="/pricing" class="mlc-fl">pricing</a><a href="/marketplace" class="mlc-fl">marketplace</a><a href="/revenue" class="mlc-fl">transactions</a><a href="/sell" class="mlc-fl">sell</a><a href="/docs" class="mlc-fl">docs</a><a href="/search" class="mlc-fl">search</a></span>
     </div>
     <div class="mlc-foot-row mlc-foot-rule">
-      ${who.hosted ? `<span class="ml-foot-legal"><span>© 2026 <a href="https://havok.holdings" rel="noopener" class="mlc-fl-u">Havok Holdings LLC<span class="ml-ext" aria-hidden="true"> ↗</span></a></span></span>` : `<span class="ml-foot-legal"><span>${esc(who.sentence)} It runs the open source <a href="${REPO_URL}" rel="noopener" class="mlc-fl-u">${SOFTWARE_NAME}<span class="ml-ext" aria-hidden="true"> ↗</span></a> software and is not the hosted service at ${new URL(HOSTED_ORIGIN).host}.</span></span>`}
+      ${who.hosted ? `<span class="ml-foot-legal"><span>© ${new Date().getUTCFullYear()} <a href="https://havok.holdings" rel="noopener" class="mlc-fl-u">Havok Holdings LLC<span class="ml-ext" aria-hidden="true"> ↗</span></a></span></span>` : `<span class="ml-foot-legal"><span class="ml-foot-own">${esc(who.sentence)} It runs the open source <a href="${REPO_URL}" rel="noopener" class="mlc-fl-u">${SOFTWARE_NAME}<span class="ml-ext" aria-hidden="true"> ↗</span></a> software and is not the hosted service at ${new URL(HOSTED_ORIGIN).host}.</span></span>`}
       <span class="mlc-fgroups">
         <span class="mlc-fg"><span class="mlc-foot-kicker">help</span><span class="ml-foot-links">${who.hosted ? `<a href="mailto:help@agent402.tools" class="mlc-fl">contact</a>` : who.contactEmail ? `<a href="mailto:${esc(who.contactEmail)}" class="mlc-fl">contact</a>` : ""}<a href="/support" class="mlc-fl">support</a><a href="/refunds" class="mlc-fl">refunds</a><a href="/status" class="mlc-fl">status</a></span></span>
         <span class="mlc-fg"><span class="mlc-foot-kicker">trust</span><span class="ml-foot-links"><a href="/company" class="mlc-fl">company</a><a href="/security" class="mlc-fl">security</a><a href="/trust" class="mlc-fl">trust</a>${who.hosted ? `<a href="/transparency" class="mlc-fl">transparency</a>` : ""}<a href="/scorecard" class="mlc-fl">scorecard</a><a href="/listed" class="mlc-fl">listed</a></span></span>
@@ -2067,7 +2082,11 @@ export function markExternalLinks(html, baseUrl = "") {
     if (close < 0) { noAnchorClose = Math.min(noAnchorClose, m.index); continue; }
     let inner = s.slice(m.index + tag.length, close);
     const relM = tag.match(/\srel="([^"]*)"/i);
-    const newTag = relM ? (/\bnoopener\b/i.test(relM[1]) ? tag : tag.replace(relM[0], ` rel="${relM[1].trim() ? `${relM[1].trim()} ` : ""}noopener"`)) : tag.replace(/^<a\b/i, '<a rel="noopener"');
+    // The new rel is rebuilt from the old one's plain tokens (letters and hyphens only), so no quote or
+    // bracket is ever carried into the attribute, and it goes in through a function so "$" in it is not read as a pattern.
+    const relTokens = relM ? relM[1].split(/\s+/).filter((t) => /^[a-z-]+$/i.test(t)) : [];
+    const newRel = ` rel="${[...relTokens, "noopener"].join(" ")}"`;
+    const newTag = relM ? (/\bnoopener\b/i.test(relM[1]) ? tag : tag.replace(relM[0], () => newRel)) : tag.replace(/^<a\b/i, () => '<a rel="noopener"');
     // A link that ends in the on-site arrow (→) trades it for the off-site one.
     const trail = trailingArrow(inner);
     if (trail) inner = inner.slice(0, trail.index) + trail.tail;

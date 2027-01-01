@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { unlinkSync, statSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { ensureConfigDir, configDirProblem, CONFIG_DIR_SHARED } from "./config-dir.js";
+import { KEY_STORE_VALUES } from "./settings.js";
 import { writeFileStaged, readOwnFile } from "./staged-write.js";
 
 export const KEY_SERVICE = "agent402-mcp";
@@ -26,7 +27,7 @@ export const KEY_FILE_NAME = "wallet-key";
 export const CREDITS_SLOT = Object.freeze({ account: "AGENT402_CREDITS_KEY", label: "Agent402 credits key", fileName: "credits-key", winTarget: "agent402-mcp-credits" });
 const WALLET_SLOT = Object.freeze({ account: KEY_ACCOUNT, label: KEY_LABEL, fileName: KEY_FILE_NAME, winTarget: KEY_SERVICE });
 export const KEY_STORE_ENV = "AGENT402_KEY_STORE";
-const STORES = new Set(["macos", "windows", "secret-tool", "file", "off"]);
+const STORES = new Set(KEY_STORE_VALUES);
 const RUN_TIMEOUT_MS = 15_000;
 
 /** Run a command with `input` on stdin; never throws. */
@@ -79,12 +80,21 @@ $v = [A402Cred]::Read('${slot.winTarget}'); if ($v) { [Console]::Out.Write($v) }
 export const WIN_WRITE_SCRIPT = winWriteScript(WALLET_SLOT);
 export const WIN_READ_SCRIPT = winReadScript(WALLET_SLOT);
 
+/** Why a key went to the plain file, as the warning about it says: the
+ *  setting chose it, the keychain refused the key (`refused`), or this
+ *  computer has no keychain. */
+export function fileReason({ env = process.env, refused = false } = {}) {
+  if (refused) return "since this computer's keychain did not take it";
+  return String(env[KEY_STORE_ENV] || "").trim().toLowerCase() === "file" ? `since ${KEY_STORE_ENV}=file asks for that` : "since no OS keychain was available";
+}
+
 const keyFile = (dir, slot = WALLET_SLOT) => join(dir, slot.fileName);
 
 /** Store `key`. Returns { stored: true, kind, where, warning? } or { stored: false, kind, reason }. */
 // `stagingName` fixes the staging file name (tests only); unset, it is random.
-// `slot` names which key (the wallet key unless CREDITS_SLOT is passed).
-export function storeKey(key, { kind, dir, run = runCommand, stagingName = null, slot = WALLET_SLOT } = {}) {
+// `slot` names which key (the wallet key unless CREDITS_SLOT is passed);
+// `why` is the reason the file is used (fileReason), for its warning.
+export function storeKey(key, { kind, dir, run = runCommand, stagingName = null, slot = WALLET_SLOT, why = "" } = {}) {
   const line = `${String(key).trim()}\n`;
   if (kind === "macos") {
     // Interactive mode reads the command on stdin, so the key is not an argument.
@@ -120,7 +130,7 @@ export function storeKey(key, { kind, dir, run = runCommand, stagingName = null,
       if (e?.code === "EEXIST") return { stored: false, kind, reason: `a file already exists at ${e.path || join(dir, stagingName || "")}, so the key was not written through it` };
       return { stored: false, kind, reason: `could not write ${path} (${e?.code || e?.message})` };
     }
-    return { stored: true, kind, where: path, warning: `the key is stored in a plain file readable by your user account (${path}, mode 0600), since no OS keychain was available; anyone who can read your files can read it` };
+    return { stored: true, kind, where: path, warning: `the key is stored in a plain file readable by your user account (${path}, mode 0600)${why ? `, ${why}` : ""}; anyone who can read your files can read it` };
   }
   return { stored: false, kind, reason: `no key store (${KEY_STORE_ENV}=off)` };
 }

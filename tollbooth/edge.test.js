@@ -452,7 +452,7 @@ const fakeDurableObject = () => {
     ["a misspelt setting name", { ...base, TOLLBOOTH_REPLAY: fakeDurableObject(), TOLLBOOTH_OBSERV: "true" }, /TOLLBOOTH_OBSERV \(did you mean TOLLBOOTH_OBSERVE\?\)/],
     ["payment required on a Worker that takes none", { ...base, TOLLBOOTH_REPLAY: fakeDurableObject(), TOLLBOOTH_PAYMENT_REQUIRED: "true" }, /takes no payment/],
     ["a charge list that names people's browsers", { ...base, TOLLBOOTH_REPLAY: fakeDurableObject(), TOLLBOOTH_CHARGE_AGENTS: "SomeBot,Chrome" }, /would charge people/],
-    ["proof-of-work bits past the range", { ...base, TOLLBOOTH_REPLAY: fakeDurableObject(), TOLLBOOTH_POW_BITS: "60" }, /TOLLBOOTH_POW_BITS: "60" is not a whole number from 1 to 32/],
+    ["proof-of-work bits past the range", { ...base, TOLLBOOTH_REPLAY: fakeDurableObject(), TOLLBOOTH_POW_BITS: "60" }, /TOLLBOOTH_POW_BITS: the value set is not a whole number from 1 to 32/],
     ["proof-of-work bits that are not a number", { ...base, TOLLBOOTH_REPLAY: fakeDurableObject(), TOLLBOOTH_POW_BITS: "lots" }, /TOLLBOOTH_POW_BITS/],
   ];
   await withOrigin(async () => {
@@ -793,7 +793,7 @@ const fakeDurableObject = () => {
     const { value: down } = await quiet(() => person(env));
     if (down.status !== 502 || down.headers.get("cache-control") !== "no-store") fail(`an origin that does not answer is a 502 (got ${down.status})`);
     const { value: badUrl, logged } = await quiet(() => person({ ...env, TOLLBOOTH_UPSTREAM: "origin.test" }));
-    if (badUrl.status !== 500 || !/TOLLBOOTH_UPSTREAM/.test(await badUrl.text()) || !logged.some((l) => /"origin\.test" is not an address/.test(l))) fail("an upstream with no scheme is named, in the answer and in the log");
+    if (badUrl.status !== 500 || !/TOLLBOOTH_UPSTREAM/.test(await badUrl.text()) || !logged.some((l) => /the value set is not an address/.test(l) && !l.includes("origin.test"))) fail("an upstream with no scheme is named, in the answer and in the log");
   } finally { globalThis.fetch = origFetch; }
   const priv = { ...env, TOLLBOOTH_ADMIN_TOKEN: "worker-admin-token-31-abcdefgh" };
   const stats = (token, ip = "203.0.113.31") => worker.fetch(new Request("https://site.test/__tollbooth/stats", { headers: { authorization: `Bearer ${token}`, "cf-connecting-ip": ip } }), priv, null);

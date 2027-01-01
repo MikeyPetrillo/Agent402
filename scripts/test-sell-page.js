@@ -70,7 +70,23 @@ ok(html.includes('id="list-api"') && html.includes('id="reg-origin"') && html.in
 ok(html.includes('<script src="/js/reg-form.js">'), "register form's behavior is externalized (CSP hardening) — the page references the shared script, not an inline one");
 // CSP hardening (2026-08-16) moved this handler to assets/js/reg-form.js -
 // the textContent-only invariant now lives there, not in the page HTML.
+ok(/<details class="sl-move"><summary>Moving hosts\?<\/summary>[\s\S]{0,300}id="reg-replaces"/.test(html) && /at most 5 registrations an hour from one IP address/.test(html), "the form takes the old host of a move, and the page states the hourly limit");
 const regFormJs = readFileSync(new URL("../assets/js/reg-form.js", import.meta.url), "utf8");
+ok(/payload\.replaces = oldEl\.value\.trim\(\)/.test(regFormJs) && /j\.succession\.note/.test(regFormJs), "the form sends the old host as replaces and shows what the move did");
+{
+  // The form itself, run on the answers a registration can give.
+  const { runInNewContext } = await import("node:vm");
+  const shown = async (answer) => {
+    let submit; const el = (value = "") => ({ value, textContent: "", style: {}, dataset: {}, disabled: false, appendChild() {}, querySelector: () => el(), getAttribute: () => null, addEventListener: (_t, f) => { submit = f; } });
+    const els = {}; const get = (id) => (els[id] ||= el("https://new.example"));
+    runInNewContext(regFormJs, { document: { getElementById: get, createElement: () => el(), createTextNode: (t) => t, querySelector: () => null }, fetch: async () => ({ ok: true, status: 202, json: async () => answer, text: async () => JSON.stringify(answer) }), window: {}, location: {}, console, setTimeout });
+    await submit({ preventDefault() {} }); await new Promise((r) => setTimeout(r, 5));
+    return get("reg-out").textContent;
+  };
+  const pending = await shown({ listed: false, pending: true, origin: "https://new.example", status: "verifying" }), refused = await shown({ listed: false, error: "no manifest" }), queued = await shown({ listed: false, queued: true, pending: true });
+  ok(pending === "Still reading this origin. Open its status page in a minute or two.", `a registration still being read says so (${pending})`);
+  ok(refused === "Not listed: no manifest" && /^Waiting in line/.test(queued), `a refusal and a place in line keep their own text (${refused})`);
+}
 ok(regFormJs.includes("/api/index/register"), "the shared script posts to /api/index/register");
 ok(regFormJs.includes("out.textContent") && !regFormJs.includes("innerHTML"), "register-result rendering is textContent-only, never innerHTML");
 

@@ -190,5 +190,57 @@ const ctx = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, networ
   ok(all.includes("POST /v1/twice/%257Bid%257D") && all.includes("POST /v1/twice/{id}"), "a double-escaped segment stays its own row");
 }
 
+// ---- 6. a paid route beside a template that names no price -----------------------
+// Reported 2026-12-31: a seller's OpenAPI priced "/api/agents/yields" and left
+// "/api/agents/{kind}" without a word on payment. The template read as marked
+// free on the status page, though it documents a 402 answer.
+{
+  const { directoryPriceOf } = await import("../src/tool-directory-price.js");
+  const { priceLabel } = await import("../src/index-tools-page.js");
+  const paidOp = { summary: "Yields", "x-payment-info": { price: { mode: "fixed", currency: "USD", amount: "0.01" } }, responses: { 200: { description: "ok" }, 402: { description: "Payment Required" } } };
+  const kindOp = (extra = {}) => ({ summary: "Any kind", parameters: [{ name: "kind", in: "path", required: true, schema: { type: "string" } }], responses: { 200: { description: "ok" } }, ...extra });
+  const doc = (paths) => ({ openapi: "3.1.0", info: { title: "t", version: "1" }, paths });
+  const op = (rows, route) => rows.find((t) => t.route === route);
+  const O = "https://kinds.example";
+  const rows = idx.normaliseOpenapiTools(doc({
+    "/api/agents/yields": { get: paidOp },
+    "/api/agents/{kind}": { get: kindOp() },
+    "/api/free/{kind}": { get: kindOp({ "x-payment-required": false }) },
+    "/api/quote": { get: { summary: "Quote", responses: { 200: { description: "ok" }, 402: { description: "Payment Required" } } } },
+    "/api/status": { get: { summary: "Status", responses: { 200: { description: "ok" } } } },
+  }), O);
+  ok(op(rows, "/api/agents/yields")?.paid === true, "the priced route reads as paid");
+  ok(op(rows, "/api/agents/{kind}")?.paid === undefined, `a template that names no price is not marked free (${op(rows, "/api/agents/{kind}")?.paid})`);
+  ok(op(rows, "/api/quote")?.paid === undefined, `nor is a silent route that documents a 402 (${op(rows, "/api/quote")?.paid})`);
+  ok(op(rows, "/api/free/{kind}")?.paid === false, "CONTROL: a template the seller marks free stays free");
+  ok(op(rows, "/api/status")?.paid === false, "CONTROL: a silent route beside priced ones stays free");
+  const shown = { route: "/api/agents/{kind}", price: null, priceUsd: 0, priceKnown: false, urlTemplate: true };
+  ok(directoryPriceOf(shown) === null && priceLabel(shown) === "price not published", `the page says its price is not published (${priceLabel(shown)})`);
+
+  const bought = (k) => idx.bazaarItemToTool({ resource: `${O}/api/agents/${k}`, method: "GET", accepts: [{ scheme: "exact", network: "eip155:8453", amount: "10000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: EVM }] }, O);
+  const freeTemplate = idx.normaliseOpenapiTools(doc({ "/api/other": { get: paidOp }, "/api/agents/{kind}": { get: kindOp({ "x-payment-required": false }) } }), O);
+  const merged = idx.mergeOpenapiIntoBazaar(freeTemplate, [bought("yields")]);
+  ok(op(merged, "/api/agents/yields") != null && Number(String(op(merged, "/api/agents/yields").price).replace("$", "")) === 0.01, `a paid route is not folded into a template marked free (${merged.map((t) => t.route)})`);
+  ok(op(merged, "/api/agents/{kind}")?.paid === false && op(merged, "/api/agents/{kind}")?.price == null, "and that template stays free, with no price taken from it");
+
+  // A registry names every settled item: a few stand for them, whatever order they come in.
+  const many = Array.from({ length: 300 }, (_, i) => bought(`item-${String(i).padStart(3, "0")}`));
+  many[200].price = 0.5;
+  const routesOf = (list) => idx.mergeOpenapiIntoBazaar(freeTemplate, list).filter((t) => t.route !== "/api/agents/{kind}").map((t) => t.route).sort();
+  const few = routesOf([...many, bought("yields")]), turned = routesOf([bought("yields"), ...many].reverse());
+  ok(few.length === 6 && few.includes("/api/agents/item-200") && few.join() === turned.join(), `300 paid instances of a free template are listed as 5 rows, the same ones in any order (${few})`);
+  const named = idx.mergeOpenapiIntoBazaar(freeTemplate, [...many, bought("yields")], { ownRoutes: [{ route: "/api/agents/yields" }] }).map((t) => t.route);
+  ok(named.includes("/api/agents/yields"), "a route the seller names by itself is listed beside them");
+
+  // Through the real crawl, on the seller's own record.
+  docs.set(`${O}/.well-known/x402`, { body: JSON.stringify({ x402Version: 2, resources: [{ resource: `${O}/api/agents/yields`, method: "GET", accepts: [{ scheme: "exact", network: "eip155:8453", amount: "10000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: EVM }] }] }) });
+  docs.set(`${O}/openapi.json`, { body: JSON.stringify(doc({ "/api/agents/yields": { get: paidOp }, "/api/agents/{kind}": { get: kindOp({ responses: { 200: { description: "ok" }, 402: { description: "Payment Required" } } }) }, "/api/status": { get: { summary: "Status", responses: { 200: { description: "ok" } } } } })) });
+  await read(O);
+  const detail = idx.sellerDetail(O), y = op(detail.tools, "/api/agents/yields"), k = op(detail.tools, "/api/agents/{kind}");
+  ok(y?.priceUsd === 0.01 && y?.paid === true, `?seller= lists the paid route at its price (${y?.priceUsd}, ${y?.paid})`);
+  ok(k != null && k.paid !== false && directoryPriceOf(k) !== 0, `?seller= never calls the template free (${k?.paid}, ${k?.price})`);
+  ok(detail.paidToolCount === detail.tools.filter((t) => t.paid === true || t.priceKnown).length, `the paid count leaves out the template with no price (${detail.paidToolCount})`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

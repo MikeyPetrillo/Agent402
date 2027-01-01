@@ -360,7 +360,7 @@ try {
   // The gates' modules choose their backend at import (scripts/lib/offline-stores.js):
   // per-process here, whatever the caller exported for the live control above.
   for (const k of ["REDIS_URL", "STATE_DATABASE_URL", "STATE_DATABASE_URL_FOR_TEST", "LEDGER_JOURNAL_REDIS"]) delete process.env[k];
-  const [express, { Challenge, Credential }, { default: Stripe }, { stripe: stripeMethods }, { createHmac }, { createTempoGate }, { createStripeGate }, { createReplayGuard }, { __setTestClient }, { abortInFlightComposites, drainSignal }] = await Promise.all([
+  const [express, { Challenge, Credential, Store }, { default: Stripe }, { stripe: stripeMethods }, { createHmac }, { createTempoGate }, { createStripeGate }, { createReplayGuard }, { __setTestClient }, { abortInFlightComposites, drainSignal }] = await Promise.all([
     import("express").then((m) => m.default), import("mppx"), import("stripe"), import("mppx/server"), import("node:crypto"),
     import("../src/mpp-tempo.js"), import("../src/mpp-stripe.js"), import("../src/replay-guard.js"), import("../src/shared-limit.js"), import("../src/drain-abort.js"),
   ]);
@@ -403,7 +403,7 @@ try {
 
   // --- the card gate.
   const STRIPE_SECRET = createHmac("sha256", process.env.STRIPE_SECRET_KEY).update("mpp-challenge-signing").digest("base64");
-  const stripeMethod = stripeMethods.spt({ client: new Stripe("sk_test_fakekey"), networkId: process.env.STRIPE_PROFILE_ID, paymentMethodTypes: ["card"], livemode: false });
+  const stripeMethod = stripeMethods.spt({ client: new Stripe("sk_test_fakekey"), networkId: process.env.STRIPE_PROFILE_ID, paymentMethodTypes: ["card"], livemode: false, store: Store.memory() });
   const cardCred = () => Credential.serialize({ challenge: Challenge.fromMethod(stripeMethod, { realm: REALM, expires: new Date(Date.now() + 60_000), request: { amount: "0.50", currency: "usd", decimals: 2, networkId: process.env.STRIPE_PROFILE_ID, paymentMethodTypes: ["card"] }, secretKey: STRIPE_SECRET }), payload: { type: "spt", spt: `spt_test_${++credSeq}` } });
   const card = { captures: 0, runs: 0 };
   const cardApp = express();

@@ -14,6 +14,7 @@
 import { freePreviewOn, FREE_PREVIEW_SELL_QUESTION, FREE_PREVIEW_SELL_ANSWER, FREE_PREVIEW_SELL_QUESTION_2, FREE_PREVIEW_SELL_ANSWER_2 } from "./seller-free-preview-copy.js";
 import { markdownAlternate } from "./markdown-negotiation.js";
 import { siteOrgLd } from "./site-org.js";
+import { relatedLinksHtml } from "./related-links.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { RAILS_AMP, liveRails, chainDisplayName } from "./rails.js";
 import { reprobeLabel } from "./crawl-cadence.js";
@@ -24,11 +25,13 @@ import { routerPayChains } from "./tools/route-execute.js";
 import { sponsoredListingsEnabled, ADVERTISING_TERMS_PATH } from "./sponsored-switch.js";
 import { sellerAdsShown } from "./sponsored-switch.js";
 import { sellerAdsSellSection, adsSaleLine } from "./seller-ads-copy.js";
-import { ROUTER_VERDICT_ACTIONS, STATUS_WORDS_PATH, SELLER_STATUS_PATH, sellerLookupForm, SELLER_LOOKUP_CSS } from "./seller-status-words.js";
+import { ROUTER_VERDICT_ACTIONS, MOVE_PROOF_HTML, MOVE_RESULT_HTML, STATUS_WORDS_PATH, SELLER_STATUS_PATH, sellerLookupForm, SELLER_LOOKUP_CSS } from "./seller-status-words.js";
 import { RECHECK_PATH, WINDOW_DAYS } from "./seller-reputation.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
+import { weeklyNoteOn, SELL_NOTE } from "./seller-weekly-note-copy.js";
+import { firstSaleMailOn, SELL_FIRST_SALE } from "./seller-first-sale-copy.js";
 import { OWNER_CHOICE_PATH, OWNER_CHOICE_API } from "./owner-listing-choice.js";
-import { INDEX_CHECK_PATH, INDEX_VALIDATE_PATH, VALIDATE_BODY_MAX_BYTES } from "./seller-validate-path.js";
+import { INDEX_CHECK_PATH, INDEX_VALIDATE_PATH, REGISTER_PER_HOUR, VALIDATE_BODY_MAX_BYTES } from "./seller-validate-path.js";
 
 // The chains the router can pay an outside seller on, read from route-execute
 // (its map plus the EVM chains SOR_EVM_CHAINS lists, fixed for the process): it pays on the chain the BUYER paid on, from that chain's spending
@@ -63,7 +66,7 @@ const registerSteps = () => [
 ];
 
 const SURFACES = [
-  ["Smart Order Router", "Ranks tools for a task; buys from outside sellers only on include: \"external\".", "/api/route"],
+  ["Smart Order Router", "Ranks tools for a task.", "/api/route"],
   ["Marketplace directory", "Every indexed seller, its tools, networks and health.", "/marketplace"],
   ["Per-chain market pages", "One page per settlement chain.", "/solana"],
   ["On-chain leaderboard", "Ranked by settled Base USDC and buyer diversity.", "/leaderboard"],
@@ -94,8 +97,10 @@ curl -X POST ${baseUrl}${OWNER_CHOICE_API} \\
   -H 'content-type: application/json' \\
   -d '{"origin":"https://YOUR-API-HOST"}'`, { name: `the ${word} call`, wrap: true, style: MANAGE_PRE });
 const manageItems = (baseUrl) => [
-  ["recheck", "Ask for a re-check", `Fixed something? <code>POST ${RECHECK_PATH}?seller=&lt;your host&gt;</code> asks for a fresh measurement. It is free and needs no account. The answer says when the read is due, and your status page shows the result. To have your documents re-read and every route re-checked now, register the origin again in the form above. The re-check and the reputation record are measured on the hosted index at ${esc(baseUrl)}. A self-hosted copy of this server with reputation off answers 503 to the re-check and says so.`],
-  ["move", "Move hosts", `Register the new origin with <code>"replaces"</code> naming the old one. The answer says whether your history carries over and, if not, what it needs. The old origin's status page then says where it went.`, moveCall(baseUrl)],
+  ["recheck", "Ask for a re-check", `Fixed something? <code>POST ${RECHECK_PATH}?seller=&lt;your host&gt;</code> asks for a fresh measurement. It is free and needs no account. The answer says when the read is due, and your status page shows the result. To have your documents re-read and every route re-checked now, register the origin again in the form above, at most ${REGISTER_PER_HOUR} registrations an hour from one IP address. The re-check and the reputation record are measured on the hosted index at ${esc(baseUrl)}. A self-hosted copy of this server with reputation off answers 503 to the re-check and says so.`],
+  ["move", "Move hosts", `While the old host is still listed and answering, register the new one in the form above with the old one under Moving hosts, or send the call below with <code>"replaces"</code> naming it. ${MOVE_PROOF_HTML} ${MOVE_RESULT_HTML}`, moveCall(baseUrl)],
+  // The weekly seller note (src/seller-weekly-note.js): printed only while it is on, and the first purchase email only while that is on too.
+  ...(weeklyNoteOn() ? [["weekly-note", "Weekly note", `${SELL_NOTE}${firstSaleMailOn() ? ` ${SELL_FIRST_SALE}` : ""}`]] : []),
   ["remove", "Remove listing", `Without email: serve a plain text file at <code>${OWNER_CHOICE_PATH}</code> on the origin holding the one word <code>remove</code>, then make the call below. The file is the proof that you run the host; the call reads it once and the origin leaves the index. The word <code>listed</code> lifts it. Or write to <a href="mailto:${esc(COMPANY_MAILBOXES.operator)}" style="color:var(--ink);">${esc(COMPANY_MAILBOXES.operator)}</a> from an address at the listed domain and a person withdraws the row. One route leaves by itself when it answers 410 or when your manifest stops listing it.`, choiceCall(baseUrl, "remove")],
   ["list-only", "List only", `The same file with the word <code>list-only</code>, then the same call: the origin stays in the directory and buyers pay it directly, and the router does not buy from it. The word <code>listed</code> lifts it. The email address above does the same by hand.`, choiceCall(baseUrl, "list-only")],
   ["waiting-line", "Waiting line", `When the submission list is full, a registration answers <code>queued</code> with your place. The origin is read automatically when a slot frees up and listed if that read verifies it; registering again while it waits only reports your place.`],
@@ -118,7 +123,7 @@ const faqs = (ads = sponsoredListingsEnabled(), sellerAds = sellerAdsShown()) =>
   ...(freePreviewOn() ? [{ id: "free-preview", q: FREE_PREVIEW_SELL_QUESTION, a: FREE_PREVIEW_SELL_ANSWER }, { id: "free-preview-page", q: FREE_PREVIEW_SELL_QUESTION_2, a: FREE_PREVIEW_SELL_ANSWER_2 }] : []),
   { id: "test", q: "Can I test my setup free?", a: "Yes. GET /api/index?seller=<your host> is free: it shows the routes, prices and chains the crawler read from you and the router's verdict for each chain, with the reason when it does not buy. To test an x402 client, point it at /x402-test: every refused payment names the field that was wrong and costs nothing, because an error status cancels an x402 settlement.", links: [["/x402-test", "x402 client test"]] },
   { id: "listed-not-routed", q: "Can I be listed but not bought from?", a: "Yes. Listing and routing are separate. Every origin whose x402 routes the crawler can read (from a manifest, an OpenAPI document or a registry listing) is listed, and agents can find and pay you directly. The router buys from an outside seller only when a buyer asks for one and the seller passes its checks, and your verdict says which. To stay listed and never be bought from by the router, serve the list-only file described under Manage your listing, or ask us: you stay in the index and your ranking does not change.", links: [["/company", "contact"]] },
-  { id: "platform-hosts", q: "Can I list a workers.dev or other platform host?", a: "Yes. Each hostname under a shared platform domain such as workers.dev, vercel.app or up.railway.app is its own seller, listed and crawled on its own. When you move to your own domain, register it with \"replaces\" naming the old origin; the answer says whether your history carries over and, if not, what it needs." },
+  { id: "platform-hosts", q: "Can I list a workers.dev or other platform host?", a: "Yes. Each hostname under a shared platform domain such as workers.dev, vercel.app or up.railway.app is its own seller, listed and crawled on its own. When you move to your own domain, register it with \"replaces\" naming the old origin; Move hosts, under Manage your listing, says how to prove the move and what carries over." },
   { id: "retry", q: "Is a retried call charged twice?", a: "No. The router never signs a second payment for one call: any resend carries the same signed payment (with the same id when your 402 declares the payment-identifier extension), and an x402 exact payment settles at most once. Answer a repeated payment with your first answer." },
   { id: "mainnet", q: "Do you list testnet endpoints?", a: "No. The index lists mainnet payments only. A route offered only on testnet networks is not listed, and a registration with no mainnet route is answered with that reason. Keep a mainnet accept beside any testnet one and that route is listed." },
   { id: "seller-provided", q: "Why is my text under sellerProvided?", a: "Everything a seller writes, its descriptions, tags and field names included, is served in the sellerProvided envelope of /api/index, labeled as the seller's own words, so an agent reads it as data and never as an instruction. A payment address inside those words is shown as [address]. The fields beside it are values the index builds from what it verified: your host, each route's method and path, and the networks and payee addresses that check out. Your routes and prices are listed as before." },
@@ -128,10 +133,10 @@ const faqs = (ads = sponsoredListingsEnabled(), sellerAds = sellerAdsShown()) =>
 // The paid seller reads: demand, payability and the outside audit. Prices come
 // from the catalog the server passes in, never typed.
 const SELLER_TOOLS = [
-  ["bestsellers", "What agents pay for on this catalog, ranked by buyers, sales or buyer diversity, with each tool's trend, read from our sales ledger."],
+  ["bestsellers", "What agents pay for on this catalog, ranked by buyers, sales or buyer diversity, with each tool's trend."],
   ["demand-radar", "What agents asked for and did not find, by topic."],
-  ["seller-payability", "Buys one call from your endpoint and reports every leg, from the 402 to the settlement receipt."],
-  ["x402-audit", "Grades any x402 endpoint's payment security from the outside, without paying it."],
+  ["seller-payability", "Buys one call from your endpoint and reports every leg."],
+  ["x402-audit", "Grades any x402 endpoint's payment security without paying it."],
 ];
 
 function costRow([label, value, tone]) {
@@ -150,6 +155,10 @@ const formHtml = `
       <input id="reg-origin" type="url" placeholder="https://api.example.com" style="flex:1;font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3);border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
       <button class="btn btn-primary btn-sm" id="reg-go">Submit</button>
     </div>
+    <details class="sl-move"><summary>Moving hosts?</summary>
+      <label for="reg-replaces">The old host this one replaces. First <a href="#move" style="display:inline-block;min-height:24px;line-height:24px">prove the move</a>.</label>
+      <input id="reg-replaces" type="url" placeholder="https://old.example.com" autocapitalize="none" autocorrect="off" spellcheck="false">
+    </details>
     <div id="reg-out" role="status" aria-live="polite" style="font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin-top:var(--sp-2);"></div>
     <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:var(--sp-2) 0 0;">Speak MPP? Register on the <a href="/mpp-marketplace#list-api" style="color:var(--muted);">MPP marketplace →</a></p>
   </div>
@@ -216,6 +225,10 @@ export function sellPage(baseUrl, catalog = null) {
 .sl-check label{display:block;color:var(--ink);margin-bottom:var(--sp-1)}
 .sl-check input,.sl-check textarea{display:block;box-sizing:border-box;width:100%;font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.5;padding:var(--sp-2) var(--sp-3);border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);margin-bottom:var(--sp-3)}
 .sl-check textarea{resize:vertical}
+.sl-move{margin-top:var(--sp-2);font-size:var(--fs-sm);line-height:1.5;color:var(--muted)}
+.sl-move summary{cursor:pointer;width:fit-content;padding:var(--sp-1) 0}
+.sl-move a{color:var(--ink)}
+.sl-move input{display:block;box-sizing:border-box;width:100%;margin-top:var(--sp-1);font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3);border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink)}
 #check-out{line-height:1.6;color:var(--ink);margin-top:var(--sp-3);overflow-wrap:anywhere}
 #check-out ul{padding-left:var(--sp-5)}
 ${SELLER_LOOKUP_CSS}
@@ -277,7 +290,7 @@ table{border-collapse:collapse;width:100%}
     <div class="sl-hero" style="display:grid;grid-template-columns:1.1fr .9fr;gap:var(--sp-8);align-items:start;">
       <div>
         <h1 class="ml-h1-display">Sell your API to AI agents</h1>
-        <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-6);">Answer 402 with your price, register your origin, and agents pay your wallet per call; to charge AI crawlers on a site instead, use the tollbooth.</p>
+        <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-6);">Answer 402 with your price, register your origin, and agents pay your wallet per call.</p>
         <div style="display:flex;flex-wrap:wrap;gap:var(--sp-3);">
           <a class="btn btn-primary" href="#register">List an x402 API →</a>
           <a class="btn btn-secondary" href="/tollbooth">Tollbooth a site</a>
@@ -364,7 +377,7 @@ ${sellerAdsSellSection(h2)}
 <section id="new-sellers" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">$ <code>GET /api/index?seller=&lt;your host&gt;</code></div>
   ${h2("Listed, then paid")}
-  <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-6);">Registering lists you at once. Router payment is the second gate, earned from real buyers past the <a href="#floor" style="color:var(--ink);">settlement floor</a> (see Get ranked); your seller-trust answer carries its exact gate.</p>
+  <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-6);">Registering lists you at once. Router payment is the second gate, earned from real buyers past the <a href="#floor" style="color:var(--ink);">settlement floor</a>; your seller-trust answer carries its exact gate.</p>
   <details class="sl-details" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <summary>Router verdicts and what to do about each</summary>
     <div class="sl-scroll ml-rowlist" style="border-top:1px solid var(--hairline);">
@@ -380,7 +393,7 @@ ${sellerAdsSellSection(h2)}
 <section id="manage" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">$ <code>GET ${SELLER_STATUS_PATH}/&lt;your host&gt;</code></div>
   ${h2("Manage your listing")}
-  <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Your status page shows what the index holds: last read, routes, networks, reputation and the router's verdict, each with what you can do. Its words are in the <a href="${STATUS_WORDS_PATH}" style="color:var(--ink);">status words</a>.</p>
+  <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Your status page shows what the index holds and what you can do about each reading. Its words are in the <a href="${STATUS_WORDS_PATH}" style="color:var(--ink);">status words</a>.</p>
   ${sellerLookupForm({ id: "sell-status-host" })}
   ${manageHtml}
 </section>
@@ -399,6 +412,7 @@ ${sellerAdsSellSection(h2)}
   ${h2("Seller questions", 26)}
   <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>
 </section>
+${relatedLinksHtml("sell", { self: "/sell" })}
 ${ledgerFooterCompact()}`;
 
   return ledgerShell({

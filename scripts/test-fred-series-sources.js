@@ -211,6 +211,13 @@ try {
   ok(blsBodies.length === 1 && blsBodies[0].seriesid[0] === "LNS14000000" && blsBodies[0].startyear === "2020" && blsBodies[0].endyear === "2029" && !("registrationkey" in blsBodies[0]), "BLS is read one calendar decade per query, keyless without BLS_API_KEY");
   await run({ seriesId: "UNRATE", startDate: "2021-01-01", endDate: "2022-12-31" });
   ok(blsBodies.length === 1, "a second window in the same decade is served from the cache");
+  // limit keeps the oldest rows, as it always has; order=desc the newest.
+  const W = { seriesId: "UNRATE", startDate: "2024-01-01", endDate: "2024-12-31" };
+  const [first, newest] = [await run({ ...W, limit: 2 }), await run({ ...W, limit: 2, order: "desc" })];
+  ok(first.observations.map((o) => o.date).join() === "2024-01-01,2024-02-01" && first.truncated === true && first.matched === 12 && first.order === "asc", "limit alone keeps the oldest rows, and a cut answer says so");
+  ok(newest.observations.map((o) => o.date).join() === "2024-12-01,2024-11-01" && newest.order === "desc" && newest.matched === 12, "order=desc with limit keeps the newest, newest first");
+  ok((await run(W)).observations[0].date === "2024-01-01", "a newest-first answer leaves the kept rows as they were");
+  ok(/oldest first/.test(tool.discovery.inputSchema.properties.limit.description) && /order=desc/.test(tool.description), "the limit text and the description say which end is kept");
   // 4: units and frequency are derived
   const p = await run({ seriesId: "CPIAUCSL", startDate: "2025-01-01", endDate: "2025-03-31", units: "pc1" });
   ok(p.derived === true && p.source === "Computed by Agent402 from U.S. Bureau of Labor Statistics data" && p.count === 3, `a transformed answer is marked derived and credited as computed here (${p.source})`);

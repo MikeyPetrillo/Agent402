@@ -22,7 +22,7 @@ whose payload is the receipt record:
 | `priceUsd`, `rail`, `network` | What was paid, over which rail, on which chain |
 | `payer`, `settlement` | The paying wallet (when one signed) and the settlement transaction |
 | `payTo` | The address the payment paid; absent for a card, credits or Lightning payment, and on receipts signed before the field was added |
-| `iat` | When it was issued |
+| `iat` | When it was issued: a date string, such as `2026-12-31T00:00:00.000Z` (a signed offer's `iat` is a number of seconds) |
 
 Where it rides:
 
@@ -34,6 +34,22 @@ Where it rides:
   the settlement transaction), whose `responseSha256` is the sha256 of
   `JSON.stringify(answer.result)`.
 
+## Try it on the sample
+
+The package holds a sample receipt, the answer it signs and the sample's own
+public key, so you can see a check pass before you have paid for anything:
+
+```bash
+npm install agent402-receipt-verify
+cd node_modules/agent402-receipt-verify/sample
+npx agent402-receipt-verify check "$(cat receipt.txt)" --keys sample-keys.json --body answer.json
+```
+
+It is a sample only. No call was made and nothing was paid. Its key
+(`sample-not-agent402`) was made for this file, is not an Agent402 key and
+signs nothing else, so against the keys you pin from a server the sample is
+refused with `unknown_kid`. Never use `sample-keys.json` to check a real receipt.
+
 ## Pin the keys once
 
 ```bash
@@ -42,7 +58,8 @@ npx agent402-receipt-verify pin
 ```
 
 The pin file holds every published key, the current one and each retired one,
-so a receipt signed under an earlier key keeps verifying after a rotation.
+so a receipt signed under an earlier key keeps verifying after a rotation. A
+check run before there is a pin file says which `pin` command to run.
 
 ## Check a receipt offline
 
@@ -51,7 +68,13 @@ npx agent402-receipt-verify check "<receipt>" --keys agent402-receipt-keys.json 
 ```
 
 Exit code 0 when valid, 1 when invalid (the reason is printed), 2 on a usage
-error.
+error. An option with no value, an empty value or an unknown name is a usage
+error, and so is any other argument that starts with a dash, or one argument
+more than the command takes, so a check you asked for is never left out. The
+error names an option it does not know when that is letters and hyphens, up to
+40 characters; any other text is not printed, since it may be a key. A file whose name starts with a dash is written `./-name`. `check --help` prints the
+usage and exits 2, as the other `check` commands do: only a receipt that was
+checked exits 0.
 
 From code:
 
@@ -64,7 +87,8 @@ const v = verifyReceipt(receipt, { keys: pin, body: answerText });
 ```
 
 `verifyReceipt` also takes `bodySha256` (the answer's digest) and `request`
-(`{ method, path, body }`, checked against `requestSha256`).
+(`{ method, path, body }`, checked against `requestSha256`). Every value you
+give is checked, an empty one too; only `null` and `undefined` mean not given.
 
 | `reason` | Meaning |
 |---|---|
@@ -72,6 +96,7 @@ const v = verifyReceipt(receipt, { keys: pin, body: answerText });
 | `unexpected_header`, `unexpected_record` | Not an Agent402 receipt of this version |
 | `unknown_kid` | The pinned keys do not hold the key it names |
 | `bad_signature` | The signature does not verify: the receipt was altered |
+| `iat_not_a_date` | The `iat` is not a date string |
 | `key_not_valid_at_issue` | Issued outside the key's validity window |
 | `response_mismatch`, `request_mismatch` | The answer or request given is not the one it signs |
 
@@ -132,7 +157,8 @@ pinned one.
 
 When the server signs offers, a JSON 402 on a direct route that carries `PAYMENT-REQUIRED` also
 carries `signedOffer` in its JSON body: a compact JWS (EdDSA, Ed25519, typ
-`agent402-offer+jws`) over the resource, the method, `iat` and `exp`, and one
+`agent402-offer+jws`) over the resource, the method, `iat` and `exp` (numbers, in
+seconds since 1970), and one
 digest per x402 accept (`acceptDigest`: scheme, network, asset, payTo,
 amount), with each accept's payment window (`maxTimeoutSeconds`) beside it on
 offers signed since that field was added. The offer keys are their own key set, published at

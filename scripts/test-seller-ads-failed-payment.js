@@ -269,12 +269,14 @@ const kept = async (w, id) => (await w.doc.load({ ads: {} })).ads[id];
   const item = C.sellerAdsPrivacyItem({ SELLER_ADS: "on" }), usdc = C.sellerAdsPrivacyItem({ SELLER_ADS: "on", SELLER_ADS_USDC: "on" });
   ok(item.includes(`${SENT} An order you do not pay for`) && usdc.includes(`${SENT} An order you do not pay for`), "/privacy says what is kept of a payment that did not go through, just before what becomes of an unpaid order");
 }
-// ---- Only /privacy is dated anew: the advertising terms, /terms and /sponsored keep their dates, and an order keeps one ----
+// ---- The /privacy item dates /privacy alone, and the advertising terms' own words that page alone: /terms and /sponsored keep their dates, and an order keeps one ----
 {
   const LATER = "2027-03-01", ON = { SELLER_ADS: "on" }, USDC = { ...ON, SELLER_ADS_USDC: "on" }, FREE = { ...ON, SELLER_ADS_FREE_WEEKS: "on", STRIPE_SECRET_KEY: "k", STRIPE_WEBHOOK_SECRET: "w", EMAIL_FROM: "a@b.test", RESEND_API_KEY: "r" };
   ok(C.SELLER_AD_PRIVACY_ITEM_DATE === "2026-12-30" && [C.SELLER_AD_ABROAD_DATE, C.SELLER_AD_READ_FIRST_DATE, C.SELLER_AD_USDC_DATE, C.SELLER_AD_FREE_DATE].join() === "2026-12-28,2026-12-28,2026-12-28,2026-12-28", `the /privacy item has a date of its own, and the four shared ad text dates are main's (${[C.SELLER_AD_PRIVACY_ITEM_DATE, C.SELLER_AD_ABROAD_DATE, C.SELLER_AD_READ_FIRST_DATE, C.SELLER_AD_USDC_DATE, C.SELLER_AD_FREE_DATE]})`);
   const terms = [ON, { ...ON, SELLER_ADS_REVIEW: "off" }, USDC, FREE].map((e) => advertisingTermsDate(e, LATER)), other = [ON, USDC, FREE].map((e) => adTextsDate(e, LATER));
-  ok(terms.every((d) => d === "2026-12-28") && other.every((d) => d <= "2026-12-28"), `the advertising terms still print 2026-12-28 whatever is switched on, and the ad pages no later (${terms}; ${other})`);
+  // The advertising terms' own words were written again on SELLER_AD_TERMS_ITEM_DATE (a payment turned away: when it is sent back), a date that page alone carries.
+  const before = [ON, { ...ON, SELLER_ADS_REVIEW: "off" }, USDC, FREE].map((e) => advertisingTermsDate(e, "2026-12-30"));
+  ok(C.SELLER_AD_TERMS_ITEM_DATE === "2027-01-01" && terms.every((d) => d === C.SELLER_AD_TERMS_ITEM_DATE) && before.every((d) => d === "2026-12-28") && other.every((d) => d <= "2026-12-28"), `the advertising terms print ${C.SELLER_AD_TERMS_ITEM_DATE} whatever is switched on, 2026-12-28 until that day, and the ad pages no later than 2026-12-28 (${terms}; ${before}; ${other})`);
   const on = (h, env, today = LATER) => /last updated ([\d-]+)\./.exec(withSponsoredDate(h, { env, today }))[1];
   const priv = "<p>last updated 2026-12-28.</p>Sellers who advertise their own service", plain = "<p>last updated 2026-12-28.</p>";
   ok([ON, USDC, FREE].every((e) => on(priv, e) === "2026-12-30") && [ON, USDC, FREE].every((e) => on(plain, e) === "2026-12-28") && on(priv, ON, "2026-12-29") === "2026-12-28", "/privacy with the ads item prints 2026-12-30 from that day on; /terms and every page without the item keep their own date");
@@ -283,7 +285,7 @@ const kept = async (w, id) => (await w.doc.load({ ads: {} })).ads[id];
   await w.ranOut(a.sid); w.t += 3 * DAY;
   await w.ads.checkout(a.id, a.token, null, {});
   const row = await w.get(a.id);
-  ok(w.creates().length === 2 && first === "2026-12-28" && row.termsDate === first && !("orderTermsDate" in row), `an unpaid order opened again three days later records one terms date (${first}, then ${row.termsDate}${row.orderTermsDate ? `, kept ${row.orderTermsDate}` : ""})`);
+  ok(w.creates().length === 2 && first === C.SELLER_AD_TERMS_ITEM_DATE && row.termsDate === first && !("orderTermsDate" in row), `an unpaid order opened again three days later records one terms date (${first}, then ${row.termsDate}${row.orderTermsDate ? `, kept ${row.orderTermsDate}` : ""})`);
 }
 // ---- "Nothing was charged" is said only when it is known ----
 {

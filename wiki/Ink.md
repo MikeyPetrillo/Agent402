@@ -46,7 +46,7 @@ preference throws **before** paying if the seller doesn't offer the chain.
 
 ## Find other sellers on the chain
 
-The neutral router takes a network filter:
+The router takes a network filter:
 `GET /api/route?q=<task>&network=ink`: only sellers whose crawled 402
 advertises `eip155:57073` are ranked (sellers with unknown accepts are kept;
 the filter excludes sellers known *not* to settle there).

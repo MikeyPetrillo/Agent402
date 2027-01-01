@@ -109,7 +109,7 @@ function closeAfterUpload(req) {
 export function createProxy(upstream, { maxBody = 0, publicUrl = "", upstreamHost = "auto", errorPage = "", isTrusted = () => false } = {}) {
   const base = new URL(readHttpUrl(upstream, "createProxy upstream (TOLLBOOTH_UPSTREAM)", "http://localhost:3000"));
   const pub = publicUrl ? new URL(readHttpUrl(publicUrl, "publicUrl (TOLLBOOTH_RESOURCE_BASE)")) : null;
-  if (!["auto", "public", "upstream"].includes(upstreamHost)) throw new TypeError(`upstreamHost (TOLLBOOTH_UPSTREAM_HOST): "${String(upstreamHost).slice(0, 40)}" is not auto, public or upstream.`);
+  if (!["auto", "public", "upstream"].includes(upstreamHost)) throw new TypeError(`upstreamHost (TOLLBOOTH_UPSTREAM_HOST): the value set is not auto, public or upstream.`);
   if (typeof errorPage !== "string") throw new TypeError("errorPage is the text of an HTML page");
   const sendPublicHost = upstreamHost === "public" || (upstreamHost === "auto" && isPrivateName(base.hostname));
   const secure = base.protocol === "https:";

@@ -82,7 +82,6 @@ export const TOOL_LINES = Object.freeze({
   "search-videos": "Live video search: ranked results with title, duration, creator and thumbnail.",
   "search-suggest": "Search autocomplete: query suggestions for a partial input.",
   "answer": "AI-generated answer to a question, grounded in live web search, with citations.",
-  "multi-search": "Run several web searches in one call at a volume discount.",
   "pdf-info": "Inspect a PDF: page count, title, author, dates, encryption flag and size.",
   "pdf-summarize": "Fetch a PDF from a URL and return a concise AI-generated summary.",
   "second-opinion": "One answer from several AI models, saying where they disagreed.",
@@ -390,7 +389,7 @@ export const TOOL_LINES = Object.freeze({
   // computed crypto
   "crypto-indicators": "Technical indicators for one perpetual, computed from Hyperliquid candles.",
   "crypto-market-pulse": "One-call market breadth snapshot across every perpetual listed on Hyperliquid.",
-  "funding-screener": "Perpetual funding for one coin across every listed derivatives venue.",
+  "funding-screener": "Perpetual funding for one coin across derivatives venues, compared on 8-hour rates.",
   "stablecoin-depeg-watch": "Every USD stablecoin above a market-cap floor, flagged ones first.",
   "exchange-spread": "One coin's price across major venues, measured against the cross-venue median.",
   "exchange-tickers": "A market-quality board for one exchange, computed over its largest markets by volume.",

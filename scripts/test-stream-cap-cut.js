@@ -398,14 +398,14 @@ const upstreamOf = ({ head = [], endless = true, tail = [], gapMs = 20 } = {}) =
   const express = (await import("express")).default;
   const { createHmac } = await import("node:crypto");
   const Stripe = (await import("stripe")).default;
-  const { Challenge, Credential } = await import("mppx");
+  const { Challenge, Credential, Store } = await import("mppx");
   const { stripe: stripeMethods } = await import("mppx/server");
   const { createStripeGate, settleStripeCredential, STRIPE_MIN_USD } = await import("../src/mpp-stripe.js");
   const { createReplayGuard } = await import("../src/replay-guard.js");
   const { markStreamCapCut, cardCaptureCents } = await import("../src/stream-cap-cut.js");
   const SECRET = createHmac("sha256", process.env.STRIPE_SECRET_KEY).update("mpp-challenge-signing").digest("base64");
   const REALM = "agent402.tools";
-  const testMethod = stripeMethods.spt({ client: new Stripe("sk_test_fakekey"), networkId: process.env.STRIPE_PROFILE_ID, paymentMethodTypes: ["card"], livemode: false });
+  const testMethod = stripeMethods.spt({ client: new Stripe("sk_test_fakekey"), networkId: process.env.STRIPE_PROFILE_ID, paymentMethodTypes: ["card"], livemode: false, store: Store.memory() });
   let seq = 0;
   const cred = (spt) => Credential.serialize({ challenge: Challenge.fromMethod(testMethod, { realm: REALM, expires: new Date(Date.now() + 60_000 + seq++), request: { amount: "5.00", currency: "usd", decimals: 2, networkId: process.env.STRIPE_PROFILE_ID, paymentMethodTypes: ["card"] }, secretKey: SECRET }), payload: { type: "spt", spt } });
   // A stub Stripe client: what each capture asked for.

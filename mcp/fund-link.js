@@ -92,7 +92,10 @@ export async function mintFundLink({ base, caip, signer, fetchImpl = fetch, time
   if (!network || typeof address !== "string" || !address || typeof signer.signMessage !== "function" || typeof base !== "string" || !base) return null;
   let origin;
   try { origin = new URL(base).origin; } catch { return null; }
-  const url = `${base.replace(/\/+$/, "")}${ROUTE}`;
+  // Closing slashes are counted off the end, not matched: one pass whatever the text.
+  let end = base.length;
+  while (end > 0 && base.charCodeAt(end - 1) === 47) end--;
+  const url = `${base.slice(0, end)}${ROUTE}`;
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {

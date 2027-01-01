@@ -10,6 +10,7 @@ import { stateDbEnabled } from "./state-db.js";
 import { creditsSetupNeeds } from "./card-setup.js";
 import { isHostedService } from "./operator-identity.js";
 import { a2aEnabled, A2A_LEGAL_DATE } from "./a2a-switch.js";
+import { heldCents } from "./held-cents.js";
 
 // The sentence every surface that says credits never expire carries beside it
 // (scripts/test-credits-inactive-copy.js). The years and the state depend on
@@ -125,7 +126,7 @@ export const USDC_REFUND_SENTENCE = "A purchase or top-up paid in USDC is refund
  *  answer is mapped; anything else is a 500. */
 const KEY_REFUND_HTTP = Object.freeze({ refunded: 200, nothing_to_refund: 200, promotional: 200, wallet_final: 200, pending: 202, in_flight: 409, combined: 409, disputed: 409, blocked: 403, unknown: 401, malformed: 401 });
 /** What a refund answer says of the share of a balance bought from a wallet. */
-export const walletFinalStays = (usd) => `$${Number(usd || 0).toFixed(2)} of this key's balance was bought from a wallet and is final, so it stays on the key and the key keeps working.`;
+export const walletFinalStays = (usd) => `$${heldCents(usd)} of this key's balance was bought from a wallet and is final, so it stays on the key and the key keeps working.`;
 export function keyRefundAnswer(r) {
   const said = {
     // A key that also holds credit bought from a wallet (finalUsd): that share is final and stays on the key (src/credits.js requestRefundOf).

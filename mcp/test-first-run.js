@@ -225,7 +225,7 @@ const MP3 = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(20_000, 3)]);
 {
   const { runSetup, configSnippets } = await import("./setup.js");
   const version = JSON.parse(readFileSync(join(HERE, "package.json"), "utf8")).version;
-  const sn = configSnippets();
+  const sn = configSnippets(undefined, { env: {} });
   const spendLedger = await import("./spend-ledger.js");
   ok(!("SUGGESTED_DAY_CAP_USD" in spendLedger), "no suggested daily cap is declared");
   const desk = JSON.parse(sn.claudeDesktop).mcpServers.agent402;
@@ -250,7 +250,7 @@ const MP3 = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(20_000, 3)]);
   };
   const good = await drive([`  ${HEX}  \n`], run);
   ok(good.code === 0 && /-w 0x[0-9a-f]{64}/.test(stored[0]) && stored[0].includes(HEX), `setup stores a bare-hex key, normalized: ${good.out}`);
-  ok(!good.out.includes(HEX) && good.out.includes(ADDRESS) && good.out.includes("macOS Keychain") && good.out.includes(sn.claudeCode) && /needs no ETH/.test(good.out), `setup prints the wallet, the store and the config, never the key: ${good.out}`);
+  ok(!good.out.includes(HEX) && good.out.includes(ADDRESS) && good.out.includes("macOS Keychain") && good.out.includes(`-e AGENT402_KEY_STORE=macos -- npx -y agent402-mcp@${version}`) && /needs no ETH/.test(good.out), `setup prints the wallet, the store and the config, never the key: ${good.out}`);
   ok(!good.out.includes('"AGENT402_MAX_USD_PER_DAY"') && good.out.includes(spendLedger.DAY_CAP_HOW) && good.out.split("\n").filter((l) => /AGENT402_MAX_USD_PER_DAY/.test(l)).length === 1 && /capped at \$5/.test(good.out), "setup's printed config writes no daily cap, and one line shows how to set one");
   // A terminal: keystrokes typed one by one with a backspace, never echoed.
   const typed = await drive([..."x" + "\u007f" + HEX, "\r"], run, { tty: true });
@@ -271,7 +271,7 @@ const MP3 = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(20_000, 3)]);
 {
   const { runWalletNew } = await import("./wallet-new.js");
   const { configSnippets } = await import("./setup.js");
-  const sn = configSnippets();
+  const sn = configSnippets(undefined, { env: {} });
   const drive = async (run, env = {}) => {
     const output = new PassThrough();
     let out = "";
@@ -290,7 +290,7 @@ const MP3 = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(20_000, 3)]);
   ok(made.code === 0 && key && stored.length === 1, `wallet new stores a fresh 32-byte key in the keychain: ${made.out}`);
   const addr = privateKeyToAccount(key).address;
   ok(!made.out.includes(key) && !made.out.includes(key.slice(2)) && made.out.includes(addr) && made.out.includes("macOS Keychain"), `wallet new prints the address and the store, never the key: ${made.out}`);
-  ok(/Fund it with USDC on Base/.test(made.out) && /no ETH/.test(made.out) && made.out.includes(sn.claudeCode) && made.out.includes('"agent402-mcp@') && !made.out.includes('"AGENT402_MAX_USD_PER_DAY"') && made.out.includes((await import("./spend-ledger.js")).DAY_CAP_HOW), `wallet new says how to fund it (USDC on Base, no ETH) and prints the ready config: ${made.out}`);
+  ok(/Fund it with USDC on Base/.test(made.out) && /no ETH/.test(made.out) && made.out.includes(`-e AGENT402_KEY_STORE=macos ${sn.claudeCode.slice(sn.claudeCode.indexOf("-- npx"))}`) && made.out.includes('"agent402-mcp@') && !made.out.includes('"AGENT402_MAX_USD_PER_DAY"') && made.out.includes((await import("./spend-ledger.js")).DAY_CAP_HOW), `wallet new says how to fund it (USDC on Base, no ETH) and prints the ready config: ${made.out}`);
   // A key already stored is never replaced: its funds would be lost.
   const again = await drive(keychain);
   ok(again.code === 1 && stored.length === 1 && again.out.includes(addr) && /nothing was changed/i.test(again.out) && !again.out.includes(key.slice(2)), `wallet new refuses to replace a stored key: ${again.out}`);
@@ -459,7 +459,7 @@ try {
       const lines = c.stderrText().split("\n").filter((l) => /info: no daily spending cap is set/.test(l));
       ok(lines.length === 1 && lines[0].includes("AGENT402_MAX_USD_PER_DAY") && !/suggest/.test(lines[0]), `the server says once at start that no daily cap is set: ${c.stderrText().slice(0, 500)}`);
     } finally { await c.close(); }
-    const newSetupEnv = JSON.parse(configSnippets().claudeDesktop).mcpServers.agent402.env || {};
+    const newSetupEnv = JSON.parse(configSnippets(undefined, { env: {} }).claudeDesktop).mcpServers.agent402.env || {};
     c = await connect({ AGENT_KEY: `0x${HEX}`, AGENT402_CONFIG_DIR: spentToday(1000), ...newSetupEnv });
     try {
       const before = seen.signed;
@@ -601,7 +601,7 @@ globalThis.fetch = async (input, init) => {
     });
     const args = readFileSync(log, "utf8");
     const stdin = readFileSync(`${log}.stdin`, "utf8");
-    ok(r.code === 0 && !r.out.includes(HEX) && r.out.includes(ADDRESS) && r.out.includes("claude mcp add agent402 -s user -- npx") && !/catalog:/.test(r.out), `setup runs as a command and never starts the server: ${r.out}`);
+    ok(r.code === 0 && !r.out.includes(HEX) && r.out.includes(ADDRESS) && r.out.includes(`-e AGENT402_CONFIG_DIR=${cfg} -e AGENT402_KEY_STORE=macos -- npx`) && !/catalog:/.test(r.out), `setup runs as a command and never starts the server: ${r.out}`);
     ok(!args.includes(HEX) && stdin.includes(`-w 0x${HEX}`) && /add-generic-password -U -s agent402-mcp -a AGENT_KEY/.test(stdin), "setup hands the key to the keychain on stdin, never in arguments");
     console.log("server: the stored key is read when AGENT_KEY is unset; `setup` stores it through the keychain ✓");
   }

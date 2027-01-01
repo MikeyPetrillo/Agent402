@@ -40,6 +40,7 @@ const { burnEnabled } = await import("../src/tools/video-join-kit.js");
 const { formInboxOffered } = await import("../src/form-inbox-copy.js");
 const { batchJobsEnabled } = await import("../src/tools/batch-kit.js");
 const { freePreviewOn } = await import("../src/seller-free-preview-copy.js");
+const { firstSaleMailOn } = await import("../src/seller-first-sale-copy.js");
 const { requestBoardOn, requestBoardBuyOn, requestBoardOffersOn } = await import("../src/request-board-switch.js");
 // `offs`: values that leave the switch off (default: unset, empty, off, yes);
 // `also`: settings the switch needs beside it, set for every render.
@@ -92,6 +93,8 @@ const SWITCHED = [
   { route: "BATCH_JOBS", env: "BATCH_JOBS", on: "on", fn: batchJobsEnabled, offs: [undefined, "", "off", "yes", "ON"] },
   // A seller's free preview link (src/seller-free-preview-copy.js): off unless SELLER_FREE_PREVIEW=on.
   { route: "SELLER_FREE_PREVIEW", env: "SELLER_FREE_PREVIEW", on: "on", fn: freePreviewOn, offs: [undefined, "", "off", "yes"] },
+  // The first purchase email (src/seller-first-sale-copy.js): its own switch, on only beside the weekly note and its mail settings.
+  { route: "SELLER_FIRST_SALE_MAIL", env: "SELLER_FIRST_SALE_MAIL", on: "on", fn: firstSaleMailOn, also: { SELLER_WEEKLY_NOTE: "on", EMAIL_FROM: "a@site.test", RESEND_API_KEY: "k", COMPANY_POSTAL_ADDRESS: "1 Road", NEWSLETTER_SECRET: "s".repeat(32), BASE_URL: "https://agent402.tools" }, offs: [undefined, "", "off", "yes"] },
 ];
 
 for (const s of SWITCHED) {
@@ -146,6 +149,60 @@ for (const s of SWITCHED) {
   const at = mdText.indexOf("accept in CASHCAT");
   const para = at >= 0 ? mdText.slice(mdText.lastIndexOf("\n- ", at), mdText.indexOf("\n- ", at + 1)) : "";
   ok(para.replace(/\s+/g, " ").includes("ROBINHOOD_CASHCAT_ACCEPT=on"), "the CHANGELOG.md CASHCAT item names ROBINHOOD_CASHCAT_ACCEPT=on");
+}
+
+// Durable copies of large kept answers (src/idempotency-durable.js) have no
+// single X=on variable: they are made while the four IDEM_LARGE_S3_* bucket
+// settings and REDIS_URL are set and IDEM_LARGE_DURABLE is not off
+// (keptAnswerCopiesOn). Every item that says what such a server does reads
+// that predicate and opens with the scope sentence, the page and feed carry
+// the entry only while the copies are configured, and the Operations item
+// that tells a self-hosting operator the settings exist is in an entry with
+// no switch, shown either way.
+{
+  const { keptAnswerCopiesOn } = await import("../src/idempotency-durable.js");
+  const SCOPE = "On a server that keeps encrypted copies of large kept answers (the `IDEM_LARGE_S3_*` settings), ";
+  const SCOPE_WORDS = "On a server that keeps encrypted copies of large kept answers";
+  const TITLE = "Large kept answers after a restart";
+  const OPS = "A self-hosted server can keep an encrypted copy of each kept answer over 1 MB";
+  const DOES = ["can be sent again after the server restarts", "a refund of the charge is recorded and held for review", "the refund lookup reads `held`"];
+  const scoped = CHANGELOG_ENTRIES.filter((e) => e.items.some((i) => i.includes(SCOPE_WORDS)));
+  ok(scoped.length === 1 && scoped[0].title === TITLE && scoped[0].shownWhen === keptAnswerCopiesOn, `the "${TITLE}" entry is shown only while durable copies are configured (keptAnswerCopiesOn)`);
+  ok(scoped.length === 1 && scoped[0].items.length === 3 && scoped[0].items.every((i) => i.replace(/^[A-Za-z ]+: /, "").startsWith(SCOPE)), "each of its items opens with the scope sentence that names the IDEM_LARGE_S3_* settings");
+  const doing = CHANGELOG_ENTRIES.filter((e) => e.items.some((i) => DOES.some((w) => i.includes(w))));
+  ok(DOES.every((w) => CHANGELOG_ENTRIES.some((e) => e.items.some((i) => i.includes(w)))) && doing.every((e) => e.shownWhen === keptAnswerCopiesOn), `every item that says what the copies do sits in an entry that reads keptAnswerCopiesOn (${doing.length})`);
+  const ops = CHANGELOG_ENTRIES.filter((e) => e.items.some((i) => i.includes(OPS)));
+  ok(ops.length === 1 && ops[0].shownWhen === undefined && ops[0].items.find((i) => i.includes(OPS)).includes("`IDEM_LARGE_S3_*`") && !ops[0].items.some((i) => i.includes(SCOPE_WORDS)), "the Operations item that names the IDEM_LARGE_S3_* settings is in an entry with no switch, apart from the scoped items");
+  const KEYS = ["REDIS_URL", "IDEM_LARGE_DURABLE", "IDEM_LARGE_S3_ENDPOINT", "IDEM_LARGE_S3_BUCKET", "IDEM_LARGE_S3_KEY_ID", "IDEM_LARGE_S3_SECRET"];
+  const prior = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
+  const BUCKET = { IDEM_LARGE_S3_ENDPOINT: "https://storage.example.test", IDEM_LARGE_S3_BUCKET: "kept", IDEM_LARGE_S3_KEY_ID: "id", IDEM_LARGE_S3_SECRET: "not-a-secret" };
+  const STORE = { REDIS_URL: "redis://store.example.test:6379" };
+  const renderWith = (env) => { for (const k of KEYS) delete process.env[k]; Object.assign(process.env, env); return { on: keptAnswerCopiesOn(), page: changelogPage("https://example.test"), rss: changelogRss("https://example.test") }; };
+  const OFFS = [
+    ["nothing set", {}],
+    ["the bucket and no shared store", BUCKET],
+    ["a shared store and no bucket", STORE],
+    ["a bucket setting missing", { ...BUCKET, ...STORE, IDEM_LARGE_S3_SECRET: "" }],
+    ["an endpoint that is not https", { ...BUCKET, ...STORE, IDEM_LARGE_S3_ENDPOINT: "http://storage.example.test" }],
+    ["IDEM_LARGE_DURABLE=off", { ...BUCKET, ...STORE, IDEM_LARGE_DURABLE: "off" }],
+  ];
+  for (const [label, env] of OFFS) {
+    const r = renderWith(env);
+    ok(!r.on && !r.page.includes(SCOPE_WORDS) && !r.rss.includes(SCOPE_WORDS) && !r.page.includes(TITLE) && !r.rss.includes(TITLE), `${label}: /changelog and /changelog.xml do not carry the durable-copy entry`);
+    ok(r.page.includes(OPS) && r.rss.includes(OPS), `${label}: both surfaces still carry the Operations item about the settings`);
+  }
+  const on = renderWith({ ...BUCKET, ...STORE });
+  ok(on.on && on.page.includes(SCOPE_WORDS) && on.rss.includes(SCOPE_WORDS) && on.page.includes(TITLE) && on.rss.includes(TITLE), "the bucket and a shared store set: /changelog and /changelog.xml carry the durable-copy entry");
+  ok(on.page.includes(OPS) && on.rss.includes(OPS), "the bucket and a shared store set: both surfaces carry the Operations item too");
+  for (const k of KEYS) { if (prior[k] === undefined) delete process.env[k]; else process.env[k] = prior[k]; }
+  // CHANGELOG.md is static: each item of the group is scoped, so it reads true on a server with no bucket.
+  const mdText = readChangelogMd();
+  const at = mdText.indexOf(`(${TITLE})`);
+  const group = at >= 0 ? mdText.slice(at, mdText.indexOf("\n### ", at)) : "";
+  const mdItems = group.split("\n").filter((l) => l.startsWith("- "));
+  ok(mdItems.length === 3 && mdItems.every((l) => l.startsWith(`- ${SCOPE}`)), `each CHANGELOG.md item of the durable-copy group opens with the scope sentence (${mdItems.length})`);
+  const opsAt = mdText.indexOf(OPS);
+  ok(opsAt >= 0 && opsAt < at, "CHANGELOG.md carries the Operations item in the release's main group, above the durable-copy group");
 }
 
 // The connector page's by-use price needs both metering switches.

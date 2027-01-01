@@ -15,7 +15,6 @@
 //     network, PAYTO without a facilitator = quote-only with a warning).
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { Receipt } from "mppx";
@@ -26,6 +25,7 @@ import { wrapFetchWithPayment } from "@x402/fetch";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { buildCliX402Middleware, CLI_NETWORKS } from "../tollbooth/index.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { solvePowAsync } from "../client/pow-solver.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0;
@@ -150,9 +150,9 @@ ok(CLI_NETWORKS.base === "eip155:8453" && CLI_NETWORKS.polygon === "eip155:137" 
     c.on("exit", (code) => resolve({ code, out }));
   });
   const a = await runBuilder({ TOLLBOOTH_PAYTO: PAYTO, TOLLBOOTH_FACILITATOR_URL: FAC, TOLLBOOTH_ASSET: "USDG" });
-  ok(a.code === 1 && /TOLLBOOTH_ASSET=USDG/.test(a.out) && /Refusing to start/.test(a.out), "non-USDC asset with a facilitator: refuses to start (would advertise a quote it cannot settle)");
+  ok(a.code === 1 && /TOLLBOOTH_ASSET is not USDC/.test(a.out) && /Refusing to start/.test(a.out), "non-USDC asset with a facilitator: refuses to start (would advertise a quote it cannot settle)");
   const b = await runBuilder({ TOLLBOOTH_PAYTO: PAYTO, TOLLBOOTH_FACILITATOR_URL: FAC, TOLLBOOTH_NETWORK: "solana" });
-  ok(b.code === 1 && /TOLLBOOTH_NETWORK=solana/.test(b.out), "unknown network: refuses to start, names the known ones");
+  ok(b.code === 1 && /TOLLBOOTH_NETWORK is not a chain the CLI can settle USDC on\. Known: base,/.test(b.out), "unknown network: refuses to start, names the known ones");
   const c = await runBuilder({ TOLLBOOTH_PAYTO: PAYTO, TOLLBOOTH_FACILITATOR_URL: FAC, TOLLBOOTH_FACILITATOR_HEADERS: "not json" });
   ok(c.code === 1 && /TOLLBOOTH_FACILITATOR_HEADERS/.test(c.out), "malformed facilitator headers: refuses to start");
 }
@@ -292,10 +292,16 @@ ok(paidX.status === 200 && paidX.headers.get("x-tollbooth-paid") === "x402", `st
 ok(facCalls.settle.length === 2, `x402 buy settled too (settles=${facCalls.settle.length})`);
 
 // PoW first, facilitator untouched
-const lz = (buf) => { let n = 0; for (const b of buf) { if (b === 0) { n += 8; continue; } let x = b; while ((x & 0x80) === 0) { n++; x <<= 1; } break; } return n; };
-const solve = (chal, diff) => { let n = 0; while (lz(createHash("sha256").update(`${chal}:${n}`).digest()) < diff) n++; return n; };
+// Solved as the shipped client solves it, on a worker thread with this
+// thread's event loop free (client/pow-solver.js). A search on this thread
+// holds the loop for as long as it runs (18 bits by default, no upper bound),
+// and past 6 s the server closes the kept connection (Node's 5 s keep-alive
+// and its 1 s buffer; a server in this process does so in its first turn
+// after the search), so the request that carries the solution is lost with
+// it: "fetch failed" (scripts/test-tollbooth-runtime.js read it on 2026-12-28).
+const solve = (challenge, difficulty) => solvePowAsync({ challenge, difficulty });
 const q = await (await fetch(`${B}/page`)).json();
-const sol = `${q.proofOfWork.token}:${solve(q.proofOfWork.challenge, q.proofOfWork.difficulty)}`;
+const sol = `${q.proofOfWork.token}:${await solve(q.proofOfWork.challenge, q.proofOfWork.difficulty)}`;
 const before = { v: facCalls.verify.length, s: facCalls.settle.length };
 const rp = await fetch(`${B}/page`, { headers: { "X-Pow-Solution": sol } });
 ok(rp.status === 200 && rp.headers.get("x-tollbooth-paid") === "pow", "proof-of-work still passes free");
@@ -342,14 +348,14 @@ child.kill("SIGTERM");
   ok(/listening/.test(rightNet.out) && !/✖/.test(rightNet.err), `control: the same facilitator on a network it settles starts (${rightNet.out.trim().slice(0, 200)})`);
   const dir = mkdtempSync(join(tmpdir(), "tb-replay-"));
   const missing = await runCli({ TOLLBOOTH_REPLAY_SQLITE: join(dir, "no-such-folder", "replay.db") });
-  ok(missing.code === 1 && /could not be opened/.test(missing.err) && /no-such-folder/.test(missing.err) && !/no SQLite driver/.test(missing.err) && !/listening/.test(missing.out),
-    `a replay store in a missing folder names the path, not the driver (exit ${missing.code}: ${missing.err.trim().slice(0, 300)})`);
+  ok(missing.code === 1 && /could not be opened/.test(missing.err) && /TOLLBOOTH_REPLAY_SQLITE/.test(missing.err) && !/no-such-folder/.test(missing.err) && !/no SQLite driver/.test(missing.err) && !/listening/.test(missing.out),
+    `a replay store in a missing folder names the setting, not the driver (exit ${missing.code}: ${missing.err.trim().slice(0, 300)})`);
   if (process.platform !== "win32" && process.getuid?.() !== 0) {
     const locked = join(dir, "locked");
     mkdirSync(locked); chmodSync(locked, 0o500);
     const denied = await runCli({ TOLLBOOTH_REPLAY_SQLITE: join(locked, "replay.db") });
     chmodSync(locked, 0o700);
-    ok(denied.code === 1 && /could not be opened/.test(denied.err) && !/no SQLite driver/.test(denied.err), `a replay store the process may not write names the path, not the driver (exit ${denied.code}: ${denied.err.trim().slice(0, 300)})`);
+    ok(denied.code === 1 && /could not be opened/.test(denied.err) && !/no SQLite driver/.test(denied.err), `a replay store the process may not write names the setting, not the driver (exit ${denied.code}: ${denied.err.trim().slice(0, 300)})`);
   }
   const fine = await runCli({ TOLLBOOTH_REPLAY_SQLITE: join(dir, "replay.db") }, { waitListening: true });
   ok(/shared proof-of-work replay store: sqlite/.test(fine.out) && /listening/.test(fine.out), "control: a replay store in a writable folder opens");
@@ -498,7 +504,7 @@ facilitator.close();
       c.on("exit", (code) => { clearTimeout(t); resolve({ code, out, err }); });
     });
     const secret = value === KEY;
-    ok(x.code === 1 && !/listening/.test(x.out) && x.err.includes(name) && form.test(x.err) && x.err.includes(secret ? "✖" : value) && !(x.out + x.err).includes(KEY.slice(2, 40)), `${name}=${secret ? "<a private key>" : value} stops the start, with the setting and the right form (exit ${x.code}: ${x.err.trim().split("\n")[0].slice(0, 220)})`);
+    ok(x.code === 1 && !/listening/.test(x.out) && x.err.includes(name) && form.test(x.err) && x.err.includes("✖") && !x.err.includes(JSON.stringify(value)) && !(x.out + x.err).includes(KEY.slice(2, 40)), `${name}=${secret ? "<a private key>" : value} stops the start, with the setting and the right form (exit ${x.code}: ${x.err.trim().split("\n")[0].slice(0, 220)})`);
   }
   slow.closeAllConnections?.(); slow.close(); origin.close();
 }

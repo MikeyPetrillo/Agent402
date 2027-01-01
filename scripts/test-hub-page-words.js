@@ -92,7 +92,10 @@ try {
     const { endpoints = [] } = await (await fetch(`${BASE}/api/pricing`)).json();
     const catalog = Object.fromEntries(endpoints.map((t) => [`${t.method} ${t.path}`, { ...t, route: `${t.method} ${t.path}` }]));
     ok(Object.keys(catalog).length > 100, `the served catalog was read (${Object.keys(catalog).length} tools)`);
+    const wasSales = process.env.CREDITS_SALES;
+    // The home page reads the credits switch itself in one card (src/why.js), beside the option.
     for (const credits of [true, false]) for (const opts of [{ receipts: true, mpp: true }, { receipts: true, mpp: false }, { receipts: false, mpp: true }, { receipts: false, mpp: false }]) {
+      if (credits) process.env.CREDITS_SALES = "on"; else delete process.env.CREDITS_SALES;
       const home = pageWords(ledgerHomePage("https://agent402.tools", catalog, {}, {}, [], { ...opts, credits }));
       ok(home.topWords > 0 && home.topWords <= TOP_MAX["/"] && home.bodyWords <= BODY_MAX, `/ with signed receipts ${opts.receipts ? "on" : "off"}, MPP ${opts.mpp ? "on" : "off"} and credits ${credits ? "on" : "off"} sale: ${home.topWords} top words (at most ${TOP_MAX["/"]}), ${home.bodyWords} body words`);
     }
@@ -103,7 +106,6 @@ try {
     // /docs reads the credits switch at render (src/credits-sales.js); the
     // offline table (scripts/lib/credits-guards-table.js) is complete, so the
     // variable decides.
-    const wasSales = process.env.CREDITS_SALES;
     for (const credits of [true, false]) {
       if (credits) process.env.CREDITS_SALES = "on"; else delete process.env.CREDITS_SALES;
       const docs = ledgerDocsPage("https://agent402.tools", withDecide);

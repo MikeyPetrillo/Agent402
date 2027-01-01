@@ -63,7 +63,7 @@ ok(wfText.includes(`the largest weekly group's list prices sum to ${maxOf(bounds
 {
   const crons = (wf.on?.schedule || wf.true?.schedule || []).map((s) => s.cron);
   const RQ = "17 5 * * 1", LP = "53 3 * * 3";
-  ok(crons.length === 2 && crons.includes(RQ) && crons.includes(LP), `two schedules: the listing pass's and report-quality's (${crons.join(" | ")})`);
+  ok(crons.length === 3 && crons.includes(RQ) && crons.includes(LP), `three schedules: the listing pass's, report-quality's and decide-golden's (${crons.join(" | ")})`);
   const rq = String(wf.jobs["report-quality"].if), rqPage = String(wf.jobs["report-quality-page"].if);
   const sched = `(github.event_name == 'schedule' && github.event.schedule == '${RQ}' && vars.REPORT_QUALITY_WEEKLY == 'on')`;
   ok(rq === `inputs.job == 'report-quality' || ${sched}`, "report-quality starts on its dispatch, or on its own schedule only while REPORT_QUALITY_WEEKLY is on");
@@ -71,7 +71,7 @@ ok(wfText.includes(`the largest weekly group's list prices sum to ${maxOf(bounds
   ok(wf.jobs["report-quality"].environment === "spending", "the run still waits for the spending approval");
   const lp = String(wf.jobs["listing-pass"].if), lpReport = String(wf.jobs["listing-pass-report"].if);
   ok(lp === `inputs.job == 'listing-pass' || (github.event_name == 'schedule' && github.event.schedule == '${LP}')` && lpReport.includes(`github.event.schedule == '${LP}'`) && !/github\.event_name == 'schedule'\)?\s*$/.test(lp), "the listing pass and its report start on their own schedule only, never on report-quality's");
-  const others = Object.entries(wf.jobs).filter(([name, j]) => !["report-quality", "report-quality-page", "listing-pass", "listing-pass-report"].includes(name) && /schedule/.test(String(j.if || "")) );
+  const others = Object.entries(wf.jobs).filter(([name, j]) => !["report-quality", "report-quality-page", "listing-pass", "listing-pass-report", "decide-golden", "decide-golden-page"].includes(name) && /schedule/.test(String(j.if || "")) );
   const ungated = Object.entries(wf.jobs).filter(([, j]) => !j.if).map(([n]) => n);
   ok(others.length === 0 && ungated.length === 0, `no other job starts on a schedule, and every job has a gate (${[...others.map(([n]) => n), ...ungated].join(", ") || "none"})`);
 }

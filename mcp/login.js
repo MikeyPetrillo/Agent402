@@ -16,8 +16,8 @@
 // purchase is made in the browser, at /credits) and never prints the key
 // unless --show asks for it.
 import { configDir } from "./config-dir.js";
-import { packageVersion, pasteCommand, serverUrl, serviceUrlSetting } from "./settings.js";
-import { keyStoreKind, storeKey, removeKeyFile, runCommand, CREDITS_SLOT } from "./key-store.js";
+import { packageVersion, pasteCommand, serverUrl, shownArgument, storeSettings, serviceUrlSetting } from "./settings.js";
+import { keyStoreKind, storeKey, fileReason, removeKeyFile, runCommand, CREDITS_SLOT } from "./key-store.js";
 
 const VERSION = packageVersion();
 const DEFAULT_URL = "https://agent402.tools";
@@ -85,7 +85,8 @@ export function loginBaseOf(env = process.env) {
   return u.origin;
 }
 
-const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
+// A balance in whole cents, never more than it holds: $1.996 reads $1.99.
+const usd = (n) => `$${(Math.floor((Number(n) || 0) * 100 + 1e-6) / 100).toFixed(2)}`;
 const openBalances = (list) => (Array.isArray(list) ? list : []).filter((b) => b && KEY_ID_RE.test(String(b.keyId || "")) && !b.disabled && !b.refund);
 
 /** Open `url` in the default browser; true when a command took it. */
@@ -104,7 +105,7 @@ function flagsOf(argv) {
     else if (a === "--email" || a === "--balance") { const v = argv[++i]; if (v === undefined) f.bad = `${a} needs a value`; else f[a.slice(2)] = String(v).trim(); }
     else if (a.startsWith("--email=")) f.email = a.slice(8).trim();
     else if (a.startsWith("--balance=")) f.balance = a.slice(10).trim();
-    else f.bad = `unknown option ${String(a).replace(/[^\x20-\x7e]/g, "?").slice(0, 40)}`;
+    else f.bad = shownArgument(a);
   }
   return f;
 }
@@ -190,7 +191,7 @@ export async function runLogin({ argv = [], input = process.stdin, output = proc
   let chosen = null;
   if (f.balance) {
     chosen = funded.find((b) => b.keyId === f.balance) || null;
-    if (!chosen) { say(`No open balance with credits has the id ${f.balance.replace(/[^\x20-\x7e]/g, "?").slice(0, 20)} on this email. Balances: ${funded.map((b) => `${b.keyId} (${usd(b.balanceUsd)})`).join(", ")}. Nothing was stored.`); await signOut(); return 1; }
+    if (!chosen) { say(`No open balance with credits on this email has the id given. Balances: ${funded.map((b) => `${b.keyId} (${usd(b.balanceUsd)})`).join(", ")}. Nothing was stored.`); await signOut(); return 1; }
   } else if (funded.length === 1) chosen = funded[0];
   else {
     say("");
@@ -217,11 +218,11 @@ export async function runLogin({ argv = [], input = process.stdin, output = proc
     await signOut();
     return 1;
   }
-  let saved = storeKey(key, { kind, dir, run, slot: CREDITS_SLOT });
+  let saved = storeKey(key, { kind, dir, run, slot: CREDITS_SLOT, why: fileReason({ env }) });
   if (!saved.stored && kind !== "file") {
     say(`Note: ${saved.reason}; storing it in a file instead.`);
     kind = "file";
-    saved = storeKey(key, { kind, dir, run, slot: CREDITS_SLOT });
+    saved = storeKey(key, { kind, dir, run, slot: CREDITS_SLOT, why: fileReason({ env, refused: true }) });
   } else if (saved.stored && kind !== "file") removeKeyFile(dir, CREDITS_SLOT);
   await signOut();
   if (!saved.stored) {
@@ -235,6 +236,8 @@ export async function runLogin({ argv = [], input = process.stdin, output = proc
   if (saved.warning) say(`Warning: ${saved.warning}.`);
   if (f.show) { say("The key, shown once because --show asked:"); say(key); }
   if (String(env.AGENT402_CREDITS_KEY || "").trim()) say("AGENT402_CREDITS_KEY is set in this environment and is read first; remove it from your client config to use the stored key.");
+  const own = Object.entries(storeSettings(env));
+  if (own.length) say(`So that the server looks for this key in the same place, put the same setting${own.length > 1 ? "s" : ""} in your MCP client's config (the env of its agent402 entry): ${own.map(([k, v]) => `${k}=${v}`).join(" and ")}.`);
   say("Restart your MCP client. The server reads the stored key whenever AGENT402_CREDITS_KEY is not set; a wallet key, when one is set, pays first.");
   say(`A credits call is charged only when it succeeds. Balance, limits and top-ups: ${balanceUrl}`);
   return 0;

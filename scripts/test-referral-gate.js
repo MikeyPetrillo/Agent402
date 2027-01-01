@@ -5639,6 +5639,9 @@ const BLANK = { REFERRAL_PAY_TO: "", REFERRAL_FACILITATOR_URL: "", REFERRAL_SIGN
     const ref = await call(`${w.url}/ref/hash`, { method: "GET", headers: at("198.51.100.1") });
     ok(free.status === 503 && ref.status === 402, `under load a free route is shed and a /ref copy still answers its 402 (${free.status}, ${ref.status})`);
     // The unpaid-quote budget counts a /ref copy like the route it copies, and its 429 says what is true here.
+    // The budget is counted by the clock hour: start none of these with under 30 s of it left.
+    const hourLeft = 3600_000 - (Date.now() % 3600_000);
+    if (hourLeft < 30_000) await new Promise((r) => setTimeout(r, hourLeft + 500));
     let last = null;
     for (let i = 0; i < 7; i++) last = await call(`${w.url}/ref/hash`, { method: "GET", headers: at("198.51.100.2") });
     ok(last.status === 429 && last.json?.reason === "unpaid-quote-budget", `past the unpaid-quote budget a /ref price check is answered 429 (${last.status})`);

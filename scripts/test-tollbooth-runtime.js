@@ -19,6 +19,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { waitUntil } from "./lib/wait-until.js";
+import { solvePowAsync } from "../client/pow-solver.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // PORT=0, the bound port read back from the CLI's listening line: a fixed port
@@ -93,7 +94,10 @@ try {
   console.log(`\n${pass} passed`);
   process.exit(0);
 } catch (e) {
-  fail(e.stack || e.message);
+  // A failed fetch says only "fetch failed": why (the connection refused,
+  // reset, closed by the other side) is in its cause, so it goes on the first line.
+  const cause = e?.cause ? ` (cause: ${[e.cause.code, e.cause.message].filter(Boolean).join(" ")})` : "";
+  fail(`${e?.message || e}${cause}\n${e?.stack || ""}`);
 }
 
 // ---- What a first-time user runs into: the CLI as a proxy in front of a site.
@@ -101,7 +105,6 @@ try {
 async function firstUse() {
   const { createServer } = await import("node:http");
   const { spawnSync } = await import("node:child_process");
-  const { createHash } = await import("node:crypto");
   const { mkdtempSync, rmSync, readFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const CLI = join(ROOT, "tollbooth", "index.js");
@@ -122,8 +125,17 @@ async function firstUse() {
     return { base: `http://127.0.0.1:${port}`, io, stop };
   };
   const once = (env, args = []) => spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, env: cleanEnv(env), encoding: "utf8", timeout: 30_000 });
-  const lz = (buf) => { let n = 0; for (const b of buf) { if (b === 0) { n += 8; continue; } n += Math.clz32(b) - 24; break; } return n; };
-  const solve = (p) => { let n = 0; while (lz(createHash("sha256").update(`${p.challenge}:${n}`).digest()) < p.difficulty) n++; return `${p.token}:${n}`; };
+  // Solved as the shipped client solves it: on a worker thread, this thread's
+  // event loop free (client/pow-solver.js). A search on this thread holds the
+  // loop for as long as it runs, and it has no upper bound (18 bits by
+  // default: 262,144 hashes expected, about 0.2 s alone, 6 s and more beside
+  // other suites on a shared runner). Past 6 s the CLI has closed the kept
+  // connection (Node's 5 s keep-alive and its 1 s buffer), fetch cannot see
+  // that while the loop is held, and the request that carries the solution is
+  // written into the closed connection: "fetch failed" (other side closed),
+  // read in the date-rot sweep of 2026-12-28 and repeated here with a search
+  // held to 7 s.
+  const solve = async (p) => `${p.token}:${await solvePowAsync(p)}`;
   const GPT = { "user-agent": "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)" };
   const PERSON = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 Chrome/126 Safari/537.36", accept: "text/html" };
   const SECRET = "first-use-secret-0123456789abcdef";
@@ -176,7 +188,7 @@ async function firstUse() {
     const upHost = new URL(UP).host;
     ok(!JSON.stringify(body).includes(upHost) && !JSON.stringify([...r.headers]).includes(upHost) && body.proofOfWork.token.includes(new URL(g.base).host),
       "with no public URL the 402 names the address the client used, and the origin's address is not in the body or the headers");
-    const solved = await fetch(`${g.base}/articles/one`, { headers: { ...GPT, "x-pow-solution": solve(body.proofOfWork) } });
+    const solved = await fetch(`${g.base}/articles/one`, { headers: { ...GPT, "x-pow-solution": await solve(body.proofOfWork) } });
     ok(solved.status === 200 && /page \/articles\/one/.test(await solved.text()), "the solved proof-of-work is served");
     ok((await fetch(`${g.base}/articles/one`, { headers: PERSON })).status === 200, "a person is served");
     await fetch(`${g.base}/articles/one`, { headers: { "user-agent": "go-feed-reader/1.4 (+https://reader.example)" } });
@@ -234,7 +246,7 @@ async function firstUse() {
     r = await fetch(`${g.base}/articles/one`, { headers: GPT });
     body = await r.json();
     ok(r.status === 402 && body.proofOfWork?.token && body.paymentUnavailable === true, `facilitator unreachable: a crawler with no payment gets the 402 and its proof-of-work, not a 500 (got ${r.status})`);
-    ok((await fetch(`${g.base}/articles/one`, { headers: { ...GPT, "x-pow-solution": solve(body.proofOfWork) } })).status === 200, "facilitator unreachable: the solved proof-of-work is served");
+    ok((await fetch(`${g.base}/articles/one`, { headers: { ...GPT, "x-pow-solution": await solve(body.proofOfWork) } })).status === 200, "facilitator unreachable: the solved proof-of-work is served");
     r = await fetch(`${g.base}/articles/one`, { headers: { ...GPT, "payment-signature": "eyJ4IjoxfQ==" } });
     body = await r.json();
     ok(r.status === 503 && r.headers.get("retry-after") === "30" && body.charged === false && /not charged/i.test(body.message), `facilitator unreachable: a payment attempt gets 503 with Retry-After and "not charged" (got ${r.status})`);

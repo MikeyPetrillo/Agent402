@@ -4,6 +4,7 @@
 // scratch data root; the script runs as a child exactly as an operator runs it,
 // with no state database (the file backend). The database backend is
 // scripts/test-erase-subject-pg.js.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -30,7 +31,7 @@ const { createHmac: noteHmac } = await import("node:crypto");
 const weeklyNoteMailboxCode = (secret, email) => noteHmac("sha256", secret).update(`seller-weekly-note-mailbox:${email.toLowerCase().replace(/\+[^@]*@/, "@")}`).digest("base64url").slice(0, 32);
 const KID = (secret) => noteHmac("sha256", secret).update("seller-weekly-note-key-id").digest("base64url").slice(0, 8);
 const NOTE_SECRET = "n".repeat(32), noteCode = weeklyNoteMailboxCode(NOTE_SECRET, "Erase.Me+tag@example.com"), keepCode = weeklyNoteMailboxCode(NOTE_SECRET, "keep@example.com");
-W("seller-weekly-note.json", { subs: { sn_1: { email: "erase.me@example.com", seller: "https://a.example", status: "active" }, sn_2: { email: "keep@example.com", seller: "https://b.example" } }, never: { [noteCode]: { at: 5, k: KID(NOTE_SECRET) } }, boxes: { [noteCode]: { at: [1], k: KID(NOTE_SECRET) }, [keepCode]: { at: [1], k: KID(NOTE_SECRET) } } });
+W("seller-weekly-note.json", { subs: { sn_1: { email: "erase.me@example.com", seller: "https://a.example", status: "active" }, sn_2: { email: "keep@example.com", seller: "https://b.example", firstSale: { v: "x", state: "watching", since: 1 } }, sn_3: { email: "Erase.Me@example.com", seller: "https://c.example", status: "active", firstSale: { v: "x", state: "watching", since: 1 } }, sn_4: { email: "erase.me@example.com", seller: "https://d.example", status: "active", firstSale: { v: "x", state: "watching", since: 1, claim: { at: 2, tried: true } } } }, never: { [noteCode]: { at: 5, k: KID(NOTE_SECRET) } }, boxes: { [noteCode]: { at: [1], k: KID(NOTE_SECRET) }, [keepCode]: { at: [1], k: KID(NOTE_SECRET) } } });
 W("wallet-digest.json", { subs: { d1: { email: "erase.me@example.com", payer: "0xabc", kind: "wallet" }, d2: { email: "keep@example.com", payer: "0xdef" } } });
 W("stripe-subscriptions.json", { sub_1: { email: "erase.me@example.com", status: "active" } });
 W("mpp-subscriptions.json", { mpp_1: { subId: "mpp_1", email: "Erase.Me@example.com", status: "active", payer: "0xAbC" }, mpp_2: { subId: "mpp_2", email: "keep@example.com" }, "tempo:sub:1": { amount: "1", lookupKey: "k" } });
@@ -51,6 +52,7 @@ ok(!alerts.a1 && Boolean(alerts.a2), "free alert for the address deleted, others
 ok(!seqs.s1 && Boolean(seqs.s2), "follow-up sequence deleted, others kept");
 ok(!subs.d1 && Boolean(subs.d2), "weekly digest subscription deleted, others kept");
 ok(!R("seller-weekly-note.json").subs.sn_1 && Boolean(R("seller-weekly-note.json").subs.sn_2), "weekly seller note signup deleted, others kept");
+{ const left = R("seller-weekly-note.json").subs; ok(!left.sn_3 && !left.sn_4 && left.sn_2.firstSale.state === "watching", "with it goes the choice of the first purchase email, waiting or claimed for a send; another seller's stays"); }
 ok(!R("seller-weekly-note.json").boxes[noteCode] && Boolean(R("seller-weekly-note.json").boxes[keepCode]), "the weekly seller note's code for the mailbox is deleted too, others kept");
 ok(R("stripe-subscriptions.json").sub_1.email === null && R("stripe-subscriptions.json").sub_1.status === "active", "subscription record keeps billing history without the address");
 const mpp = R("mpp-subscriptions.json");
@@ -139,6 +141,57 @@ ok(R("seller-weekly-note.json").never[noteCode].at === 5 && /seller-weekly-note\
   ok(second.status === 0 && /^KEPT/m.test(second.stdout) && JSON.stringify(section(second.stdout, "NOT CHECKED")) === JSON.stringify([" - (nothing)"]) && section(second.stdout, "KEPT").some((l) => l.includes("ad_000000000002")), `a run that leaves only what /privacy keeps exits 0 and still prints each kept order (${second.status})`);
   const none = spawnSync(process.execPath, [script, "nobody@example.com", "--data-root", r3], { encoding: "utf8", env: { ...env, SELLER_ADS_FILE: adsFile, SELLER_FREE_PREVIEW_FILE: previews } });
   ok(none.status === 0 && /seller-ads: 0 unpaid order\(s\) deleted/.test(none.stdout) && /^KEPT/m.test(none.stdout) && /^NOT CHECKED/m.test(none.stdout), "an address with no order: 0, and both sections are still printed");
+  // AN OPEN CARD PAGE IS CLOSED FIRST. An unpaid order deleted while its card page is open could still be paid, and
+  // that payment would be owed back (src/seller-ads.js claim). The page is closed at the card processor before the
+  // order goes; while the processor does not say it is closed, the order is left and named.
+  {
+    const { eraseSubjectAds, subjectCardPages, closeCardPage, openCardPage } = await import("../src/seller-ad-erase.js");
+    const mine = (e) => String(e || "").toLowerCase() === "erase.me@example.com";
+    const fixture = () => ({
+      ad_00000000000c: order("ad_00000000000c", { sessionId: "cs_open", checkoutUrl: "https://checkout.stripe.test/cs_open", checkoutUntil: iso(now + 20 * 60_000) }),
+      ad_00000000000d: order("ad_00000000000d", { sessionId: "cs_paid", checkoutUrl: "https://checkout.stripe.test/cs_paid" }),
+      ad_00000000000e: order("ad_00000000000e", { sessionId: "cs_closed", closedSession: "cs_closed" }),
+      ad_00000000000f: order("ad_00000000000f", { sessionId: "cs_failed", failedSession: "cs_failed", payTry: { outcome: "declined", at: iso(now), n: 1 } }),
+      ad_000000000010: order("ad_000000000010", { sessionId: "cs_done", sessions: { cs_done: { outcome: "refused" } } }),
+      ad_000000000011: order("ad_000000000011", { sessionId: "cs_lapsed" }),
+      ad_000000000012: order("ad_000000000012", { sessionId: "cs_down" }),
+      ad_000000000013: order("ad_000000000013", { sessionId: "cs_theirs", email: "keep@example.com" }),
+      ad_000000000014: order("ad_000000000014", { sessionId: "cs_complete" }),
+      ad_000000000015: order("ad_000000000015"),
+    });
+    // The suites' fake Stripe: an open page expires when asked; one no longer open refuses, and is read instead.
+    const calls = [];
+    const state = { cs_open: { status: "open", payment_status: "unpaid" }, cs_paid: { status: "complete", payment_status: "paid" }, cs_lapsed: { status: "expired", payment_status: "unpaid" }, cs_complete: { status: "complete", payment_status: "unpaid" } };
+    const stripe = { checkout: { sessions: {
+      expire: async (id) => { calls.push(`expire ${id}`); const s = state[id]; if (!s) throw new Error("connection lost"); if (s.status !== "open") throw Object.assign(new Error("only open sessions can be expired"), { type: "StripeInvalidRequestError" }); s.status = "expired"; return { id, ...s }; },
+      retrieve: async (id) => { calls.push(`retrieve ${id}`); const s = state[id]; if (!s) throw new Error("connection lost"); return { id, ...s }; },
+    } } };
+    const a0 = fixture(), open = subjectCardPages(a0, mine);
+    ok(JSON.stringify(open.map((p) => p.session)) === JSON.stringify(["cs_open", "cs_paid", "cs_lapsed", "cs_down", "cs_complete"]) && openCardPage(a0.ad_00000000000e) === null && openCardPage(a0.ad_00000000000f) === null && openCardPage(a0.ad_000000000010) === null && openCardPage(a0.ad_000000000015) === null, `the card pages to close are this person's unpaid orders' pages that nothing stored says are closed, failed or decided (${open.map((p) => p.session).join(", ")})`);
+    const pages = new Map();
+    for (const p of open) pages.set(p.session, await closeCardPage(stripe, p.session));
+    ok(pages.get("cs_open") === "closed" && state.cs_open.status === "expired" && calls[0] === "expire cs_open", "an open page is expired at the processor, and reads closed only once the processor says expired");
+    ok(pages.get("cs_paid") === "paid" && pages.get("cs_complete") === "confirming" && pages.get("cs_lapsed") === "closed" && pages.get("cs_down") === "unread", `a page paid first reads paid, a completed one confirming, one that had run out closed, and one the processor does not answer for unread (${[...pages.values()].join(", ")})`);
+    ok(!calls.some((c) => /cs_theirs|cs_closed|cs_failed|cs_done/.test(c)), "no other person's page, and no page already known closed, is touched at the processor");
+    const out = eraseSubjectAds(a0, mine, { pages });
+    ok(!a0.ad_00000000000c && !a0.ad_000000000011 && out.pagesClosed === 2 && !a0.ad_00000000000e && !a0.ad_00000000000f && !a0.ad_000000000010 && !a0.ad_000000000015 && out.drafts === 6, `orders whose page is closed are deleted, with those that held no open page (${out.drafts} deleted, ${out.pagesClosed} page(s) closed first)`);
+    ok(Boolean(a0.ad_00000000000d) && Boolean(a0.ad_000000000012) && Boolean(a0.ad_000000000014) && JSON.stringify(out.pageLeft) === JSON.stringify([{ id: "ad_00000000000d", state: "paid" }, { id: "ad_000000000012", state: "unread" }, { id: "ad_000000000014", state: "confirming" }]) && Boolean(a0.ad_000000000013), `an order whose page was paid, is being confirmed or could not be read is left and named (${JSON.stringify(out.pageLeft)})`);
+    // A page opened after the pages were closed (the update ran again on a newer copy) is not in the map: left, never deleted unasked.
+    const a1 = { ad_00000000000c: order("ad_00000000000c", { sessionId: "cs_newer" }) }, o1 = eraseSubjectAds(a1, mine, { pages });
+    ok(Boolean(a1.ad_00000000000c) && o1.drafts === 0 && o1.pageLeft[0]?.state === "unread", "a page opened since the pages were closed is left for another run");
+    // CONTROL: without the map (the old behavior, and a dry run on a copy) the same order is deleted with its page open.
+    const a2 = fixture(), o2 = eraseSubjectAds(a2, mine);
+    ok(!a2.ad_00000000000c && !a2.ad_00000000000d && o2.openPages === 5 && o2.pageLeft.length === 0, `control: with no pages read, the same orders are deleted with their pages open (${o2.openPages}), which is what the run no longer does`);
+    // The script itself, as an operator runs it: with no key to close a page it deletes nothing that could still be paid.
+    putAds(fixture());
+    const noKeyEnv = { ...env, SELLER_ADS_FILE: adsFile, SELLER_FREE_PREVIEW_FILE: previews, STRIPE_SECRET_KEY: "" };
+    const dryPages = spawnSync(process.execPath, [script, who, "--data-root", r3, "--dry"], { encoding: "utf8", env: noKeyEnv });
+    ok(/seller-ads: 9 unpaid order\(s\) would be deleted/.test(dryPages.stdout) && /seller-ads: 5 of those unpaid order\(s\) hold a card page that may still be open; it would be closed at the card processor first/.test(dryPages.stdout) && Object.keys(getAds()).length === 10, "a dry run closes no page and says how many it would close first");
+    const noKey = spawnSync(process.execPath, [script, who, "--data-root", r3], { encoding: "utf8", env: noKeyEnv }), after = getAds(), nc = section(noKey.stdout, "NOT CHECKED") || [];
+    ok(noKey.status === 1 && ["ad_00000000000c", "ad_00000000000d", "ad_000000000011", "ad_000000000012", "ad_000000000014"].every((id) => after[id] && nc.some((l) => l.includes(id) && /STRIPE_SECRET_KEY is not set/.test(l))) && /seller-ads: 4 unpaid order\(s\) deleted/.test(noKey.stdout) && !after.ad_00000000000e && !after.ad_000000000015 && Boolean(after.ad_000000000013), `with no key to close a page, each order whose page may be open is left and named under NOT CHECKED, the rest are deleted, and the run exits 1 (${noKey.status})`);
+    const src = readFileSync(script, "utf8");
+    ok(src.indexOf("pages.set(p.session, stripe ? await closeCardPage(stripe, p.session) : \"no-key\")") > 0 && src.indexOf("pages.set(p.session") < src.indexOf("out = eraseSubjectAds(body.ads, matches, { pages })") && /newStripeClient\(key, \{ maxNetworkRetries: 1, timeout: 20_000 \}\)/.test(src), "the script closes the pages through the pinned Stripe client, with a time limit, before the update that deletes");
+  }
   writeFileSync(adsFile, "{ not json");
   const broken = go();
   ok(broken.status === 1 && /seller-ads: FAILED/.test(broken.stdout), `an ad store that cannot be read fails the run (${broken.status})`);

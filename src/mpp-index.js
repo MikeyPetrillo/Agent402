@@ -854,6 +854,7 @@ async function runMppCrawlUnleased() {
     // container; one read since then waits.
     const due = listed.filter((o) => !sellerLoad.slowWaiting(o, "mpp"));
     await runPool(due, MPP_CRAWL_CONCURRENCY, (o) => { sellerLoad.noteSlowRead(o, "mpp"); return verifyMppSeller(o, { gate: true }); });
+    lastCrawlAt = Date.now();
   } finally {
     crawlInFlight = false;
   }
@@ -889,6 +890,12 @@ export function persistMppIndexCacheMerged(file = MPP_INDEX_CACHE_FILE) {
     if (d.backend === "pg" && (d.loadState === "loading" || d.loadState === "failed")) return Promise.resolve(false);
     return trackSave(d.update((stored) => {
       const next = mergeMppIndexEntries(stored, local);
+      // When a crawl last finished, on any container, and the candidates known
+      // then: a restart reads both (mppFirstRunDelayMs, mppIndexSnapshot).
+      const crawledAt = Math.max(Number(stored?.crawledAt) || 0, lastCrawlAt);
+      if (crawledAt > 0) next.crawledAt = crawledAt;
+      const discovered = discoveryWhole() ? discoveredSeeds.size : Math.max(discoveredSeeds.size, wholeCount(stored?.discovered), keptDiscovered);
+      if (discovered > 0) next.discovered = discovered;
       // A removed origin leaves the stored listing too, whichever container wrote it.
       next.entries = next.entries.filter(([o]) => !isRemovedOrigin(o));
       return next.entries.length || (Array.isArray(stored?.entries) && stored.entries.length) ? next : SKIP_UPDATE;
@@ -946,6 +953,10 @@ function _loadPersistedMppIndexCache(file = MPP_INDEX_CACHE_FILE) {
 function applyMppIndexCache(parsed) {
   try {
     const entries = Array.isArray(parsed?.entries) ? parsed.entries : [];
+    // A body an earlier build stored names no crawl: the time it was saved stands in.
+    const stamp = Number(parsed?.crawledAt) || Number(parsed?.savedAt) || 0;
+    if (Number.isFinite(stamp) && stamp > keptCrawledAt && stamp <= Date.now() + 60_000) keptCrawledAt = stamp;
+    keptDiscovered = Math.max(keptDiscovered, wholeCount(parsed?.discovered));
     let n = 0;
     for (const [origin, v] of entries) {
       if (typeof origin !== "string" || !origin || cache.has(origin) || isRemovedOrigin(origin)) continue;
@@ -965,8 +976,30 @@ function applyMppIndexCache(parsed) {
 // stored copy already answers readers: both read many documents on the one
 // thread, and a deploy's first minutes are the index's. Without a stored copy
 // they start after a short look, as there is nothing to serve.
+//
+// The wait is taken only while the stored copy's last crawl is younger than one
+// crawl interval. Each restart begins the wait again, so restarts less than the
+// wait apart put the first crawl off every time: past one interval with no
+// crawl finished anywhere, the next start crawls after the short look.
 const FIRST_RUN_LOOK_MS = 15_000;
 const FIRST_RUN_AFTER_WARM_MS = 5 * 60_000;
+// When a crawl last finished: here (lastCrawlAt), or as the stored copy this
+// process warm-started from says (keptCrawledAt). keptDiscovered: the candidate
+// origins that copy counted.
+let lastCrawlAt = 0, keptCrawledAt = 0, keptDiscovered = 0;
+const wholeCount = (v) => (Number.isSafeInteger(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+/** Both discovery sources have answered this process in full. */
+const discoveryWhole = () => Boolean(discoveryStatus.fetchedAt && !discoveryStatus.error && mppScanStatus.fetchedAt && mppScanStatus.origins > 0);
+/** How long the first discovery and crawl wait after the short look: `held`
+ *  (a stored copy answers readers), `crawledAt` (when a crawl last finished, 0
+ *  for never). Pure; exported for tests. */
+export function mppFirstRunDelayMs({ held, crawledAt = 0, now = Date.now() } = {}) {
+  if (!held) return 0;
+  if (!(crawledAt > 0) || now - crawledAt >= MPP_CRAWL_INTERVAL_MS) return 0;
+  return FIRST_RUN_AFTER_WARM_MS - FIRST_RUN_LOOK_MS;
+}
+/** The first run's wait as this process stands now. */
+export const mppFirstRunWaitNow = (now = Date.now()) => mppFirstRunDelayMs({ held: cache.size > 0, crawledAt: Math.max(lastCrawlAt, keptCrawledAt), now });
 export function startMppCrawler() {
   if (crawlerTimer) return;
   removalsKnown(); // starts the removal list's load when the x402 crawler has not
@@ -975,7 +1008,10 @@ export function startMppCrawler() {
   if (warmed) console.log(`[mpp-index] warm-started ${warmed} sellers from ${MPP_INDEX_CACHE_FILE}`);
   const firstRun = () => { firstRunTimer = null; Promise.all([discoverMppRegistry(), discoverMppScan()]).then(() => runMppCrawl()).then((r) => persistMppIndexCache(MPP_INDEX_CACHE_FILE, r)).catch(() => {}); };
   const later = (ms, fn) => { firstRunTimer = setTimeout(fn, ms); firstRunTimer.unref?.(); };
-  later(FIRST_RUN_LOOK_MS, () => (cache.size > 0 ? later(FIRST_RUN_AFTER_WARM_MS - FIRST_RUN_LOOK_MS, firstRun) : firstRun()));
+  later(FIRST_RUN_LOOK_MS, () => {
+    const wait = mppFirstRunWaitNow();
+    if (wait > 0) later(wait, firstRun); else firstRun();
+  });
   crawlerTimer = setInterval(() => { runMppCrawl().then((r) => persistMppIndexCache(MPP_INDEX_CACHE_FILE, r)).catch(() => {}); }, MPP_CRAWL_INTERVAL_MS);
   if (docFor(MPP_INDEX_CACHE_FILE).backend === "pg") {
     // The removal list is re-read first (the x402 crawler's pull may be off):
@@ -1015,6 +1051,7 @@ export function __testReset() {
   submittedSeeds.clear();
   crawlBackoff.clear();
   discoveryStatus = { url: MPP_DISCOVERY_URL, fetchedAt: null, services: 0, added: 0, error: null };
+  lastCrawlAt = 0; keptCrawledAt = 0; keptDiscovered = 0;
   stopMppCrawler();
 }
 
@@ -1150,7 +1187,10 @@ export function mppIndexSnapshot() {
   const verified = all.filter((v) => v.verified);
   return {
     verifiedSellers: verified.length,
-    discoveredTotal: discoveredSeeds.size,
+    // Until both discovery sources have answered this process, the stored
+    // copy's count stands when it is the larger: after a restart the seeds held
+    // are only the verified and submitted origins.
+    discoveredTotal: discoveryWhole() ? discoveredSeeds.size : Math.max(discoveredSeeds.size, keptDiscovered),
     sellers: verified,
     discovery: discoveryStatus,
     discoveryMppScan: mppScanStatus,

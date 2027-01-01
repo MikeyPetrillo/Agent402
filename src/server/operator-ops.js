@@ -40,6 +40,7 @@ import { processMemoryRead } from "../process-memory.js";
 import { powReplayStatus } from "../pow.js";
 import { inFlightCount, responseCounts, routeTimings } from "../request-timing.js";
 import { isGatewayWire } from "../gateway-wire.js";
+import { isOwnCreditsKey } from "../own-sales.js";
 import { listRefunds, refundTotals, refundsCreatedBetween, crawlRemainderBaseStatus, unreadShareUsdOf } from "../refund-ledger.js";
 import { listWellKnown, registerWellKnown, removeWellKnown } from "../well-known-store.js";
 import { longStallVerdict, loopLagStatus, recentStalls, resetLoopLag, stallAlarmMsFromEnv, stallsInWindow, bootStallsInWindow, stallVerdict, stallWarnMs } from "../loop-lag.js";
@@ -570,7 +571,11 @@ app.get("/__operator/refunds.json", async (req, res) => {
     // src/refund-settled-amount.js), or null: refund-run repays that amount,
     // or the row's booked price when it is null. chargeSettledUsd is the whole
     // sale behind the row (a part included), which caps a CASHCAT repayment.
-    refunds: listRefunds({ status, limit: Math.min(500, parseInt(req.query.limit, 10) || 200) }).map((r) => { const b = crawlRemainderBaseStatus(r); return b === null ? r : { ...r, baseStatus: b }; }).map((r) => ({ ...r, saleSettledUsd: saleSettledUsdFor(r, salesByTx, { unreadUsdOf: unreadShareUsdOf }), chargeSettledUsd: chargeSettledUsdFor(r, salesByTx) })).map((r) => (isGatewayWire(r?.wire)
+    // A row whose payer is one of our own wallets or our own credits key (a
+    // test purchase of ours, the CI burner) says so (ownPayer: true): the
+    // refund monitor leaves it out of its age alarm (scripts/refund-monitor.js).
+    // Nothing else reads the mark: the row is owed and repaid as any other.
+    refunds: listRefunds({ status, limit: Math.min(500, parseInt(req.query.limit, 10) || 200) }).map((r) => (isOwnWallet(r?.payer) || isOwnCreditsKey(r?.payer) ? { ...r, ownPayer: true } : r)).map((r) => { const b = crawlRemainderBaseStatus(r); return b === null ? r : { ...r, baseStatus: b }; }).map((r) => ({ ...r, saleSettledUsd: saleSettledUsdFor(r, salesByTx, { unreadUsdOf: unreadShareUsdOf }), chargeSettledUsd: chargeSettledUsdFor(r, salesByTx) })).map((r) => (isGatewayWire(r?.wire)
       ? { ...r, settlement: "offchain", proof: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(r.evidence || "")) ? "circle-gateway-transfer (repaid once Gateway reports it confirmed or completed)" : "held: no Gateway transfer id recorded - resolve by hand from Gateway's transfer history" }
       : r)),
     // How much of the hang-up forgiveness budget is in use: once it is spent,

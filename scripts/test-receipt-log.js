@@ -235,6 +235,21 @@ ok(sw.closeGraceMs({}) === 15 * 60_000 && sw.closeGraceMs({ RECEIPT_LOG_CLOSE_GR
   const noKeys = await client.verifyReceiptInclusion(jws, { proof: p.proof, root: s1.root, fetchImpl: () => { fetched++; throw new Error("no network"); } });
   const clientBad = await client.verifyReceiptInclusion(jws, { keys: pin.keys, proof: p.proof, root: s2a.root });
   ok(noKeys.valid === false && noKeys.reason === "keys_required" && fetched === 0 && clientBad.reason === "root_mismatch", "the client package's check needs the saved keys and makes no request; a wrong root is refused there too");
+  {
+    // First-use findings: the pin file itself works as `keys`, and null in place of a value is an answer, never a thrown TypeError.
+    const withPin = await client.verifyReceiptInclusion(jws, { keys: pin, proof: p.proof, root: s1.root });
+    const withDoc = await client.verifyReceiptInclusion(jws, { keys: { keys: pin.keys }, proof: p.proof, root: s1.root });
+    ok(withPin.valid === true && withPin.day === p.proof.day && withDoc.valid === true && (await client.verifyReceipt(jws, { keys: pin })).valid === true, "the client package reads the whole pin file, or the key document, given as keys");
+    let asked = 0;
+    const offline = { fetchImpl: () => { asked++; throw new Error("no network"); } };
+    const answers = [await client.verifyReceiptInclusion(jws, null), await client.verifyReceiptInclusion(null, null), await client.verifyReceiptInclusion(jws, { keys: {} }), await client.verifyReceiptInclusion(jws, { keys: { keys: [] } }), await client.verifyReceiptInclusion(jws, { keys: "x" })];
+    ok(answers.every((a) => a.valid === false && a.reason === "keys_required"), "null options, or keys in a shape that holds none, answer keys_required");
+    ok(answers.every((a) => a.detail === "No usable keys were given. Pass the keys you saved from /.well-known/agent402-receipt-key.json; this check never fetches them.") && withPin.detail === null
+      && clientBad.detail === pkg.INCLUSION_REASONS.root_mismatch && (await client.verifyReceiptInclusion(jws, { keys: [{ kid: "other", x: "AA" }], proof: p.proof, root: s1.root })).detail === "The receipt names a key id the keys given do not hold."
+      && (await client.verifyReceiptInclusion(jws, { keys: pin, proof: null, root: s1.root })).detail === pkg.INCLUSION_REASONS.proof_unreadable, "the client package's check says each reason in a sentence (detail), null when valid");
+    const nulls = [await client.verifyReceiptInclusion(null, { keys: pin }), await client.verifyReceiptInclusion(jws, { keys: pin, proof: null, root: null }), await client.verifyReceipt(null, null), await client.verifyReceipt(jws, { keys: {}, ...offline }), await client.verifyReceipt(jws, { keys: 7, ...offline }), await client.verifyOffer(null, null), await client.verifyStreamedReceipt(null, null)];
+    ok(nulls.map((a) => a.reason).join() === "not_a_receipt,proof_unreadable,not_a_receipt,unknown_kid,unknown_kid,not_an_offer,no_stream_receipt" && asked === 0, `null arguments and unreadable keys get a reason and no request (${nulls.map((a) => a.reason).join()})`);
+  }
 }
 {
   // Key rotation. A receipt signed under the retired key inside its window keeps verifying;
@@ -341,6 +356,44 @@ ok(sw.closeGraceMs({}) === 15 * 60_000 && sw.closeGraceMs({ RECEIPT_LOG_CLOSE_GR
   const offStatus = (await fetch(`http://127.0.0.1:${offServer.address().port}/api/receipt-log`)).status;
   offServer.close();
   ok(mounted === false && offStatus === 404, "with RECEIPT_LOG unset nothing is mounted: its routes do not exist");
+  {
+    // A self-hosted server that named no repository of its own links none: our repository holds our roots, not its own.
+    const page = await import("../src/receipt-log-page.js");
+    const days = [{ day: "2026-12-01", root: "ab".repeat(32), published: [{ kind: "repository", branch: "receipt-log-data", path: "receipt-log/2026/2026-12-01.json" }] }];
+    const self = { NODE_ENV: "production" }, named = { NODE_ENV: "production", AGENT402_REPO_URL: "https://github.com/example/fork" };
+    const at = "https://seller.example", hosted = "https://agent402.tools";
+    ok(page.repoIsOurs(hosted, self) && page.repoIsOurs(at, named) && !page.repoIsOurs(at, self) && !page.repoIsOurs(undefined, self), "the repository is linked on the hosted service and where the operator named one, and not otherwise");
+    const selfHtml = page.receiptLogPage({ baseUrl: at, days, env: self }), selfDoc = page.receiptLogDocument({ baseUrl: at, days, limit: 50, env: self });
+    const from = selfHtml.lastIndexOf(" rl-body\">"), body = selfHtml.slice(from, selfHtml.indexOf("</section>", from));
+    ok(from > 0 && !/github\.com/.test(body) && body.includes("<td>Repository entry</td>") && !/github\.com/.test(JSON.stringify(selfDoc.howToCheck)) && !("url" in selfDoc.repository) && selfDoc.repository.branch === "receipt-log-data", "a self-hosted server's page, steps and list link no repository and still name the branch and path");
+    {
+      // Where the operator names no repository, the page says the operator decides where a root goes, and names no daily job of ours, no repository to read and no chain.
+      const WHERE = "This server's operator decides whether and where each closed day's root is published. Ask the operator where to read it. Until you can read a root somewhere other than this server, the one here is the operator's word only.";
+      const LEAD = "When a paid answer comes with a signed receipt, we add its hash to that UTC day's log. Each closed day's root is one short value for the day. A saved proof shows that your receipt was in the set behind that root. It does not show that the answer was right, or that no receipt was left out.";
+      const STEP4 = "Read the day's root yourself, somewhere other than this server. Ask the operator where to read it.";
+      const text = (h) => h.replaceAll("&#39;", "'");
+      const steps = selfDoc.howToCheck, said = [LEAD, WHERE, steps[3]].join(" ");
+      ok(text(body).includes(`>${LEAD}</p>`) && text(body).includes(`<p>${WHERE}</p>`) && steps[3] === STEP4 && text(body).includes(`<li>${STEP4}</li>`) && steps.length === 6, "a self-hosted server that names no repository says its operator decides where a root is published");
+      ok(!/daily job|repository|branch|chain\.json|eth_getTransaction|our word/i.test(said) && !said.includes("Base") && !body.includes("A daily job") && !body.includes("is our word only") && !body.includes("eth_getTransactionByHash"), "its lead, its where paragraph and step 4 name no daily job, no repository and no chain");
+      // The hosted service's page and steps are the ones it had: every byte of the three texts that differ elsewhere.
+      const H = page.receiptLogPage({ baseUrl: hosted, days, env: self }), hSteps = page.howToCheck({ baseUrl: hosted, env: self }), N = page.receiptLogPage({ baseUrl: at, days, env: named });
+      const H_LEAD = "When a paid answer comes with a signed receipt, we add its hash to that UTC day's log. A daily job publishes one short value for the day, the root. A saved proof shows that your receipt was in the set behind that root. It does not show that the answer was right, or that no receipt was left out.";
+      const H_WHERE = "A daily job copies each closed day's root to the public repository, on the receipt-log-data branch, and it can also send it to Base in one small transaction. The job can be late, and after a long outage a day may not appear there. Some days have no transaction on Base. Until a root is published there, the one on this page is our word only.";
+      const H_STEP4 = /^Read the day's root yourself, from either place it is published\. From the repository: the file receipt-log\/<year>\/<day>\.json on the receipt-log-data branch \(https:\/\/github\.com\/[^)]+\/tree\/receipt-log-data\/receipt-log\); the commit history records when it was added\. From Base, for a day that has a file <day>\.chain\.json beside its entry: ask any Base node for the transaction that file names \(eth_getTransactionByHash\), check that it is in a block and that it was sent by the address the file names, to that same address, and read its data as text\. The text is agent402-receipt-log:v1:<day>:<root>\.$/;
+      ok(page.RECEIPT_LOG_COPY.lead === H_LEAD && page.RECEIPT_LOG_COPY.where === H_WHERE && text(H).includes(`>${H_LEAD}</p>`) && text(H).includes(`<p>${H_WHERE}</p>`) && H_STEP4.test(hSteps[3]) && !H.includes("operator decides") && !H.includes("somewhere other than this server"), "the hosted service's lead, where paragraph and step 4 are unchanged, byte for byte");
+      ok(text(N).includes(`>${H_LEAD}</p>`) && text(N).includes(`<p>${H_WHERE}</p>`) && !N.includes("operator decides"), "a server whose operator named a repository keeps those texts too");
+    }
+    const ourHtml = page.receiptLogPage({ baseUrl: hosted, days, env: self }), ourDoc = page.receiptLogDocument({ baseUrl: hosted, days, limit: 50, env: self });
+    ok(/<a href="https:\/\/github\.com\/[^"]+\/blob\/receipt-log-data\/receipt-log\/2026\/2026-12-01\.json"/.test(ourHtml) && /tree\/receipt-log-data\/receipt-log$/.test(ourDoc.repository.url) && ourDoc.howToCheck.some((x) => /branch \(https:\/\/github\.com\//.test(x)), "the hosted service's page, steps and list link the repository as before");
+  }
+  // Asked for but not possible (FREE_MODE, or no signing key): one log line says why, and nothing is mounted.
+  const said = [], quiet = { baseUrl: "https://seller.example", limiter, clientIp: () => "x", leased: (_n, _o, fn) => fn, log: (m) => said.push(m) };
+  const inFree = wiring.mountReceiptLog(express(), { ...quiet, eligible: false, freeMode: true, env: { RECEIPT_LOG: "on" } });
+  ok(inFree === false && said.length === 1 && /RECEIPT_LOG=on is ignored: FREE_MODE is on/.test(said[0]), "RECEIPT_LOG=on under FREE_MODE logs one line that it is ignored");
+  const noKey = wiring.mountReceiptLog(express(), { ...quiet, eligible: false, env: { RECEIPT_LOG: "on" } });
+  ok(noKey === false && said.length === 2 && /RECEIPT_SIGNING_KEY and RECEIPT_SIGNING_KEY_ID/.test(said[1]), "RECEIPT_LOG=on with no signing key logs one line naming both settings");
+  wiring.mountReceiptLog(express(), { ...quiet, eligible: false, freeMode: true, env: {} });
+  ok(said.length === 2, "with RECEIPT_LOG unset there is no such line");
 }
 
 signing.setReceiptSignedListener(null);

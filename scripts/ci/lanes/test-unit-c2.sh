@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (46 scripts, one process each)
+# @step 1: Offline suites (47 scripts, one process each)
 # Boot /supported guard (a dead facilitator costs ONE rail, not every paid route — the 2026-08-01 Celo outage; probe-driven drop, fail-open on total blindness, escape hatch — offline)
 t node scripts/test-supported-guard.js
 # A rail dropped at boot on a failed or slow /supported read is read again on a backoff and rejoins the 402 and every derived surface without a restart
@@ -36,6 +36,8 @@ t node scripts/test-bazaar-rank-record.js
 # Weekly outside graders read and protocol drift read: a new warn, fail, dropped score, release, spec version or extension pages, an unchanged read does not, unreadable is not measured and pages on the third run, the read budget holds (offline, stub fetch)
 t node scripts/test-outside-graders.js
 t node scripts/test-protocol-drift.js
+# The daily read of the hosting provider's disk snapshot settings: the schedules and snapshot lives /privacy states pass, anything else and every failed read is a finding, the token stays out of the log and away from the install (offline, stub fetch)
+t node scripts/test-disk-snapshots-check.js
 # The daily referral copies check: each /ref 402 against the public price and the setup document, the facilitator's kind and health, the status word, a failure class alone per control, the 80-read budget and two-in-a-row paging (stub production and network, offline)
 t node scripts/test-ref-check.js
 # verify_failed carries a DERIVED payer id (never an address), so a retry loop can be told from many clients (offline)

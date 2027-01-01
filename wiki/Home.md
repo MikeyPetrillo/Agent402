@@ -12,7 +12,7 @@ Your AI can read about the world. Agent402 lets it act: open a live page, pull t
 
 > **Every entry earns its place**: every tool outside the metered set (the model tiers, keyed search and the report products, which CI cannot call without spending upstream) is tested against its own example on every CI run, and every entry is priced to market. CI holds a 400-entry catalog floor and verifies the “500+” claim against the running server (`scripts/sync-count.js --check`).
 
-It's also **the open x402 index**: a single integration gives a buyer three primitives over the whole ecosystem: **Find** ([`/api/find`](https://agent402.tools/api/find), resolve a task to a tool), **Route** ([`/api/route`](https://agent402.tools/api/route), the neutral [[x402 Index and Smart Order Router|x402-Index-and-Router]] across every seller crawled from the [x402 Bazaar on the Coinbase Developer Platform](https://docs.cdp.coinbase.com/x402/bazaar)), and **Leaderboard** ([`/api/leaderboard`](https://agent402.tools/api/leaderboard), the [[x402 Leaderboard]], public on-chain ranking of sellers by Base USDC settled volume, served top-N with `totalSellers` for the full count). All three are free and unpaywalled: discovery primitives shouldn't cost money.
+It's also **the open x402 index**: a single integration gives a buyer three primitives over the whole ecosystem: **Find** ([`/api/find`](https://agent402.tools/api/find), resolve a task to a tool), **Route** ([`/api/route`](https://agent402.tools/api/route), the [[x402 Index and Smart Order Router|x402-Index-and-Router]] across every seller crawled from the [x402 Bazaar on the Coinbase Developer Platform](https://docs.cdp.coinbase.com/x402/bazaar)), and **Leaderboard** ([`/api/leaderboard`](https://agent402.tools/api/leaderboard), the [[x402 Leaderboard]], public on-chain ranking of sellers by Base USDC settled volume, served top-N with `totalSellers` for the full count). All three are free and unpaywalled: discovery primitives shouldn't cost money.
 
 - **Run it yourself (free):** `git clone … && npm install && FREE_MODE=true npm start`; see [[Getting Started]]
 - **Live hosted demo:** https://agent402.tools · **MCP connector (paste into Claude):** `https://agent402.tools/mcp`
@@ -50,7 +50,7 @@ It's also **the open x402 index**: a single integration gives a buyer three prim
 | [[Weather]] | The weather tools: current conditions, the many-site risk brief, forecasts, odds, energy, marine, flood and climate |
 | [[agent402-client]] | The buyer SDK: find a tool, call it, payment handled (proof-of-work, credits key, wallet or a Circle Gateway deposit) |
 | [[Amazon Bedrock AgentCore|AWS-Bedrock-AgentCore]] | Call Agent402 from an AgentCore-hosted agent through AgentCore Payments and the Gateway, from a wallet or on your AWS bill through AWS Marketplace |
-| [[Buying at Volume|Buying-at-Volume]] | Buying hundreds or thousands of calls: a price checked before paying, retries that never pay twice, a spend ceiling and the limits to plan around |
+| [[Buying at Volume|Buying-at-Volume]] | Buying hundreds or thousands of calls: a price checked before paying, retries that pay once, a spend ceiling and the limits to plan around |
 | [[Circle Gateway (batched USDC)|Circle-Gateway]] | Pay from a Circle Gateway deposit: batched settlement, no gas per call |
 | [[Decide]] | Describe a job; get a call-ready plan over this catalog and outside x402 sellers, run it yourself or through Agent402 |
 | [[Tool Catalog]] | What the 500+ tools are and how agents discover them |

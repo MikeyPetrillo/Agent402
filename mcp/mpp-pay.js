@@ -22,6 +22,7 @@
 // Every value read here is a number, an address or an identifier of a fixed
 // shape; no text the seller wrote is passed on.
 import { minOf } from "./spread-safe.js";
+import { shownTransaction } from "./seller-words.js";
 
 export const TEMPO_CHAIN_ID = 4217;
 export const TEMPO_CAIP2 = "eip155:4217";
@@ -217,7 +218,10 @@ export async function serializeChallenge(c) {
   return Challenge.serialize(c);
 }
 
-/** The settlement an MPP answer carries: { success, reference } or null. */
+/** The settlement an MPP answer carries: { success, named, reference } or null.
+ *  `named` says the receipt names a settlement at all, which a charge needs to
+ *  count as settled; `reference` is that name when it is a transaction hash or
+ *  a channel id (./seller-words.js shownTransaction), else null, for the log. */
 export async function mppReceiptOf(res) {
   const raw = res?.headers?.get?.("payment-receipt");
   if (!raw) return null;
@@ -225,7 +229,7 @@ export async function mppReceiptOf(res) {
     const { Receipt } = await import("mppx");
     // The reader mppx keeps for received receipts: some sellers pad theirs.
     const r = Receipt.fromResponse(new Response(null, { headers: { "Payment-Receipt": String(raw).trim() } }));
-    const reference = typeof r?.reference === "string" && /^[A-Za-z0-9_:.-]{1,200}$/.test(r.reference) ? r.reference : null;
-    return { success: r?.status === "success", reference };
+    const named = typeof r?.reference === "string" && /^[A-Za-z0-9_:.-]{1,200}$/.test(r.reference);
+    return { success: r?.status === "success", named, reference: shownTransaction(TEMPO_CAIP2, r?.reference) };
   } catch { return null; }
 }

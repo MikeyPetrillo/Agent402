@@ -11,6 +11,7 @@
 // service, and no money moves.
 import { existsSync } from "node:fs";
 import { explorerLink } from "./payments.js";
+import { argumentProblem } from "./settings.js";
 
 export const PAYMENTS_PATH = "/__tollbooth/payments";
 export const PAYMENTS_USAGE = `Usage: agent402-tollbooth payments [--unknown] [--config <file>] [--url <http://localhost:4021>]
@@ -39,14 +40,14 @@ export function parsePaymentsArgs(argv) {
       const v = argv[++i];
       if (!v || v.startsWith("--")) throw fail(`${a} needs a value`, 2);
       out[a.slice(2)] = v;
-    } else if (a.startsWith("-")) throw fail(`unknown flag: ${a}\n${PAYMENTS_USAGE}`, 2);
+    } else if (a.startsWith("-")) throw fail(`${argumentProblem(a, ["--unknown", "--url", "--config"])}\n${PAYMENTS_USAGE}`, 2);
     else words.push(a);
   }
   if (words[0] === "mark") {
     const outcome = { settled: "settled", "not-taken": "not taken", undo: "unknown" }[words[2]];
     if (words.length !== 3 || !outcome) throw fail(`payments mark takes an id and settled, not-taken or undo\n${PAYMENTS_USAGE}`, 2);
     out.mark = { id: words[1], outcome };
-  } else if (words.length) throw fail(`unexpected argument: ${words[0]}\n${PAYMENTS_USAGE}`, 2);
+  } else if (words.length) throw fail(`${argumentProblem(words[0], [], ["mark"])}\n${PAYMENTS_USAGE}`, 2);
   return out;
 }
 
@@ -67,7 +68,7 @@ export function paymentLines(p, payTo = "") {
 /** Run it. `openFile(path)` gives a gate on the stats file, for a gate that is stopped. */
 export async function runPayments(args, { env = process.env, fetchImpl = globalThis.fetch, openFile } = {}) {
   const base = (args.url || `http://127.0.0.1:${String(env.PORT || "").trim() || 4021}`).replace(/\/+$/, "");
-  if (!/^https?:\/\/[^/]+/i.test(base)) throw fail(`--url: "${base.slice(0, 80)}" is not an address. Use the gate's own, for example http://localhost:4021`, 2);
+  if (!/^https?:\/\/[^/]+/i.test(base)) throw fail(`--url is not an address. Use the gate's own, for example http://localhost:4021`, 2);
   const token = String(env.TOLLBOOTH_ADMIN_TOKEN || "");
   const file = String(env.TOLLBOOTH_STATS_FILE || "").trim();
   const said = [];

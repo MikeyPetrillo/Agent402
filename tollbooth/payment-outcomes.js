@@ -142,20 +142,20 @@ export function createOutcomes({ max = 20_000, ttlMs = 60 * 60_000, pendingMs = 
      *  under any of them, it is this one entry. Returns the entry; `entry.end(state, receipt)` closes a running one. */
     open(key, state = "pending", more = {}) {
       if (!map.has(key) && map.size >= max) drop();
-      const entry = { state, receipt: null, turn: 0, key, doubt: false, lost: false, flight: false, unproven: false, expires: now() + ttlMs, ...more };
+      const entry = { state, receipt: null, turn: 0, key, doubt: false, lost: false, flight: false, unproven: false, landed: false, expires: now() + ttlMs, ...more };
       start(entry, state);
       /** Take it up again after it ended unknown or unsent (`was` keeps which). */
       entry.again = () => { entry.was = entry.state === "unsent" ? "unsent" : "unknown"; start(entry, "checking"); };
       /** Its settlement is taking too long: the client was told to come back. */
       entry.pend = () => { entry.state = "pending"; entry.opened = now(); entry.doubt = true; entry.lost = true; entry.unproven = false; };
       /** Its page is on its way. */
-      entry.serve = () => { entry.doubt = entry.lost = entry.flight = entry.unproven = false; start(entry, "serving"); };
+      entry.serve = () => { entry.doubt = entry.lost = entry.flight = entry.unproven = entry.landed = false; start(entry, "serving"); };
       entry.end = (next, receipt) => {
         entry.state = next;
         if (receipt) entry.receipt = receipt;
         entry.flight = false;
         if (next === "unknown" && (entry.lost || !entry.unproven)) { entry.doubt = true; entry.unproven = false; }
-        if (next === "settled" || next === "used") entry.doubt = entry.lost = entry.unproven = false;
+        if (next === "settled" || next === "used") entry.doubt = entry.lost = entry.unproven = entry.landed = false;
         entry.expires = Math.max(now() + ttlMs, next === "used" || entry.unproven || open(entry) ? entry.keepUntil || 0 : 0);
         entry.finished();
       };
@@ -184,7 +184,7 @@ export function createOutcomes({ max = 20_000, ttlMs = 60 * 60_000, pendingMs = 
       for (const [key, e] of map) {
         if (e.key !== key) continue; // written once, with its other keys
         if (!open(e)) { if (e.unproven) unproven.push({ key, also: e.also, state: "unknown", unproven: true, request: e.request, proof: e.proof, until: Math.max(e.expires, e.keepUntil || 0), row: e.payment?.base }); continue; }
-        const paid = !e.doubt && !e.flight && e.state !== "pending";
+        const paid = e.landed || (!e.doubt && !e.flight && e.state !== "pending"); // landed: settled while it was being checked again
         out.push({ key, also: e.also, names: e.names, state: paid ? "settled" : "unknown", lost: Boolean(e.lost || e.flight), request: e.request, proof: e.proof, until: Math.max(e.expires, e.keepUntil || 0), receipt: e.receipt, sent: e.sent || 0, shared: Boolean(e.shared), row: e.payment?.base });
       }
       return [...unproven.slice(-50), ...out].slice(-limit);

@@ -1,6 +1,6 @@
 {
   "name": "agent402-model-provider",
-  "version": "0.9.8",
+  "version": "0.9.9",
   "description": "Agent402 model provider for use with OpenClaw and coding agents that take a custom base URL (Agentic Finance over x402 or MPP): chat models through a local proxy, paid per call in USDC over x402 or with a prepaid credits key. Formerly agent402-openclaw.",
   "type": "module",
   "main": "index.js",

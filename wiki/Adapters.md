@@ -111,7 +111,7 @@ for (let turn = 0; turn < 4; turn++) {
 const { tools, execute } = await agent402Toolkit({ slugs: ["hash", "uuid", "json-to-csv"] });   // free tools: nothing to pay with is needed
 ```
 
-For the Responses API pass `responsesTools` (the same tools in that API's flat shape) from the same toolkit, and answer its `function_call` items with `functionCallOutputs(response)`. A call that fails throws an `Agent402Error` with a `code` (`INSUFFICIENT_FUNDS`, `BAD_INPUT`, `WALLET_REQUIRED` and so on); the loop helpers hand it to the model as the tool's result.
+For the Responses API pass `responsesTools` (the same tools in that API's flat shape) from the same toolkit, and answer its `function_call` items with `functionCallOutputs(response)`. A call that fails throws an `Agent402Error` with a `code` (`INSUFFICIENT_FUNDS`, `BAD_INPUT`, `PAYMENT_SETUP_REQUIRED` and so on); the loop helpers hand it to the model as the tool's result.
 
 ## Anthropic
 

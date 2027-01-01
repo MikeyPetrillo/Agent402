@@ -27,7 +27,7 @@ import { gatewayProductHtml } from "./gateway-product-copy.js";
 import { receiptsServed } from "./receipt-signing.js";
 import { OFFICIAL_PAGE_PATH } from "./official-surfaces.js";
 import { meteredTimeoutSentence } from "./metered-lead.js";
-import { creditsSalesEnabled } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsCryptoOn, creditsPayShort } from "./credits-sales.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { cashcatBuyerSentence } from "./cashcat-accept.js";
 import { markdownAlternate } from "./markdown-negotiation.js";
@@ -90,7 +90,11 @@ export function ledgerDocsPage(baseUrl, catalog) {
   const cashcat = cashcatBuyerSentence(Object.values(catalog || {}));
   const canonical = baseUrl + "/docs";
   const title = "Docs - Agent402 x402 + MCP server";
-  const description = `The Agent402 docs: add 500+ x402 tools, most of them deterministic code, plus an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call in USDC over x402 or MPP.`;
+  // While credits are on sale the description says so, in the checkout's own
+  // words; each string is 155 characters, the most a description may be.
+  const description = creditsSalesEnabled()
+    ? `Agent402 docs: let an LLM call 500+ tools and pay per call with prepaid credits (${creditsCryptoOn() ? "card or crypto" : "bought by card"}) or from a wallet over x402. Start free with proof-of-work.`
+    : `The Agent402 docs: add 500+ x402 tools, most of them deterministic code, plus an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call in USDC over x402 or MPP.`;
 
   const articleLd = {
     "@context": "https://schema.org",
@@ -127,7 +131,10 @@ export function ledgerDocsPage(baseUrl, catalog) {
       <h1 class="ml-h1-display">Docs</h1>
       <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Add 500+ tools, the cross-seller index and router, and an OpenAI-compatible <code>/v1</code> gateway to your agent. Start free with proof-of-work, then pay per call ${creditsSalesEnabled() ? `by card with <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">prepaid credits</a>, or from a wallet over x402 or MPP` : "over x402 or MPP"}.</p>
 
-      <div id="quickstart">${codeBlock(`<span style="color:var(--on-panel-faint);"># one file, no install - pays with COMPUTE (no wallet)
+      <div id="quickstart">${codeBlock(`${creditsSalesEnabled() && extractPrice != null ? `<span style="color:var(--on-panel-faint);"># pay by card: buy credits at https://agent402.tools/credits, then send the key with each call
+</span>curl -X POST https://agent402.tools/api/extract -H 'Authorization: Bearer a402_YOUR_KEY' -H 'Content-Type: application/json' -d '{"url":"https://example.com"}'
+
+` : ""}<span style="color:var(--on-panel-faint);"># one file, no install - pays with COMPUTE (no wallet)
 </span>curl -s https://agent402.tools/demo.js -o demo.js
 node demo.js
 
@@ -143,12 +150,14 @@ node demo.js`, { label: "terminal", name: "the terminal commands", html: true, w
       <!-- HOW -->
       <section>
       ${H2("how", "How payment works.", 18)}
-      <div style="border:1px solid var(--hairline);background:var(--card);margin-bottom:var(--sp-7);border-radius:var(--radius);">
+      ${creditsSalesEnabled() ? `${P(`With prepaid credits, bought by ${creditsPayShort()}, your agent sends one header, <code>Authorization: Bearer a402_...</code>, and each successful call is debited at its list price. With a wallet, each call is paid like this:`)}
+      <details class="doc-more"><summary>The three wallet steps</summary>` : ""}
+      <div style="border:1px solid var(--hairline);background:var(--card);margin-bottom:${creditsSalesEnabled() ? 0 : "var(--sp-7)"};border-radius:var(--radius);">
         ${STEP("01", "Your agent calls a paid endpoint and gets <strong>HTTP 402</strong> with the price.")}
         ${STEP("02", `An x402 client (<span style="font-family:var(--font-mono);font-size:var(--fs-sm);">@x402/fetch</span> or any adapter) signs the payment and retries.`)}
         ${STEP("03", "It settles on chain and the answer returns: <strong>one extra round trip</strong>.", true)}
-      </div>
-      <details class="doc-more" style="margin-top:-30px;"><summary>The chains x402 settles on</summary><p style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;padding:var(--sp-3h) var(--sp-4h);">x402 settles in ${esc(RAILS_OR)}.${cashcat ? ` <span id="cashcat">${esc(cashcat)}</span>` : ""}</p></details>
+      </div>${creditsSalesEnabled() ? "</details>" : ""}
+      <details class="doc-more"${creditsSalesEnabled() ? "" : ' style="margin-top:-30px;"'}><summary>The chains x402 settles on</summary><p style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;padding:var(--sp-3h) var(--sp-4h);">x402 settles in ${esc(RAILS_OR)}.${cashcat ? ` <span id="cashcat">${esc(cashcat)}</span>` : ""}</p></details>
       </section>
 
       <!-- THREE WAYS -->

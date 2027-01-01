@@ -2,7 +2,7 @@
 
 > **Payment wires:** paid endpoints accept **x402** and **MPP** (Machine Payments Protocol) on the same 402 (`/api/pricing` marks the few exceptions); see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
-A credits key (`a402_...`) holds a prepaid balance that pays for this server's own services: send it as `Authorization: Bearer a402_...`. The [`/credits`](https://agent402.tools/credits) page says whether keys are on sale; a key keeps spending its balance either way.
+A credits key (`a402_...`) is a prepaid balance for an AI agent's tool calls. Its owner can set a spending limit per call and per day. Send it as `Authorization: Bearer a402_...`: it pays for this server's own services, and a call that succeeds is debited at its list price. The [`/credits`](https://agent402.tools/credits) page says whether keys are on sale; a key keeps spending its balance either way.
 
 ## How a call is paid
 
@@ -10,6 +10,7 @@ A credits key (`a402_...`) holds a prepaid balance that pays for this server's o
 - Every answer carries what is left in `X-Credits-Balance`, and `GET /api/credits/balance` with the same header reads it.
 - A credits key pays for this server's own tools only: the routes that buy from an outside seller (the route-execute tiers, `seller-payability`, `decide-execute`) and the wallet-scoped routes (memory, attest, feedback, my-usage) refuse it and need a wallet.
 - A credits payment is never settled first.
+- A key spends only its own balance. While credits are on sale its owner can set a limit per call and per day on the balance page ([`/credits/account`](https://agent402.tools/credits/account)); a call priced above the per-call limit, or one that would pass the daily limit, is refused and debits nothing.
 
 `agent402-client` takes the key as `creditsKey`, and `agent402-mcp` reads it from `AGENT402_CREDITS_KEY`. In `agent402-mcp` the pure-CPU tools run free through proof-of-work and use no credits, unless `AGENT402_PREFER_POW=off`. See [[agent402-client]] and [[MCP Connector]].
 

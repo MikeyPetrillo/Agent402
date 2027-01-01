@@ -34,6 +34,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   const one = (html) => markExternalLinks(html, base);
   ok(one(`<a href="https://x.org/a">docs</a>`) === `<a rel="noopener" href="https://x.org/a">docs<span class="ml-out" aria-hidden="true">&#160;↗</span></a>`, "an off-site link gains rel=noopener and the arrow");
   ok(/rel="nofollow noopener"/.test(one(`<a rel="nofollow" href="https://x.org">x</a>`)), "an existing rel keeps its words and gains noopener");
+  // The rebuilt rel holds only plain tokens: nothing with a bracket, an entity or a dollar sign is carried into it.
+  ok(one(`<a rel="nofollow <b> &quot;x $& ugc" href="https://x.org">x</a>`).startsWith(`<a rel="nofollow ugc noopener" href="https://x.org">`) && one(`<a rel="  " href="https://x.org">x</a>`).startsWith(`<a rel="noopener" href="https://x.org">`) && one(`<a rel="$1 $&" href="https://x.org">x</a>`).startsWith(`<a rel="noopener" href="https://x.org">`), "a rebuilt rel keeps only letter-and-hyphen tokens, and a dollar sign in it is not read as a pattern");
   ok(one(`<a href="https://x.org" rel="noopener">x ↗</a>`) === `<a href="https://x.org" rel="noopener">x ↗</a>`, "a link that already shows the arrow and has noopener is unchanged");
   ok(one(`<a href="https://x.org"><img src="/b.svg" alt="badge"></a>`) === `<a rel="noopener" href="https://x.org"><img src="/b.svg" alt="badge"></a>`, "an image link gains rel alone");
   ok(one(`<a href="https://x.org">Read the spec →</a>`) === `<a rel="noopener" href="https://x.org">Read the spec<span class="ml-out" aria-hidden="true">&#160;↗</span></a>`, "a trailing on-site arrow is traded for the off-site one");

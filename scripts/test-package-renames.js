@@ -50,25 +50,28 @@ const atOrPast = (a, b) => {
   return true;
 };
 ok(atOrPast("0.4.0", "0.3.0") && atOrPast("0.3.0", "0.3.0") && atOrPast("0.10.0", "0.9.9") && !atOrPast("0.2.9", "0.3.0") && !atOrPast("0.4.0-claim.0", "0.3.0"), "control: a version is compared by its numbers, and one under the first version is refused");
-/** Whether a `>=a <b` range of plain x.y.z versions admits `v`. */
+/** Whether a caret range on a 0.x version (`^0.b.c`, b above 0) admits `v`:
+ *  from that version up to the next minor. False for any other shape. */
 const admits = (range, v) => {
-  const m = /^>=(\d+\.\d+\.\d+) <(\d+\.\d+\.\d+)$/.exec(String(range));
-  return Boolean(m) && atOrPast(v, m[1]) && !atOrPast(v, m[2]);
+  const m = /^\^0\.([1-9]\d*)\.(\d+)$/.exec(String(range));
+  return Boolean(m) && atOrPast(v, `0.${m[1]}.${m[2]}`) && !atOrPast(v, `0.${Number(m[1]) + 1}.0`);
 };
-ok(admits(">=0.3.0 <1.0.0", "0.5.2") && admits(">=0.3.0 <1.0.0", "0.3.0") && !admits(">=0.3.0 <1.0.0", "1.0.0") && !admits(">=0.3.0 <1.0.0", "0.2.9") && !admits("^0.3.0", "0.3.1") && !admits(">=0.3.0 <0.4.0", "0.5.2"), "control: a range admits a version inside it, and one that stops at the next minor refuses a later release");
+ok(admits("^0.3.0", "0.3.0") && admits("^0.3.0", "0.3.9") && !admits("^0.3.0", "0.4.0") && !admits("^0.3.0", "1.0.0") && !admits("^0.3.0", "0.2.9") && !admits("^0.3.1", "0.3.0") && !admits(">=0.3.0 <1.0.0", "0.3.0") && !admits("^1.0.0", "1.0.0"), "control: a caret on a 0.x version admits its own minor line and refuses the next minor; another shape is not read as admitting");
 for (const r of PACKAGE_RENAMES) {
   const tag = `${r.registry} ${r.old} -> ${r.name}`;
   if (r.registry === "npm") {
     const p = json(`${r.dir}/package.json`);
     // r.version is the name's FIRST version; the package moves on from it,
-    // while the forwarding release takes every release from it up to 1.0.
+    // while the forwarding release stays on that version's minor line, as npm
+    // holds it. scripts/test-client-major-floor.js holds each forwarding range
+    // to the registry's and to refusing a release with a breaking change.
     ok(p.name === r.name && atOrPast(p.version, r.version), `${tag}: ${r.dir} publishes ${p.name}@${p.version}, at or past its first version ${r.version}`);
     ok(new RegExp(`Formerly ${r.old}\\.`).test(p.description) && /^Agent402 /.test(p.description), `${tag}: the description leads with Agent402 and names the earlier name`);
     ok(readFileSync(join(ROOT, r.dir, "README.md"), "utf8").startsWith(`# ${r.name}\n`), `${tag}: the README's heading is the new name`);
     const s = json(`${shimDir(r)}/package.json`);
     ok(s.name === r.old && s.version === r.shimVersion, `${tag}: ${shimDir(r)} publishes ${s.name}@${s.version}`);
     ok(JSON.stringify(s.dependencies) === JSON.stringify({ [r.name]: forwardRange(r) }), `${tag}: the forwarding release depends on ${r.name}@${forwardRange(r)} alone`);
-    ok(admits(forwardRange(r), p.version), `${tag}: the forwarding range ${forwardRange(r)} admits the current ${r.name}@${p.version}`);
+    ok(admits(forwardRange(r), r.version) && !admits(forwardRange(r), `0.${Number(r.version.split(".")[1]) + 1}.0`), `${tag}: the forwarding range ${forwardRange(r)} is the first version's minor line and stops at the next minor`);
     ok(s.files.every((f) => existsSync(join(ROOT, shimDir(r), f))) && !s.scripts, `${tag}: every listed file exists and no install script runs`);
     ok(readFileSync(join(ROOT, shimDir(r), "LICENSE"), "utf8").includes(LEGAL) && s.license === "MIT", `${tag}: MIT, with the license naming Havok Holdings LLC`);
     ok(readFileSync(join(ROOT, shimDir(r), "README.md"), "utf8").includes(`Renamed to [\`${r.name}\`]`), `${tag}: the README says where it moved`);
@@ -80,7 +83,7 @@ for (const r of PACKAGE_RENAMES) {
     const built = (readFileSync(join(ROOT, r.dir, mod, "__init__.py"), "utf8").match(/^__version__ = "([^"]+)"/m) || [])[1];
     ok(py.includes(`name = "${r.name}"`) && built && atOrPast(built, r.version), `${tag}: ${r.dir} builds ${r.name} ${built}, at or past its first version ${r.version}`);
     const s = readFileSync(join(ROOT, shimDir(r), "pyproject.toml"), "utf8");
-    ok(s.includes(`name = "${r.old}"`) && s.includes(`version = "${r.shimVersion}"`) && s.includes(`"${r.name}>=${r.version},<1"`), `${tag}: the forwarding release ${r.old} ${r.shimVersion} depends on ${r.name}`);
+    ok(s.includes(`name = "${r.old}"`) && s.includes(`version = "${r.shimVersion}"`) && forwardRange(r) === `>=${r.version},<1` && s.includes(`dependencies = ["${r.name}${forwardRange(r)}"]`) && s.includes(`["${r.name}[langchain]${forwardRange(r)}"]`), `${tag}: the forwarding release ${r.old} ${r.shimVersion} depends on ${r.name}${forwardRange(r)} alone`);
     const init = readFileSync(join(ROOT, shimDir(r), r.old.replace(/-/g, "_"), "__init__.py"), "utf8");
     ok(init.includes("DeprecationWarning") && init.includes(`from ${mod} import *`), `${tag}: the forwarding module warns and re-exports ${mod}`);
   }

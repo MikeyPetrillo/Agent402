@@ -362,6 +362,13 @@ Loaded when an index, discovery, router or buyer file is read.
   status starts nothing; any proof clears the clock; a route we never asked is never dropped by it; at most
   `PROOF_CLOCKS_MAX` (a quarter of the mark store) clocks are held, past which none starts
   (`scripts/test-index-live-proof.js`, a fake clock).
+- **A declared route hidden by one 410** is asked again about once a week while the seller's own documents
+  still list it (`reaskDeclaredGone`, `GONE_REASK_AFTER_MS`): own verb only, at most `GONE_REASK_PER_CRAWL`
+  (3) a crawl, longest unasked first, inside the probe budget and the seller's load controls. Only a live
+  402 lifts the mark, and the ordinary pass reads that answer instead of asking again; another 410 renews it;
+  any other answer keeps the route hidden (`asked` on the mark). The mark also carries the refusal hold, and a
+  row back after the mark lapsed takes both over, so the route keeps the per-route interval above throughout.
+  A route nobody declares waits out `GONE_ROUTE_TTL_MS`. Log line `gone-reask:` (`scripts/test-gone-reask.js`).
 - **A price belongs to its verb:** a manifest price written for named verbs is lent only to a row of one of
   those verbs (`pathPriceFitsRow`; the path's chains are still lent), and a single manifest entry whose verb
   a row on the path holds fills only that row with price, terms and contract (another verb takes its words;
@@ -890,10 +897,16 @@ Loaded when an index, discovery, router or buyer file is read.
 - The body scan is `src/seller-free-preview-scan.js`: the whole body, UTF-8 only (a byte-order mark dropped). JSON is
   parsed and every key walked, one document or one a line (a body that is neither is refused). Every other type is read by a small tag state machine
   (quoted attributes, comments ended as a browser ends them, a `<` that starts no tag is text) and must be plain content:
-  a script, frame, object, form or base element, any `on*` attribute, a meta refresh or a `javascript:` value is
-  `free_preview_active_page`. Payment words are looked for three ways (tags as spaces, tags dropped, the raw text).
-- The scan runs NO regular expression: single passes, indexOf and fixed windows under a 50 ms budget measured around it;
-  over budget is a refusal, never a pass. A pattern over a seller's page once held the event loop for 40 seconds, which
+  only the elements and attributes on the scan's own lists. Any other (a script, style, frame, object, form or base
+  element, any `on*` attribute, a meta refresh, a `javascript:` value), a table part out of its place or a stray
+  closing tag is `free_preview_active_page`. Payment words are looked for five ways (tags as spaces, tags dropped,
+  inline tags dropped and the rest as spaces, the same with pieces joined across such a tag where they make a
+  payment word, and the raw text), each as written and with accents taken off Latin letters, and in both word
+  orders on a page that can be shown right to left. A page holding U+202D or U+202E is `free_preview_not_a_page`.
+  `scripts/lib/free-preview-fuzz.js` checks the scan against parse5 on seeded pages; a new reading goes there too.
+- The scan runs NO regular expression: single passes, indexOf and fixed windows under a 50 ms budget measured around it
+  on the thread's own CPU time (`scanClock`: the time the scan held the loop, not time the thread sat off the CPU on a
+  busy host, which by the wall clock refused a plain page as not a page); over budget is a refusal, never a pass. A pattern over a seller's page once held the event loop for 40 seconds, which
   no timeout can interrupt, and a repeated indexOf for an absent ending did the same in testing. Never add a regular
   expression or an uncached search over seller text: the suite times every scanner against hostile input at the full
   cap and fails past 50 ms.
@@ -915,6 +928,15 @@ Loaded when an index, discovery, router or buyer file is read.
 - Display only: the index, the ranking, the router, the buyers and the reputation never import it, the field is added to
   rows already ranked, and the register route answers a copy (the index hands simultaneous registrations one object).
   `scripts/test-seller-free-preview.js` holds all of it, with a booted register call (`scripts/lib/free-preview-boot-preload.mjs`).
+
+## The first purchase email (src/seller-first-sale.js)
+- Off unless `SELLER_FIRST_SALE_MAIL=on` and the weekly seller note is on. Asked for by its own unticked box on the note's form, with its
+  own consent version (`firstSale` on the signup's record); drawn only while our record shows no earlier purchase.
+- What counts is the status page's "Bought through us" rule, in one place (`paidFor` and `outsideBuyers`, `src/listing-activity.js`);
+  `firstBought` answers a time per seller and nothing else, so the mail cannot name a buyer, tool, amount or network.
+- Runs in the note's tick, never in the payment path. Claimed before the send, one provider key a signup, final end states; nothing
+  later than 3 days after the purchase. A claim found already made is never given back on a refusal (an earlier run may have sent
+  the email and died), here and in the weekly note. Display only: no ranking, router or listing reads it (`scripts/test-seller-weekly-note.js`).
 
 ## Algorand seller catalog
 - `ALGORAND_SELLERS_WARM` (default on; `off` skips the boot warm-up), `ALGORAND_SELLERS_MAX_PAGES` (default 80, at most 500 pages a listing), `ALGORAND_SELLERS_BG_BUILD_MAX_MS` (default 10 minutes for a background build), `ALGORAND_SELLERS_BG_READ_TIMEOUT_MS` (default 60 s a read), `ALGORAND_SELLERS_TTL_MS` (default 30 minutes). The timer rebuilds only when the router read the catalog since the last build started; each build logs the pages it read.

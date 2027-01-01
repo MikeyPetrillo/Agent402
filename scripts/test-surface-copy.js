@@ -19,6 +19,7 @@ import { llmsTxt } from "../src/seo.js";
 import { MCP_SERVER_DESCRIPTION as HOSTED_DESC, mcpInitializeInstructions as hostedInstructions } from "../src/mcp-flagship.js";
 import { MCP_SERVER_DESCRIPTION as STDIO_DESC, mcpInitializeInstructions as stdioInstructions } from "../mcp/output-schemas.js";
 import { serverSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -110,6 +111,18 @@ ok(hi === si, "hosted and stdio initialize instructions are byte-identical");
   const { hostedConnectorWiresFor, HOSTED_SERVICE_URL } = await import("../mcp/output-schemas.js");
   ok(HOSTED_SERVICE_URL === "https://agent402.tools" && hostedConnectorWiresFor("https://agent402.tools") === HOSTED_CONNECTOR_WIRES && hostedConnectorWiresFor("https://agent402.tools/") === HOSTED_CONNECTOR_WIRES,
     "the hosted service's URL gets both wires");
+  // Closing slashes are counted off the end (no pattern): any number of them reads as the same address, and a long run costs its length and no more.
+  {
+    const t0 = oursMs();
+    const long = hostedConnectorWiresFor(`https://agent402.tools${"/".repeat(200_000)}`) === HOSTED_CONNECTOR_WIRES && Object.keys(hostedConnectorWiresFor(`${"/".repeat(200_000)}x`)).length === 0;
+    ok(long && oursMs() - t0 < 1000 && hostedConnectorWiresFor("https://agent402.tools///") === HOSTED_CONNECTOR_WIRES && Object.keys(hostedConnectorWiresFor("https://agent402.tools/x/")).length === 0 && Object.keys(hostedConnectorWiresFor("/")).length === 0 && Object.keys(hostedConnectorWiresFor(null)).length === 0,
+      "closing slashes on the service URL are dropped whatever their number, and no other address gets the wires");
+    const { mintFundLink } = await import("../mcp/fund-link.js");
+    const asked = [];
+    const signer = { address: "0x0000000000000000000000000000000000000001", signMessage: async () => "0x" };
+    for (const base of ["https://svc.example", "https://svc.example/", "https://svc.example///", "https://svc.example/sub//"]) await mintFundLink({ base, caip: "eip155:8453", signer, fetchImpl: async (url) => { asked.push(url); return new Response("{}", { status: 404, headers: { "content-type": "application/json" } }); } });
+    ok(JSON.stringify(asked) === JSON.stringify(["https://svc.example/api/onramp-session", "https://svc.example/api/onramp-session", "https://svc.example/api/onramp-session", "https://svc.example/sub/api/onramp-session"]), `the funding link is asked at the base without its closing slashes (${asked.join(" ")})`);
+  }
   for (const self of ["https://my-agent402.example", "http://127.0.0.1:3000", "https://agent402.tools.evil.example", ""]) {
     const line = hostedLine(stdioInstructions(self || "https://x.example", hostedConnectorWiresFor(self)));
     ok(!/x402|MPP/.test(line) && /other tools run on the npm package, most paid by a credits key and all by a wallet/.test(line), `a self-host URL's hosted line names no wire (${self || "empty"}: ${line.slice(0, 90)})`);

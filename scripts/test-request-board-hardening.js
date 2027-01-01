@@ -740,6 +740,38 @@ const OUR_TOOL = { slug: "pdf-extract", method: "POST", route: "/api/pdf-extract
   ok(reads3() === at && stopped.retrying() === false, "stop ends the retries");
 }
 
+// ---- the page with hostile text in every place a stranger, a seller or an ad can write ---------
+// Read by a real HTML parser (jsdom): the hostile page has exactly the elements of the plain one,
+// no script beyond the shell's own, and no event handler attribute anywhere.
+{
+  const { JSDOM } = await import("jsdom");
+  const { withPageAd } = await import("../src/market-ad.js");
+  const X = `"><script>alert(1)</script><img src=x onerror=alert(1)>'<svg/onload=alert(1)><a href="javascript:alert(1)" onclick="alert(1)">x</a></blockquote></li>`;
+  const feedOf = (t) => {
+    const seller = { ours: false, tool: t, toolTopicLabel: t, priceUsd: 0.01, boardAnswersBought: t, buy: { through: "router", note: t }, untrustedAddress: { host: t, listing: `/marketplace/seller/x${t}` } };
+    const request = { id: `r1${t}`, topicLabel: t, has: t, wants: t, maxUsd: 1, posted: t, expires: t, description: { text: t }, answers: [seller, { ...seller, ours: true, buy: { through: "seller" } }, { ...seller, untrustedAddress: { host: t, listing: `//evil.example/${t}` } }] };
+    return { open: [request], answered: [{ ...request, id: `r2${t}` }], mostWanted: { topics: [{ topicLabel: t, requests: t }] }, offers: [{ ...seller, id: `o1${t}`, topicLabel: t, takes: t, returns: t, posted: t, expires: t }] };
+  };
+  const adOf = (t) => ({ sponsoredPolicy: `/ads${t}`, sponsored: [{ outsideService: true, label: `Ad${t}`, disclosure: t, link: `https://seller.example/${t}`, sponsor: { domain: t, name: t }, endpoint: { price: t }, sellerProvided: { sellerName: t, name: t, description: t }, whyShown: t }] });
+  const render = (t) => { const page = requestBoardPage("https://agent402.test", feedOf(t), { buy: true, offers: true }); return { page, withAd: withPageAd(page, "board", () => adOf(t)) }; };
+  const shape = (html) => {
+    const doc = new JSDOM(html).window.document, all = [...doc.querySelectorAll("*")];
+    return {
+      tags: all.map((e) => e.tagName).join(" "),
+      scripts: doc.querySelectorAll("script").length,
+      handlers: all.flatMap((e) => [...e.attributes].filter((a) => /^on/i.test(a.name)).map((a) => `${e.tagName}.${a.name}`)),
+      scriptLinks: all.filter((e) => /^\s*javascript:/i.test(e.getAttribute("href") || "") || /^\s*javascript:/i.test(e.getAttribute("src") || "")).length,
+      offSite: all.filter((e) => /^\/\//.test(e.getAttribute("href") || "")).length,
+      text: doc.body.textContent,
+    };
+  };
+  const plain = render("plain"), hostile = render(X);
+  const p = shape(plain.withAd), h = shape(hostile.withAd), hp = shape(hostile.page), pp = shape(plain.page);
+  ok(typeof plain.withAd === "string" && typeof hostile.withAd === "string" && h.text.includes("<script>alert(1)</script>") && h.text.split(X).length - 1 >= 20, "the hostile text is on the page as text, in the requests, the answers, the offers, the most wanted table and the ad");
+  ok(h.tags === p.tags && hp.tags === pp.tags && h.scripts === p.scripts && hp.scripts === pp.scripts, `hostile request, seller and ad text adds no element and no script to the board page (${h.scripts} scripts, as the plain page's ${p.scripts})`);
+  ok(h.handlers.length === 0 && hp.handlers.length === 0 && p.handlers.length === 0 && h.scriptLinks === 0 && h.offSite === 0, `and no event handler, script address or off-site listing link (${h.handlers.join(", ") || "none"})`);
+}
+
 rmSync(DIR, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

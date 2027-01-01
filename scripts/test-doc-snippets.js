@@ -122,6 +122,7 @@ const THIRD_PARTY = {
   "mppx": ["Challenge", "Credential"],
   "express": ["default"],
   "node:crypto": ["createHash", "randomBytes", "createPublicKey", "verify"],
+  "node:fs/promises": ["readFile"],
   "@coinbase/agentkit": ["AgentKit", "CdpEvmWalletProvider", "ViemWalletProvider"],
   "@coinbase/cdp-sdk/x402": ["CdpX402Client"],
   "@coinbase/x402": ["createFacilitatorConfig", "facilitator"],

@@ -28,6 +28,7 @@ import { readFileSync } from "node:fs";
 import { decodeEntities, stripTags } from "./lib/html-text.js";
 import { fileURLToPath } from "node:url";
 import { AGENT402_MCP_VERSION } from "../mcp/output-schemas.js";
+import { configSnippets } from "../mcp/setup.js";
 import { WALLET_SETUP_COMMAND, CLAUDE_CODE_ADD_COMMAND } from "../src/get-a-wallet.js";
 
 let pass = 0, fail = 0;
@@ -71,7 +72,7 @@ ok(WALLET_SETUP_COMMAND === `npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup` 
   // The command a page prints is one the package implements.
   const index = readFileSync(new URL("../mcp/index.js", import.meta.url), "utf8");
   const setup = readFileSync(new URL("../mcp/setup.js", import.meta.url), "utf8");
-  ok(/process\.argv\[2\] === "setup"/.test(index) && /readHiddenLine/.test(setup) && setup.includes("claude mcp add agent402 -s user -- npx -y agent402-mcp@${version}"), "agent402-mcp implements `setup` (hidden prompt) and prints the same keyless install line");
+  ok(/process\.argv\[2\] === "setup"/.test(index) && /readHiddenLine/.test(setup) && configSnippets(AGENT402_MCP_VERSION, { env: {} }).claudeCode === CLAUDE_CODE_ADD_COMMAND, "agent402-mcp implements `setup` (hidden prompt) and prints the same keyless install line");
   const cli = readFileSync(new URL("../openclaw/cli.js", import.meta.url), "utf8");
   ok(/cmd === "setup"/.test(cli) && /generateWallet\(\)/.test(cli) && /mode: 0o600/.test(cli), "agent402-model-provider implements `setup` (a wallet key file, mode 0600)");
 }

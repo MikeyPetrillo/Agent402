@@ -40,8 +40,9 @@ export function capValue(v) {
   if (v == null) return Infinity;
   const t = String(v).trim().toLowerCase();
   if (t === "off" || t === "0") return Infinity;
-  const n = typeof v === "number" ? v : t === "" ? NaN : Number(t);
-  if (!Number.isFinite(n) && n !== Infinity) throw new TypeError(`not a USD amount, 0 or "off": ${String(v).slice(0, 16)}`);
+  // "0x..." is a number to Number(): a key pasted here would be a cap nothing reaches.
+  const n = typeof v === "number" ? v : t === "" || /^[+-]?0[xbo]/.test(t) ? NaN : Number(t);
+  if (!Number.isFinite(n) && n !== Infinity) throw new TypeError('not a USD amount, 0 or "off"');
   if (n < 0) throw new TypeError(`a cap cannot be negative: ${n}`);
   return n === 0 ? Infinity : n;
 }

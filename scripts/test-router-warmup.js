@@ -16,7 +16,10 @@
 //       has answered;
 //   (d) a worker whose warm-up query never answers is replaced;
 //   (e) with no warm-up query (or ROUTER_WARMUP_MS=0) a worker is loaded as
-//       soon as its index is built, as before.
+//       soon as its index is built, as before;
+//   (f) a worker started ahead of the pool (prestartRouterWorkers, before the
+//       server listens) only imports: it is sent nothing and serves nothing
+//       until startRouterPool, which keeps it and starts no second one.
 // Offline: a small fixture, nothing leaves the machine.
 //
 //   node scripts/test-router-warmup.js
@@ -31,7 +34,7 @@ import { waitUntil } from "./lib/wait-until.js";
 const xi = await import("../src/x402-index.js");
 const pool = await import("../src/router-pool.js");
 const { routeQuery, routeQueryAsync, _cacheForTests, _setBazaarQualityForTest, warmRouteIndex, _routeIndexSettledForTest } = xi;
-const { startRouterPool, stopRouterPool, routerPoolStatus, routerPoolLoaded, ROUTER_WARM_QUERY, _routerPoolForTest: hooks } = pool;
+const { startRouterPool, prestartRouterWorkers, stopRouterPool, routerPoolStatus, routerPoolLoaded, ROUTER_WARM_QUERY, _routerPoolForTest: hooks } = pool;
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -122,6 +125,35 @@ const warmArgs = () => ({ query: ROUTER_WARM_QUERY, top: 10, include: "all", ...
   startRouterPool({ warmQuery: () => { asked++; return warmArgs(); } });
   await Promise.race([routerPoolLoaded(), sleep(LOAD_WAIT_MS)]);
   ok(routerPoolStatus().loaded && asked === 0, "ROUTER_WARMUP_MS=0 turns the warm-up off");
+  await stopRouterPool();
+}
+
+// ------------------------------------------------------------- (f) started ahead of the pool
+{
+  hooks.setWarmupMs(15_000);
+  const r0 = routerPoolStatus().restarts;
+  ok(prestartRouterWorkers() === 1 && prestartRouterWorkers() === 0 && hooks.workers().length === 1, "a worker is started ahead of the pool, once");
+  const early = hooks.workers()[0];
+  await waitUntil(() => early.readyEarly === true, { deadlineMs: LOAD_WAIT_MS, stepMs: 20 });
+  const st = routerPoolStatus();
+  ok(early.readyEarly === true && early.state === "starting" && early.seq === 0 && st.enabled === false && st.loaded === false, `it has imported and waits: nothing was sent to it and the pool is not on (state ${early.state}, ${early.seq} messages)`);
+  const a = routeQuery({ query: "json to csv", top: 5, include: "external", ...ctx });
+  const b = await routeQueryAsync({ query: "json to csv", top: 5, include: "external", ...ctx });
+  ok(same(a, b) && early.served === 0, "a query before the pool starts runs on this thread");
+  let asked = 0;
+  startRouterPool({ warmQuery: () => { asked++; return warmArgs(); } });
+  await Promise.race([routerPoolLoaded(), sleep(LOAD_WAIT_MS)]);
+  const after = routerPoolStatus();
+  ok(after.loaded && hooks.workers().length === 1 && hooks.workers()[0] === early && early.state === "loaded" && asked === 1 && after.restarts === r0, `startRouterPool keeps that worker, syncs it and runs its warm-up query: no second worker (${hooks.workers().length} worker, asked ${asked})`);
+  const viaWorker = await routeQueryAsync({ query: "json to csv", top: 5, include: "external", ...ctx });
+  ok(same(viaWorker, a) && early.served === 1, "and it then answers a buyer's query as the main thread does");
+  await stopRouterPool();
+  // One still importing when the pool starts is synced when it reports ready.
+  prestartRouterWorkers();
+  const late = hooks.workers()[0];
+  startRouterPool();
+  await Promise.race([routerPoolLoaded(), sleep(LOAD_WAIT_MS)]);
+  ok(routerPoolStatus().loaded && hooks.workers().length === 1 && hooks.workers()[0] === late, "a worker still importing when the pool starts is the one that loads");
   await stopRouterPool();
 }
 

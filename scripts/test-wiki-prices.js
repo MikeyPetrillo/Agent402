@@ -29,7 +29,15 @@ const ok = (c, m) => { if (c) { pass++; } else { fail++; console.log(`FAIL - ${m
 
 const pricing = await (await fetch(`${TARGET}/api/pricing`)).json();
 const price = new Map();
-for (const e of pricing.endpoints || []) price.set(`${e.method} ${e.path}`, Number(String(e.price).replace("$", "")));
+// A row quoted per request whose list price is a floor no served request pays
+// (tts, tts-hd: the empty text, which is refused) is held to the quote of its
+// smallest real body, the figure /api/pricing publishes beside the floor
+// (fromInputQuoteUsd) and every "from" label prints (src/quoted-from.js).
+for (const e of pricing.endpoints || []) {
+  const list = Number(String(e.price).replace("$", ""));
+  price.set(`${e.method} ${e.path}`, e.quoted === true && Number.isFinite(e.fromInputQuoteUsd) && e.fromInputQuoteUsd > list ? e.fromInputQuoteUsd : list);
+}
+ok(price.get("POST /api/tts") > Number(String((pricing.endpoints || []).find((e) => e.slug === "tts")?.price).replace("$", "")), "control: the tts row is held to its least real quote, above its list floor");
 ok(price.size > 400, `read ${price.size} catalog prices`);
 
 let rows = 0;

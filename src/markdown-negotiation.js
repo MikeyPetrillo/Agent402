@@ -124,5 +124,8 @@ export function sendMarkdown(req, res, md, { negotiated = false, pagePath = null
   if (canonical) res.append("Link", `<${canonical}>; rel="canonical"`);
   res.set("ETag", tag);
   if (status === 200 && String(req.headers["if-none-match"] || "").includes(tag)) return res.status(304).end();
-  return res.status(status).type(MARKDOWN_TYPE).send(status === 200 ? withFrontMatter(md, canonical) : md);
+  // The literal markdown type is set last, right before the body goes out: a markdown copy is never sent as HTML, whatever a caller set on the response earlier.
+  res.status(status);
+  res.set("Content-Type", "text/markdown; charset=utf-8");
+  return res.send(status === 200 ? withFrontMatter(md, canonical) : md);
 }

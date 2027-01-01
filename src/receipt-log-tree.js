@@ -130,23 +130,51 @@ export function homeSlot(key, day, r) {
 // The same hashes for one day and key, made over reused buffers (a build
 // makes a few million): leaf, node, fill and first place, byte for byte what
 // leafHash, nodeHash, fillNode and homeSlot give.
+//
+// A digest is taken as a 32-character one-byte string and written straight to
+// where it goes; no Buffer is made per hash. A Buffer per hash was about four
+// million small ArrayBuffers in a build of 250,000 receipts, and the collector
+// follows each one. Where its helper threads get no core (a busy two-core CI
+// runner; node --single-threaded-gc shows the same on a laptop) that work runs
+// on this thread, in marking steps inside whichever turn is allocating, and no
+// gc entry names a step: 108 to 263 ms of this thread a build, against 11 to
+// 49 ms with strings, and the build itself takes 1.2 s where it took 2.1 s.
+// The runner read 60 to 86 ms for one turn of a build cut into 6 ms slices.
 function dayHasher(day, key) {
   const d = needDay(day);
   need32(key, "a day key");
-  const one = (buf) => { calls++; return hashOnce("sha256", buf, "buffer"); };
+  const one = (buf) => { calls++; return hashOnce("sha256", buf, "latin1"); };
   const leafBuf = Buffer.concat([ZERO, Buffer.from(LEAF_TAG), ZERO, d, Buffer.alloc(32)]);
   const nodeBuf = Buffer.alloc(65); nodeBuf[0] = 1;
   const pad = (x) => { const b = Buffer.alloc(64, x); for (let i = 0; i < 32; i++) b[i] ^= key[i]; return b; };
   const fillIn = Buffer.concat([pad(0x36), FOUR, Buffer.from(FILL_TAG), ZERO, d, Buffer.alloc(5)]);
   const slotIn = Buffer.concat([pad(0x36), FIVE, Buffer.from(SLOT_TAG), ZERO, d, Buffer.alloc(32)]);
   const outer = Buffer.concat([pad(0x5c), Buffer.alloc(32)]);
-  const hmac = (inner) => { calls++; hashOnce("sha256", inner, "buffer").copy(outer, 64); return hashOnce("sha256", outer, "buffer"); };
+  const hmac = (inner) => { calls++; outer.write(hashOnce("sha256", inner, "latin1"), 64, 32, "latin1"); return hashOnce("sha256", outer, "latin1"); };
+  const fillAt = (level, index) => { fillIn[fillIn.length - 5] = level; fillIn.writeUInt32BE(index, fillIn.length - 4); return hmac(fillIn); };
   return {
-    leaf(r) { r.copy(leafBuf, leafBuf.length - 32); return one(leafBuf); },
-    node(l, r) { l.copy(nodeBuf, 1); r.copy(nodeBuf, 33); return one(nodeBuf); },
-    fill(level, index) { fillIn[fillIn.length - 5] = level; fillIn.writeUInt32BE(index, fillIn.length - 4); return hmac(fillIn); },
-    home(r) { r.copy(slotIn, slotIn.length - 32); return hmac(slotIn).readUInt32BE(0) >>> (32 - TREE_DEPTH); },
+    /** The leaf of receipt hash `r`, written to `out` at `at`. */
+    leafTo(r, out, at) { r.copy(leafBuf, leafBuf.length - 32); out.write(one(leafBuf), at, 32, "latin1"); },
+    /** The node over the two hashes held side by side in `src` from `l`, written to `out` at `at`. */
+    pairTo(src, l, out, at) { src.copy(nodeBuf, 1, l, l + 64); out.write(one(nodeBuf), at, 32, "latin1"); },
+    /** The node over the fill at (level, index) on the left and the hash in `src` at `r`. */
+    fillLeftTo(level, index, src, r, out, at) { nodeBuf.write(fillAt(level, index), 1, 32, "latin1"); src.copy(nodeBuf, 33, r, r + 32); out.write(one(nodeBuf), at, 32, "latin1"); },
+    /** The node over the hash in `src` at `l` on the left and the fill at (level, index). */
+    fillRightTo(src, l, level, index, out, at) { src.copy(nodeBuf, 1, l, l + 32); nodeBuf.write(fillAt(level, index), 33, 32, "latin1"); out.write(one(nodeBuf), at, 32, "latin1"); },
+    fill(level, index) { return Buffer.from(fillAt(level, index), "latin1"); },
+    home(r) { r.copy(slotIn, slotIn.length - 32); const s = hmac(slotIn); return (((s.charCodeAt(0) << 24) | (s.charCodeAt(1) << 16) | (s.charCodeAt(2) << 8) | s.charCodeAt(3)) >>> 0) >>> (32 - TREE_DEPTH); },
   };
+}
+
+// Where `r` (a 32-byte buffer) is in `rs`, sorted ascending with no repeat: its index, or -1.
+function indexOfSorted(rs, r) {
+  let lo = 0, hi = rs.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1, c = Buffer.compare(rs[mid], r);
+    if (c === 0) return mid;
+    if (c < 0) lo = mid + 1; else hi = mid - 1;
+  }
+  return -1;
 }
 
 // The build, as steps: it gives control back (`yield`) every few hundred
@@ -176,14 +204,16 @@ function* buildSteps(day, key, receiptHashes) {
     const o = Array.from({ length: n }, (_, i) => i).sort((a, b) => slots[a] - slots[b]);
     for (let i = 0; i < n; i++) order[i] = o[i];
   } else {
-    const who = new Int32Array(SLOTS).fill(-1);
-    for (let i = 0; i < n; i++) { who[slots[i]] = i; if ((i & 16383) === 0) yield; }
-    for (let s = 0, k = 0; s < SLOTS; s++) { if (who[s] >= 0) order[k++] = who[s]; if ((s & 65535) === 0) yield; }
+    // Who holds each place, as index + 1 (0 is nobody): the array comes
+    // zeroed, so nothing fills its 16 MB in one step.
+    const who = new Uint32Array(SLOTS);
+    for (let i = 0; i < n; i++) { who[slots[i]] = i + 1; if ((i & 16383) === 0) yield; }
+    for (let s = 0, k = 0; s < SLOTS; s++) { if (who[s]) order[k++] = who[s] - 1; if ((s & 65535) === 0) yield; }
   }
   let cur = { idx: new Uint32Array(n), h: Buffer.alloc(n * 32) };
   for (let k = 0; k < n; k++) {
     cur.idx[k] = slots[order[k]];
-    hz.leaf(rs[order[k]]).copy(cur.h, k * 32);
+    hz.leafTo(rs[order[k]], cur.h, k * 32);
     if ((k & 255) === 0) yield;
   }
   const levels = [];
@@ -194,22 +224,25 @@ function* buildSteps(day, key, receiptHashes) {
     let u = 0;
     for (let k = 0; k < m; k++) {
       const i = cur.idx[k];
-      const mine = cur.h.subarray(k * 32, k * 32 + 32);
-      let node;
-      if (!(i & 1) && k + 1 < m && cur.idx[k + 1] === i + 1) { node = hz.node(mine, cur.h.subarray(k * 32 + 32, k * 32 + 64)); k++; }
-      else if (i & 1) node = hz.node(hz.fill(l, i - 1), mine);
-      else node = hz.node(mine, hz.fill(l, i + 1));
+      if (!(i & 1) && k + 1 < m && cur.idx[k + 1] === i + 1) { hz.pairTo(cur.h, k * 32, upH, u * 32); k++; }
+      else if (i & 1) hz.fillLeftTo(l, i - 1, cur.h, k * 32, upH, u * 32);
+      else hz.fillRightTo(cur.h, k * 32, l, i + 1, upH, u * 32);
       upIdx[u] = i >>> 1;
-      node.copy(upH, u * 32);
       u++;
       if ((u & 127) === 0) yield;
     }
     cur = { idx: upIdx.subarray(0, u), h: upH.subarray(0, u * 32) };
   }
   const treeRoot = n ? Buffer.from(cur.h.subarray(0, 32)) : hz.fill(TREE_DEPTH, 0);
-  const place = new Map();
-  for (let i = 0; i < n; i++) { place.set(rs[i].toString("hex"), slots[i]); if ((i & 4095) === 0) yield; }
-  return { day, count: n, treeRoot, root: dayRoot(day, treeRoot), levels, receipts: rs, slots, slotOf: (r) => place.get(Buffer.isBuffer(r) ? r.toString("hex") : String(r)) ?? -1 };
+  // A receipt's place is found by its hash's position in the sorted list: no
+  // table of a quarter million hex strings is built (its one growth step could
+  // not be sliced, and the collector marked every string of it).
+  const slotOf = (r) => {
+    const b = Buffer.isBuffer(r) ? r : HEX64_RE.test(String(r)) ? Buffer.from(String(r), "hex") : null;
+    const at = b && b.length === 32 ? indexOfSorted(rs, b) : -1;
+    return at < 0 ? -1 : slots[at];
+  };
+  return { day, count: n, treeRoot, root: dayRoot(day, treeRoot), levels, receipts: rs, slots, slotOf };
 }
 /**
  * Build a day's tree in one go from its receipt hashes (32-byte buffers; any

@@ -465,6 +465,52 @@ try {
     const mct = await mc.text();
     ok(/no direct replacement/.test(mct) && /nothing live ranks DEXes across every chain/.test(mct), `catalog.call states the note (got ${mct.slice(0, 200)})`);
   }
+  {
+    // The page-shaped addresses of a retired tool a search engine still asks
+    // for (read off the crawl logs, 2026-12-31): the page, its markdown copy
+    // and its share card each say "retired", never the guessed-address 404.
+    // With no replacement the page is a 410 that links the tools index; with
+    // one, the page and the card move to the replacement's by one 301.
+    for (const slug of ["defi-tvl", "code-run", "options-ticker", "fc-trending", "defi-protocols"]) {
+      const none = RETIRED_TOOLS[slug] && RETIRED_TOOLS[slug].replacement === null;
+      const page = await fetch(`${base}/tools/${slug}`, { redirect: "manual" });
+      const html = await page.text();
+      const md = await fetch(`${base}/tools/${slug}.md`, { redirect: "manual" });
+      await md.arrayBuffer();
+      const card = await fetch(`${base}/tools/${slug}/card.png`, { redirect: "manual" });
+      const cb = await card.json().catch(() => null);
+      ok(none && page.status === 410 && /<a [^>]*href="\/tools"[^>]*>All tools<\/a>/.test(html) && /noindex/.test(html) && pastSunset(page, RETIRED_TOOLS[slug].retiredAt), `/tools/${slug} is a dated 410 page that links the tools index (got ${page.status})`);
+      ok(md.status === 410 && /^text\/markdown/.test(md.headers.get("content-type") || ""), `/tools/${slug}.md is 410 markdown (got ${md.status})`);
+      ok(card.status === 410 && cb?.error === "gone" && cb.slug === slug && cb.retiredAt === RETIRED_TOOLS[slug].retiredAt && cb.replacement === null && pastSunset(card, RETIRED_TOOLS[slug].retiredAt) && successorOf(card) === null, `/tools/${slug}/card.png is a dated 410 naming the slug (got ${card.status} ${JSON.stringify(cb).slice(0, 100)})`);
+    }
+    const movedPage = await fetch(`${base}/tools/onchain-sql-week`, { redirect: "manual" });
+    await movedPage.arrayBuffer();
+    const movedCard = await fetch(`${base}/tools/onchain-sql-week/card.png`, { redirect: "manual" });
+    await movedCard.arrayBuffer();
+    ok(movedPage.status === 301 && movedPage.headers.get("location") === "/tools/onchain-sql", `a retired tool with a replacement: its page answers 301 to the replacement's (got ${movedPage.status} ${movedPage.headers.get("location")})`);
+    ok(movedCard.status === 301 && movedCard.headers.get("location") === "/tools/onchain-sql/card.png" && successorOf(movedCard) === "http://agent402.test/tools/onchain-sql/card.png", `and its card answers 301 to the replacement's card (got ${movedCard.status} ${movedCard.headers.get("location")})`);
+    const liveCard = await fetch(`${base}/tools/onchain-sql/card.png`, { redirect: "manual" });
+    await liveCard.arrayBuffer();
+    ok(liveCard.status === 200 || liveCard.status === 302, `control: the replacement's card is served (got ${liveCard.status})`);
+    const noCard = await fetch(`${base}/tools/never-a-tool-here/card.png`, { redirect: "manual" });
+    await noCard.arrayBuffer();
+    ok(noCard.status === 404, `control: the card of a slug that was never a tool stays 404 (got ${noCard.status})`);
+    const packPage = await fetch(`${base}/skills/data-convert`, { redirect: "manual" });
+    await packPage.arrayBuffer();
+    ok(packPage.status === 410 || packPage.status === 301, `/skills/data-convert, a retired pack's page, answers its retirement (got ${packPage.status})`);
+    // No sitemap lists the page of a retired tool or pack.
+    const index = await (await fetch(`${base}/sitemapindex.xml`)).text();
+    const children = [...index.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
+    const locs = [];
+    for (const child of ["/sitemap.xml", ...children]) {
+      const xml = await (await fetch(`${base}${child}`)).text();
+      for (const m of xml.matchAll(/<loc>([^<]+)<\/loc>/g)) locs.push(new URL(m[1]).pathname);
+    }
+    const retiredPaths = new Set([...Object.keys(RETIRED_TOOLS).flatMap((slug) => [`/tools/${slug}`, `/tools/${slug}.md`]), ...Object.keys(RETIRED_PACKS).flatMap((slug) => [`/skills/${slug}`, `/tools/skill-${slug}`])]);
+    const listed = locs.filter((p) => retiredPaths.has(p));
+    ok(children.length >= 5 && locs.length > 500 && listed.length === 0, `no sitemap (${children.length} files and /sitemap.xml, ${locs.length} addresses) lists a retired tool or pack page${listed.length ? `: ${listed.slice(0, 5).join(", ")}` : ""}`);
+    ok(locs.includes("/tools/onchain-sql"), "control: the scan reads tool pages (a live tool's page is listed)");
+  }
   const get = await fetch(`${base}/api/coins-list`);
   const gb = await get.json();
   ok(get.status === 410 && gb.error === "gone" && gb.slug === "coins-list", `GET /api/coins-list is 410 gone (got ${get.status} ${JSON.stringify(gb).slice(0, 80)})`);

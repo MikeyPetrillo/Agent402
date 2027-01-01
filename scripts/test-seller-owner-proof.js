@@ -105,13 +105,42 @@ ok(reads.length === 1, `two calls at once with one secret make one read (${reads
   const { MAX_READS_IN_FLIGHT } = await import("../src/seller-owner-proof.js");
   const gates = []; let started = 0; let open = false;
   const slow = createOwnerProof({ readMarker: () => { started++; return open ? Promise.resolve(null) : new Promise((r) => gates.push(r)); }, isIndexed: () => true, now: () => clock });
-  const held = Array.from({ length: MAX_READS_IN_FLIGHT }, (_, i) => slow.verify(`https://s${i}.example`, SECRET_A, { caller: `198.51.${i}.1` }));
+  const held = Array.from({ length: MAX_READS_IN_FLIGHT }, (_, i) => slow.verify(`https://s${i}.example`, SECRET_A, { caller: `198.${i}.0.1` })); // a provider block each (see below)
   const over = await Promise.race([slow.verify("https://over.example", SECRET_A, { caller: "203.0.113.9" }), new Promise((r) => setTimeout(() => r({ ok: false, reason: "queued behind the reads" }), 1000))]);
   ok(over.ok === false && over.reason === "busy" && started === MAX_READS_IN_FLIGHT && slow.reading() === MAX_READS_IN_FLIGHT, `past ${MAX_READS_IN_FLIGHT} reads in flight another seller is answered busy and not read (${over.reason}, ${started} reads)`);
   open = true;
   for (const g of gates) g(null);
   await Promise.all(held);
   ok(slow.reading() === 0 && (await slow.verify("https://over.example", SECRET_A)).reason === "not-served" && started === MAX_READS_IN_FLIGHT + 1, "once the reads end, the next seller is read");
+}
+// One provider-sized block cannot hold the pool: a /48 or a /24 each is cheap
+// to multiply, and eight of them naming sellers whose origins hang held all
+// MAX_READS_IN_FLIGHT slots. The callers of one IPv6 /32 or one IPv4 /16 hold
+// at most MAX_READS_PER_BLOCK together; an owner elsewhere is still read.
+{
+  const { MAX_READS_PER_CALLER, MAX_READS_PER_BLOCK, MAX_READS_IN_FLIGHT } = await import("../src/seller-owner-proof.js");
+  ok(MAX_READS_PER_BLOCK >= MAX_READS_PER_CALLER && MAX_READS_PER_BLOCK <= MAX_READS_IN_FLIGHT / 4, `per-block cap ${MAX_READS_PER_BLOCK} (pool ${MAX_READS_IN_FLIGHT}, per caller ${MAX_READS_PER_CALLER})`);
+  for (const [name, callerOf, owner] of [
+    ["IPv6 /48s of one /32", (i) => `2001:db8:${(i + 1).toString(16)}:1::1`, "2001:db9:1:1::1"],
+    ["IPv4 /24s of one /16", (i) => `198.51.${i}.7`, "198.52.0.7"],
+  ]) {
+    const gates = [], readOf = [], mine = "https://mine.example";
+    let open = false;
+    const pool = createOwnerProof({ readMarker: (k) => { readOf.push(k); return k === mine ? Promise.resolve({ reputationProof: digestOf(SECRET_A) }) : open ? Promise.resolve(null) : new Promise((r) => gates.push(r)); }, isIndexed: () => true, now: () => clock, readTimeoutMs: 60_000 });
+    // Eight networks of the block, two hanging sellers each: all sixteen slots, before.
+    const tries = [];
+    for (let i = 0; i < MAX_READS_IN_FLIGHT / MAX_READS_PER_CALLER; i++) for (let j = 0; j < MAX_READS_PER_CALLER; j++) tries.push(pool.verify(`https://hang-${i}-${j}.example`, SECRET_A, { caller: callerOf(i) }));
+    await new Promise((r) => setTimeout(r, 20));
+    const turnedAway = (await Promise.all(tries.map((t) => Promise.race([t, new Promise((r) => setTimeout(() => r({ reason: "held" }), 30))])))).filter((v) => v.reason === "busy").length;
+    ok(pool.reading() === MAX_READS_PER_BLOCK && readOf.length === MAX_READS_PER_BLOCK && turnedAway === MAX_READS_IN_FLIGHT - MAX_READS_PER_BLOCK, `${name}: ${MAX_READS_PER_BLOCK} of the block's ${MAX_READS_IN_FLIGHT} reads are in flight, the rest answered busy and not read (${pool.reading()}, ${turnedAway})`);
+    const real = await Promise.race([pool.verify(mine, SECRET_A, { caller: owner }), new Promise((r) => setTimeout(() => r({ ok: false, reason: "queued" }), 1000))]);
+    ok(real.ok === true, `${name}: an owner in another block is read and proven meanwhile (${real.reason || "ok"})`);
+    open = true;
+    for (const g of gates) g(null);
+    await Promise.all(tries);
+    const after = await pool.verify("https://later.example", SECRET_A, { caller: callerOf(0) });
+    ok(pool.reading() === 0 && after.reason === "not-served" && readOf.includes("https://later.example"), `${name}: the block's slots are free once its reads end`);
+  }
 }
 // One caller cannot hold the pool: reads it started are capped per caller
 // (its network: an IPv6 address counts by its /48, an IPv4 address by its

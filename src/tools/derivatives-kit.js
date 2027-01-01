@@ -94,6 +94,31 @@ function parseJson(text, label) {
 // (src/tools/hyperliquid-shared.js). Everything else reads straight through.
 function hlInfo(payload) { return hlSharedInfo(payload, hlInfoDirect); }
 
+/** The hours between funding payments on Binance's and Bybit's USDT contract
+ *  for each coin, as Hyperliquid's predictedFundings states them:
+ *  { BTC: { binance: 8, bybit: 8 }, KPEPE: { bybit: 4 } }, coins in capitals.
+ *  A venue with no figure is left out. Kept 30 minutes: a venue changes a
+ *  contract's hours rarely, and announces it. */
+const VENUE_HOURS_TTL_MS = 30 * 60_000;
+export function venueFundingIntervals() {
+  return hlSharedInfo({ type: "predictedFundings" }, async (payload) => {
+    // A refusal here is never the caller's input: this read takes none of it.
+    const rows = await hlInfoDirect(payload).catch((e) => { throw e?.statusCode === 422 ? bad("Hyperliquid refused the read of venue funding intervals - try again later", 502) : e; });
+    const out = Object.create(null);
+    for (const entry of Array.isArray(rows) ? rows : []) {
+      if (!Array.isArray(entry) || typeof entry[0] !== "string" || !Array.isArray(entry[1])) continue;
+      const at = {};
+      for (const [venue, v] of entry[1].filter(Array.isArray)) {
+        const key = venue === "BinPerp" ? "binance" : venue === "BybitPerp" ? "bybit" : null, hours = num(v?.fundingIntervalHours);
+        if (key && hours > 0 && hours <= 24) at[key] = hours;
+      }
+      if (Object.keys(at).length) out[entry[0].toUpperCase()] = at;
+    }
+    if (!Object.keys(out).length) throw bad("Hyperliquid returned no funding intervals - try again later", 502);
+    return out;
+  }, { cacheKey: "venue-funding-hours", ttlMs: VENUE_HOURS_TTL_MS });
+}
+
 async function hlInfoDirect(payload) {
   const { status, text } = await rawFetch(HL_INFO, { method: "POST", body: JSON.stringify(payload), label: "Hyperliquid", step: String(payload?.type || "info") });
   const trimmed = text.trim();
@@ -280,6 +305,19 @@ function pickRow(rows, coin) {
   return rows.find((r) => r.coin === coin) || null;
 }
 
+/** When a venue next pays funding: the time the feed states while it is still
+ *  ahead. Once it has just passed (the feed can carry the last payment's time
+ *  for a while), it is moved on by the venue's own interval. With no interval
+ *  stated, or a time more than one interval old, it is null, never a guess. */
+export function nextFundingAt(stated, intervalHours, now = Date.now()) {
+  const at = Number(stated);
+  if (!stated || !Number.isFinite(at) || at <= 0) return null;
+  const step = intervalHours > 0 ? intervalHours * 3_600_000 : null;
+  if (at <= now && (step == null || now - at > step)) return null;
+  const next = at > now ? at : at + (Math.floor((now - at) / step) + 1) * step;
+  return next <= 8.64e15 ? new Date(next).toISOString() : null;
+}
+
 const fundingView = (hourly) => ({
   hourly: hourly == null ? null : round(hourly, 8),
   per8h: hourly == null ? null : round(hourly * 8, 8),
@@ -437,7 +475,7 @@ const DERIVATIVES_TOOLS_RAW = [
     category: "crypto",
     price: "$0.001",
     description:
-      "Current funding rate for one perpetual (hourly, per 8h and annualized) plus the last N hourly funding prints with premium, and window statistics (average, min, max, share of positive hours). limit = hours of history (default 24, max 500). Hyperliquid public data, no key.",
+      "Current funding rate for one perpetual (hourly, per 8h and annualized) plus the last N settled hourly rates with premium, and window statistics (average, min, max, share of positive hours). limit = hours of history (default 24, max 500). Hyperliquid public data, no key.",
     tags: ["crypto", "derivatives", "perpetuals", "funding", "funding-history", "hyperliquid"],
     discovery: {
       bodyType: "json",
@@ -509,7 +547,7 @@ const DERIVATIVES_TOOLS_RAW = [
     category: "crypto",
     price: "$0.001",
     description:
-      "Rank perpetuals by funding rate: the N most positive (longs pay shorts) and N most negative (shorts pay longs) markets with hourly, 8h and annualized rates, open interest and 24h volume. minVolumeUsd filters out illiquid markets (default $1M). The carry and basis-trade screen in one call. Hyperliquid public data.",
+      "Rank perpetuals by current funding rate: the N most positive (longs pay shorts) and N most negative (shorts pay longs) markets with hourly, 8h and annualized rates, open interest and 24h volume. minVolumeUsd filters out illiquid markets (default $1M). The carry and basis-trade screen in one call. Hyperliquid public data.",
     tags: ["crypto", "derivatives", "perpetuals", "funding", "screener", "carry"],
     discovery: {
       bodyType: "json",
@@ -753,7 +791,7 @@ const DERIVATIVES_TOOLS_RAW = [
     category: "crypto",
     price: "$0.002",
     description:
-      "Basis view for one perpetual: mark, oracle and mid price, mark-vs-oracle premium in percent and bps, the impact premium the venue uses for funding, the current hourly funding, and the predicted next funding rate per venue (rate, interval, next funding time, 8h-normalized and annualized) as published by Hyperliquid's predictedFundings feed. No key.",
+      "Basis view for one perpetual: mark, oracle and mid price, mark-vs-oracle premium in percent and bps, the impact premium the venue uses for funding, `funding` as Hyperliquid's current hourly rate (not the last settled one), and the predicted next rate per venue (rate, interval, next funding time, 8h-normalized and annualized) from Hyperliquid's predictedFundings feed. A next funding time that has just passed is moved on by the venue's interval. No key.",
     tags: ["crypto", "derivatives", "perpetuals", "basis", "premium", "predicted-funding", "hyperliquid"],
     discovery: {
       bodyType: "json",
@@ -787,13 +825,14 @@ const DERIVATIVES_TOOLS_RAW = [
       const entry = (Array.isArray(predicted) ? predicted : []).find((e) => Array.isArray(e) && e[0] === coin);
       const venues = (entry && Array.isArray(entry[1]) ? entry[1] : []).map(([venue, v]) => {
         const rate = num(v?.fundingRate);
-        const hours = num(v?.fundingIntervalHours) || 8;
-        const hourly = rate == null ? null : rate / hours;
+        // No interval stated, no conversion: never read as 8 hours.
+        const hours = num(v?.fundingIntervalHours) > 0 ? num(v.fundingIntervalHours) : null;
+        const hourly = rate == null || hours == null ? null : rate / hours;
         return {
           venue: String(venue),
           fundingRate: rate,
           fundingIntervalHours: hours,
-          nextFundingTime: v?.nextFundingTime ? new Date(Number(v.nextFundingTime)).toISOString() : null,
+          nextFundingTime: nextFundingAt(v?.nextFundingTime, hours),
           per8h: hourly == null ? null : round(hourly * 8, 8),
           aprPct: hourly == null ? null : round(hourly * HOURS_PER_YEAR * 100, 4),
         };

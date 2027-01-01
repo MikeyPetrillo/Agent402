@@ -10,6 +10,8 @@ Works with the GAME framework (`@virtuals-protocol/game` 0.1.14). Agent402 is no
 
 > **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://x402.org) and MPP.
 
+> **Breaking in 0.4.0:** the failure code `[WALLET_REQUIRED]` is now `[PAYMENT_SETUP_REQUIRED]`. See [When a call fails](#when-a-call-fails).
+
 ## Install
 
 ```bash
@@ -192,7 +194,7 @@ with a flag, pass the key there too, or no key is used and a warning says so.
 
 ## When a call fails
 
-A failed function returns the GAME `Failed` status with a sentence the planner can act on, and from this release the sentence names the code `agent402-client` gives the failure, for example `Agent402 extract failed [BAD_INPUT]: ...`. An empty wallet reads "was not paid for: the paying wallet does not hold enough" and tells the planner not to retry until it is funded. The codes are the client's: `INSUFFICIENT_FUNDS`, `WALLET_REQUIRED`, `BAD_INPUT`, `UNKNOWN_TOOL`, `SPENDING_LIMIT`, `SERVER_ERROR` and the others its README lists. The error classes (`Agent402Error`, `InsufficientFundsError` and the rest) are re-exported for code that calls `client` directly.
+A failed function returns the GAME `Failed` status with a sentence the planner can act on, and the sentence names the code `agent402-client` gives the failure, for example `Agent402 extract failed [BAD_INPUT]: ...`. An empty wallet reads "was not paid for: the paying wallet does not hold enough" and tells the planner not to retry until it is funded. The codes are the client's: `INSUFFICIENT_FUNDS`, `PAYMENT_SETUP_REQUIRED`, `BAD_INPUT`, `UNKNOWN_TOOL`, `SPENDING_LIMIT`, `SERVER_ERROR` and the others its README lists. The code is `PAYMENT_SETUP_REQUIRED` when a tool needs a way to pay. A credits key, bought by card, pays for most paid tools. A few take only a wallet. **Breaking in 0.4.0:** the failure sentence read `[WALLET_REQUIRED]` and now reads `[PAYMENT_SETUP_REQUIRED]`, so code that looks for the old string in it stops matching. This version needs `agent402-client` 1.0.0 or later, and earlier versions of this package keep the earlier client and the earlier code. The error classes (`Agent402Error`, `InsufficientFundsError` and the rest) are re-exported for code that calls `client` directly. There `e.code` changed the same way: code that compares `e.code` with the string `"WALLET_REQUIRED"`, or uses that string as a `switch` case, stops matching: compare with `"PAYMENT_SETUP_REQUIRED"`. Code that checks `instanceof WalletRequiredError`, `e.name` or `ERROR_CODES.WalletRequiredError` keeps working. The old string is on the error as `e.legacyCode`.
 
 ## Verified against the real SDK
 

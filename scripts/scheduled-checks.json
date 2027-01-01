@@ -18,6 +18,7 @@
     { "file": "corpus-nightly.yml", "spends": true, "windowHours": 30, "inputs": {} },
     { "file": "dataset-health.yml", "windowHours": 30, "inputs": {} },
     { "file": "date-rot.yml", "windowHours": 192, "inputs": {} },
+    { "file": "disk-snapshots.yml", "restarts": true, "windowHours": 30, "inputs": {} },
     { "file": "deploy-status-probe.yml", "windowHours": 30, "inputs": { "scheduled": "true" } },
     { "file": "doc-links.yml", "windowHours": 192, "inputs": {} },
     { "file": "guarded-repository.yml", "windowHours": 120, "inputs": {} },

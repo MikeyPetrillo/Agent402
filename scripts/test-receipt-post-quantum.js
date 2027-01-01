@@ -134,6 +134,8 @@ const rec = (over = {}) => R.buildReceiptRecord({ method: "POST", path: "/api/ha
   const none = run();
   await ok(none.status !== 0 && /usage/.test(none.stderr) && !existsSync(out), "no output path: refused, nothing written");
   await ok(run(out, "--kid", "bad kid!").status !== 0, "a key id the loader would refuse: refused");
+  const typed = "a7c3".repeat(16), wrongly = [[`--${typed}`], [`--key=${typed}`], [out, `--0x${typed}`], [out, typed]].map((a) => run(...a));
+  await ok(wrongly.every((w) => w.status === 2 && !(w.stdout + w.stderr).includes("a7c3")) && /unknown option --key\n/.test(wrongly[1].stderr) && !existsSync(out), "a key typed as an option is refused and not printed; a plain option name is");
   const r = run(out, "--kid", "pq9-test");
   const pem = readFileSync(out, "utf8"), value = readFileSync(`${out}.b64`, "utf8").trim(), pubDoc = JSON.parse(readFileSync(`${out}.pub.json`, "utf8"));
   const printed = r.stdout + r.stderr;

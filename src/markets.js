@@ -8,6 +8,7 @@
 // with one call, not a catalog.
 import { focusPage, focusTools, priceSpan } from "./focus-page.js";
 import { esc } from "./ledger-chrome.js";
+import { bundledDocsShown } from "./operator-identity.js";
 import { mppOffered } from "./site-org.js";
 import { payLine, payLineHtml } from "./positioning.js";
 import { COINGECKO_API_URL } from "./data-attribution.js";
@@ -64,5 +65,7 @@ export function marketsPage(baseUrl, catalog, { mpp = mppOffered() } = {}) {
     ],
     groups: GROUPS, first: MARKETS_HERO_SLUG,
     more: ["/tools/category/crypto", "Every crypto tool"],
+    // The guide's own title (src/guides.js), only where the bundled guides are served.
+    guide: bundledDocsShown() ? ["/guides/crypto-price-api-for-ai-agents", "Crypto price API for AI agents, pay per request"] : null,
   });
 }

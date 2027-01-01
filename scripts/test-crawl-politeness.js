@@ -79,7 +79,7 @@ ok(ordered.join() === all.filter((o) => ordered.includes(o)).join(), "input orde
 const server = serverSource();
 const m = /REG_GLOBAL_MAX = Math\.max\(30, Number\(process\.env\.INDEX_REGISTER_GLOBAL_MAX \|\| (\d+)\)\)/.exec(server);
 ok(!!m && Number(m[1]) >= 200, `the global register cap is a backstop, not a queue (${m ? m[1] : "not found"}/hour)`);
-ok(/5 submissions per hour per IP/.test(server), "per-IP fairness is still enforced - that is what stops one actor");
+ok((await import("../src/registration-limits.js")).registrationLimitError((await import("../src/seller-validate-path.js")).REGISTER_PER_HOUR).includes("5 submissions per hour per IP") && /perIpMax: REGISTER_PER_HOUR/.test(server), "per-IP fairness is still enforced - that is what stops one actor");
 ok(/GLOBAL cap hit/.test(server), "tripping the global cap is logged - it refused three sellers silently for a week");
 ok(!/regGlobal\.length >= 30\b/.test(server), "the old hardcoded 30/hour global cap is gone");
 

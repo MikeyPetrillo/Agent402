@@ -169,16 +169,18 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
    *  never for one asked for since. */
   const editList = async (add, remove) => {
     if (!pendingDoc) return true;
+    let dropped = 0; // of the write that took: the store runs this again when another writer came first
     const r = await pendingDoc.update((b) => {
+      dropped = 0;
       const keys = { ...entriesOf(b) }, now = Date.now();
       for (const [k, until] of remove) if (!(Number(keys[k]) > until)) delete keys[k];
       for (const [k, until] of add) keys[k] = until;
       for (const [k, until] of Object.entries(keys)) if (!(Number(until) > now)) delete keys[k];
       const order = Object.entries(keys).sort((x, y) => x[1] - y[1]);
-      while (order.length > pendingMax) { delete keys[order.shift()[0]]; counts.droppedForRoom++; }
+      while (order.length > pendingMax) { delete keys[order.shift()[0]]; dropped++; }
       return { keys };
     }, { fallback: { keys: {} } }).catch((e) => ({ ok: false, error: String(e?.message || e) }));
-    if (r?.ok) listed = new Map(Object.entries(entriesOf(r.body)).map(([k, v]) => [k, Number(v)]));
+    if (r?.ok) { listed = new Map(Object.entries(entriesOf(r.body)).map(([k, v]) => [k, Number(v)])); counts.droppedForRoom += dropped; }
     return r?.ok === true;
   };
   const notePending = (key) => { if (!pendingSince.has(key)) pendingSince.set(key, Date.now()); };
@@ -278,26 +280,32 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
     }, releaseRetryMs);
     retryTimer.unref?.();
   };
+  /** get, and whether its null can be taken at its word: `{ body, failed }`. `failed` is true when nothing was found
+   *  and Redis could not be asked (on cooldown, an error, a timeout), so the key may hold something all the same. */
+  const read = async (key) => {
+    let failed = false;
+    if (firstPoll) await firstPoll;
+    // While a removal waits, only an answer kept since is one: Redis may hold it
+    // from another process, which has not taken the line off the list yet.
+    const until = isPending(key) ? pendingClear.get(key) ?? listed.get(key) : null;
+    const c = await client();
+    if (c) {
+      try {
+        const held = readKept(await op(c.get(PREFIX + "b:" + key)));
+        if (held && (until === null || newerThan(held, until))) return { body: held.body, failed };
+        // A miss in Redis is not a miss: an answer stored while Redis was on
+        // cooldown lives in the local store, and must still replay.
+      } catch { failed = true; /* fall through to local */ }
+    } else failed = reached || Boolean(String(process.env.REDIS_URL || "").trim());
+    if (until !== null && !pendingClear.has(key) && !keptSince(key, until)) return { body: null, failed };
+    const here = await local.get(key);
+    return { body: here, failed: failed && (here === null || here === undefined) };
+  };
   return {
     kind: "shared",
     local,
-    async get(key) {
-      if (firstPoll) await firstPoll;
-      // While a removal waits, only an answer kept since is one: Redis may hold it
-      // from another process, which has not taken the line off the list yet.
-      const until = isPending(key) ? pendingClear.get(key) ?? listed.get(key) : null;
-      const c = await client();
-      if (c) {
-        try {
-          const held = readKept(await op(c.get(PREFIX + "b:" + key)));
-          if (held && (until === null || newerThan(held, until))) return held.body;
-          // A miss in Redis is not a miss: an answer stored while Redis was on
-          // cooldown lives in the local store, and must still replay.
-        } catch { /* fall through to local */ }
-      }
-      if (until !== null && !pendingClear.has(key) && !keptSince(key, until)) return null;
-      return local.get(key);
-    },
+    async get(key) { return (await read(key)).body; },
+    read,
     /** `body` null removes what the key holds; that answers false when Redis
      *  did not take the removal (an earlier answer may still be there for
      *  another process to read), and it is then sent again (pendingClear).

@@ -82,6 +82,10 @@ await import("./test-lazy-imports.js");
 await import("./test-spend-race.js");
 // 0-pay) pay.fetch pays outside x402 sellers under their own caps (./test-pay-any.js).
 await import("./test-pay-any.js");
+// 0-balance) a 402 offering several networks is paid on one where the wallet holds the coin (./test-pay-balance.js).
+await import("./test-pay-balance.js");
+// 0-plain) an empty wallet, a misspelled network, an unusable record address and an error page are said in words (./test-plain-answers.js).
+await import("./test-plain-answers.js");
 // 0-upto) the x402 upto scheme: signed for the ceiling, caps held against it,
 // booked at the ceiling (the own host: its signed receipt); an unsignable scheme said in words (./test-upto.js).
 await import("./test-upto.js");
@@ -1945,7 +1949,7 @@ globalThis.fetch = async (input, init) => {
           const before = seen.signed;
           const r = await pay(c, "big");
           if (!r.isError || seen.signed !== before || !/AGENT402_MAX_PER_CALL \$5/.test(text(r))) fail(`AGENT402_MAX_PER_CALL=${JSON.stringify(v)} keeps the $5 ceiling: ${text(r).slice(0, 300)}`);
-          const warnings = err.split("\n").filter((l) => /AGENT402_MAX_PER_CALL=.* is not a USD amount, 0 or "off"; keeping the default \(\$5 per call\)/.test(l));
+          const warnings = err.split("\n").filter((l) => /AGENT402_MAX_PER_CALL is not a USD amount, 0 or "off"; keeping the default \(\$5 per call\)/.test(l));
           if (warnings.length !== 1) fail(`AGENT402_MAX_PER_CALL=${JSON.stringify(v)} is named once on stderr: ${err.slice(0, 400)}`);
         } finally { await c.close().catch(() => {}); }
       }

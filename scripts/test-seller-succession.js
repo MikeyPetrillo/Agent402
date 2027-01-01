@@ -117,6 +117,17 @@ const NEW = `https://api.seller-${TAG}.com`;
   eq(sellerRegistrationFirstSeen(`https://nothing-${TAG}.example`), null, "an origin that never registered reads null");
 }
 
+// --- the words sellers read name the file and the fields this code reads ----
+{
+  const { SUCCESSION_PATH } = await import("../src/x402-index.js");
+  const { MOVE_FILE_PATH, MOVE_PROOF_HTML, MOVE_RESULT_HTML } = await import("../src/seller-status-words.js");
+  eq(MOVE_FILE_PATH, SUCCESSION_PATH, "the move words name the path the crawler reads");
+  ok(MOVE_PROOF_HTML.includes(`{"succeeds":"https://YOUR-OLD-HOST"}`) && MOVE_PROOF_HTML.includes(`{"succeededBy":"https://YOUR-NEW-HOST"}`), "with the field each host's file holds");
+  ok(/Only the date you were first listed carries over\./.test(MOVE_RESULT_HTML), "and that only the first-listed date carries over");
+  const { sellPage } = await import("../src/sell.js");
+  ok(sellPage("https://agent402.tools").includes(`${MOVE_PROOF_HTML} ${MOVE_RESULT_HTML}`), "/sell carries them under Move hosts");
+}
+
 // --- the predecessor is never removed from the table ------------------------
 {
   const rows = getSellerRegistrations();

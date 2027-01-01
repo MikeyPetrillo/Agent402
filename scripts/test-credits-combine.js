@@ -22,6 +22,8 @@ looseCreditsChecks();
 const { createCredits, hashKey, CREDIT_PACKS } = await import("../src/credits.js");
 const { createCreditsAccount, mountCreditsAccount, accountSecretFrom, buildCombinedEmail, ACCOUNT_COOKIE, NEW_KEY_FRESH_SIGN_IN_MS } = await import("../src/credits-account.js");
 const { creditsAccountPage } = await import("../src/credits-account-page.js");
+const { walletFinalStays, keyRefundAnswer } = await import("../src/credits-sales.js");
+const { buildKeyOnPageEmail } = await import("../src/credits-key-notice.js");
 const { createJsonDocument } = await import("../src/json-document.js");
 const { createLimiter } = await import("../src/rate-limit.js");
 const { createIdempotency } = await import("../src/idempotency.js");
@@ -115,6 +117,10 @@ for (const [step, moved] of [["marked", false], ["moved", true], ["kept", true]]
   await spend(A.key, 1);
   const r = await cr.requestRefundFor(A.keyId, email);
   const mail0 = buildCombinedEmail({ keepId: "a", moveId: "b", movedUsd: 15, balanceUsd: 35, finalUsd: 15, accountUrl: "u" }).text;
+  const mailHeld = buildCombinedEmail({ keepId: "a", moveId: "b", movedUsd: 0.999, balanceUsd: 1.996, accountUrl: "u" }).text;
+  ok(/\(\$0\.99\) was combined/.test(mailHeld) && /now holds \$1\.99\./.test(mailHeld) && !/\$2\.00|\$1\.00/.test(mailHeld) && /now holds \$4\.35\./.test(buildCombinedEmail({ keepId: "a", moveId: "b", movedUsd: 0.29, balanceUsd: 4.35, accountUrl: "u" }).text), "the email never states more than a balance holds: $1.996 reads $1.99, and $4.35 stays $4.35");
+  const mailFinal = buildCombinedEmail({ keepId: "a", moveId: "b", movedUsd: 1, balanceUsd: 1.996, finalUsd: 1.996, accountUrl: "u" }).text;
+  ok(/now holds \$1\.99\./.test(mailFinal) && /\$1\.99 of the balance was bought from a wallet/.test(mailFinal) && !/\$2\.00/.test(mailFinal), "the part bought from a wallet is rounded down too: $1.996 of a $1.996 balance reads $1.99, never $2.00 of $1.99");
   ok(plan.finalUsd === 15 && /\$15\.00 of the balance was bought from a wallet: that part is final/.test(mail0) && !/from a wallet/.test(buildCombinedEmail({ keepId: "a", moveId: "b", movedUsd: 15, balanceUsd: 35, accountUrl: "u" }).text), "the plan and the email say what of it is final, only when some is");
   ok(r.finalUsd === 15 && S.charges[A.pi].amount_refunded === 1900 && file(A.key).balanceMicro === 15_000_000, `credit a wallet paid for stays final at its own unspent $15; the card gets its $19 (${r.finalUsd}, ${S.charges[A.pi].amount_refunded})`);
   const booked = [], T = make({ onDebit: (d) => booked.push(d) });
@@ -205,6 +211,19 @@ const post = async (body, { sid, headers = { "sec-fetch-site": "same-origin" } }
   ok(rv.status === 409 && rvj.error.includes(A.keyId) && web.balance(A.key).disabled === false, `revoking the combined id answers 409 and names the kept balance ("${rvj.error}")`);
   ok(late.status === 402 && bare.status === 402 && lj.reason === "combined" && lj.combinedInto === A.keyId && lj.charged === false && lj.error.includes(A.keyId) && /combined/.test(lj.error) && runs === 1, `a new call with the old key says why it stopped ("${lj.error}")`);
   ok((await call(A.key)).status === 200, "the kept key pays");
+}
+
+// ---- what the answer says a balance holds: cut to cents, as the email says it ----
+{
+  const email = "cents@example.com", A = await buyHere(email), B = await buyHere(email), sid = await signIn(email);
+  for (const [k, micro] of [[A.key, 997_000], [B.key, 999_000]]) writeFileSync(join(DIR, `k_${hashKey(k)}.json`), JSON.stringify({ ...file(k), balanceMicro: micro }));
+  const from = mails.length, pair = { keep: A.keyId, move: B.keyId };
+  const plan = (await post(pair, { sid })).j, did = (await post({ ...pair, confirm: true }, { sid })).j;
+  await waitUntil(() => mails.length > from);
+  ok(plan.balanceUsd === 1.996 && plan.message === "$0.99 will move, and the balance you keep will hold $1.99.", `the plan never states more than a balance holds ("${plan.message || plan.error}")`);
+  ok(did.balanceUsd === 1.996 && /^\$0\.99 moved\. The balance you kept holds \$1\.99, /.test(did.message) && /\(\$0\.99\) was combined/.test(mails[from]?.text) && /now holds \$1\.99\./.test(mails[from]?.text), `the answer and the email state the same figures ("${did.message || did.error}")`);
+  const stays = [walletFinalStays(1.996), keyRefundAnswer({ status: "wallet_final", keyId: "k", finalUsd: 1.996 }).body.message, buildKeyOnPageEmail({ keyId: "k", balanceUsd: 1.996, baseUrl: "u" }).text];
+  ok(stays.every((t) => t.includes("$1.99") && !t.includes("$2.00")) && walletFinalStays(4.35).startsWith("$4.35 "), "so do the part that stays after a refund and the email on how to get a key");
 }
 
 // ---- the page's own form ---------------------------------------------------------------

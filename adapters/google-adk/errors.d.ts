@@ -2,9 +2,14 @@
 // packages (the file agent402-client ships). Identical in every adapter that
 // carries its own copy of errors.js.
 
+/** The `code` of a paid call made with no way to pay set up. */
+export const PAYMENT_SETUP_REQUIRED: "PAYMENT_SETUP_REQUIRED";
+/** The older name of the same constant: it equals PAYMENT_SETUP_REQUIRED. */
+export const WALLET_REQUIRED: "PAYMENT_SETUP_REQUIRED";
+
 /** The `code` of each named error, by class name. */
 export const ERROR_CODES: Readonly<{
-  WalletRequiredError: "WALLET_REQUIRED";
+  WalletRequiredError: "PAYMENT_SETUP_REQUIRED";
   SpendingLimitError: "SPENDING_LIMIT";
   PaymentRedirectError: "PAYMENT_REDIRECT";
   ResponseTooLargeError: "RESPONSE_TOO_LARGE";
@@ -51,11 +56,16 @@ declare class Agent402ErrorBase extends Error {
 export class WalletRequiredError extends Agent402ErrorBase {
   constructor(slug: string, message?: string, fields?: { body?: unknown });
   name: "WalletRequiredError";
-  code: "WALLET_REQUIRED";
+  code: "PAYMENT_SETUP_REQUIRED";
+  /** The code versions before this one used. */
+  legacyCode: "WALLET_REQUIRED";
   slug: string;
   status: 402;
   paid: false;
 }
+/** `WalletRequiredError` under a name that says nothing of a wallet: the same class, so `instanceof` holds for both. `e.name` stays "WalletRequiredError". */
+export const PaymentSetupRequiredError: typeof WalletRequiredError;
+export type PaymentSetupRequiredError = WalletRequiredError;
 /** A paid call would break a spending cap, or cannot be held to one. */
 export class SpendingLimitError extends Agent402ErrorBase {
   constructor(message: string, details?: Record<string, unknown>);
@@ -78,7 +88,9 @@ export class SpendingLimitError extends Agent402ErrorBase {
 }
 /** No tool has this slug in the catalog that was read. Nothing was sent. */
 export class UnknownToolError extends Agent402ErrorBase {
-  constructor(slug: string, message?: string);
+  constructor(slug: string, message?: string, options?: { findTool?: string });
+  /** The search tool the model was given, when there is one: nextStep points to it. */
+  findTool?: string;
   code: "UNKNOWN_TOOL";
   slug: string;
   status: 404;

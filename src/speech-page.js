@@ -13,6 +13,7 @@ import { siteOrgLd, mppOffered } from "./site-org.js";
 import { payLineHtml } from "./positioning.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+import { fromPriceLabel } from "./quoted-from.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { TTS_TOOLS, TTS_TIERS, VOICES, FORMATS, LITE_FORMATS, ELEVENLABS_VOICE_MAP, ELEVENLABS_VOICES, TTS_BACKUP_MODELS, TTS_DEADLINE_MS } from "./tools/tts-kit.js";
 import { STT_TOOLS, STT_TIERS, DIARIZE_MODEL, MAX_AUDIO_BYTES } from "./tools/stt-kit.js";
@@ -60,8 +61,10 @@ export function speechPage(baseUrl, catalog = null) {
   const formatsOf = (slug) => [...(TTS_TIERS[slug].provider === "openrouter" ? LITE_FORMATS : FORMATS)];
   const ttsTable = table(["route", "price", "model", "max chars", "formats", "voices"], ttsRows.map(({ def, live, tier }) => row([
     tdMono(routeLink(live)),
-    // A tier quoted per request shows its floor; its formula is in the prose below.
-    tdPrice(typeof live.quote === "function" ? `from ${live.price}` : live.price),
+    // A tier quoted per request shows the least a served request pays (its
+    // list price is the empty text's floor, which is refused: src/quoted-from.js);
+    // its formula is in the prose below.
+    tdPrice(typeof live.quote === "function" ? `from ${fromPriceLabel(live)}` : live.price),
     tdMono(esc(tier.model.split("/").pop())),
     td(fmtInt(tier.maxChars), `${mono}font-size:var(--fs-sm);color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap;`),
     td(`<span class="ml-codelist">${formatsOf(def.slug).map((f) => `<code style="${mono}font-size:var(--fs-sm);color:var(--ink);">${esc(f)}</code>`).join(" ")}</span>`),
@@ -162,6 +165,11 @@ ${section("tts", `
   ${p(`Send ${code("text")}, an optional ${code("voice")} and an optional ${code("format")}; the answer is JSON with the audio base64-encoded and the model, voice and format that actually spoke. The three tiers differ in model, price and cap, not in interface, so a buyer moves between them by changing the path.${quotedTts.length ? ` ${listAnd(quotedTts.map((r) => code(r.def.route.split(" ")[1])))} ${quotedTts.length > 1 ? "are" : "is"} priced per request from the length of the text: ${quotedTts.map((r) => `${code(r.def.route.split(" ")[1])} costs ${esc(r.live.quoteFormula)}`).join("; ")}.` : ""}`)}
   ${ttsTable}
   ${h3("Example call")}
+  ${creditsSalesEnabled() ? pre(`${ttsDef ? ttsDef.route : "POST /api/tts"}, paid by card with a credits key`, `curl -X POST ${baseUrl}${ttsDef ? ttsDef.route.split(" ")[1] : "/api/tts"} \\
+  -H 'Content-Type: application/json' \\
+  -H "Authorization: Bearer a402_YOUR_KEY" \\
+  -d '${ttsInput || '{"text":"Hello from Agent402!","voice":"alloy","format":"mp3"}'}' \\
+  | jq -r .audio | base64 -d > hello.mp3`) : ""}
   ${pre(`${ttsDef ? ttsDef.route : "POST /api/tts"}, paid over x402`, `# the first request answers 402 with the price; a paying client retries it
 curl -X POST ${baseUrl}${ttsDef ? ttsDef.route.split(" ")[1] : "/api/tts"} \\
   -H 'Content-Type: application/json' \\

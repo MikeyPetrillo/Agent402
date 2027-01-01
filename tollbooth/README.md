@@ -4,8 +4,8 @@ Part of [Agent402](https://agent402.tools), open source and self-hostable. Your 
 
 ![A paid call on Agent402: the request, the 402 with its price, the signature, the settlement, the answer and the signed receipt](https://raw.githubusercontent.com/MikeyPetrillo/Agent402/main/docs/media/agent402-call.gif)
 
-**Pay-per-crawl for any site or API, open source and self-hosted. People browse free. AI crawlers
-get a `402 Payment Required` and pay per request**, in USDC over the [x402 protocol](https://x402.org)
+**Pay-per-crawl for any site or API, open source and self-hosted. By default, people browse free. AI crawlers,
+and clients that name no user agent, get a `402 Payment Required` and pay per request**, in USDC over the [x402 protocol](https://x402.org)
 or over [MPP](https://mpp.dev), or with a proof-of-work puzzle that costs them CPU and no money. The
 money goes to your own wallet. No signup, no platform in between, MIT-licensed. It is the sell side
 of [Agentic Finance](https://agent402.tools/agentic-finance): agents pay, sites get paid, per request.

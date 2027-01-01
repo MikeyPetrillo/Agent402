@@ -57,7 +57,7 @@ export function connectorPayShort(opts) {
   const w = connectorWires(opts);
   return w.names.length
     ? `Paid tools are payable in the call over ${w.phrase} (how: /agents.md)`
-    : "This instance runs in free mode: its connector takes no payment";
+    : "This instance runs in free mode: no HTTP route asks for payment, and its connector runs the free tools and refuses a paid one";
 }
 
 /** How a wallet-only tool is paid on the connector, in full. `code` wraps a

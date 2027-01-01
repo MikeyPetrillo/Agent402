@@ -18,17 +18,27 @@ export function receiptRequestDigest(method, pathWithQuery, body) {
   return h.digest("hex");
 }
 
+// The keys as a list, from any of the shapes a caller holds them in: the
+// `keys` array of the published key document, that document itself, or the
+// pin file agent402-receipt-verify writes (both carry the array as `keys`).
+// Anything else is null: no keys given.
+const keysOf = (keys) => (Array.isArray(keys) ? keys : keys && typeof keys === "object" && Array.isArray(keys.keys) ? keys.keys : null);
+
 /**
  * @param {string} receipt  the Agent402-Receipt header value
  * @param {object} [opts]
- * @param {Array}  [opts.keys]      the `keys` of the published key document
+ * @param {Array|object} [opts.keys]  the `keys` of the published key document, or the document or pin file that holds them
  * @param {string} [opts.baseUrl]   fetch the key document from here when `keys` is absent
  * @param {Function} [opts.fetchImpl]
  * @param {string|Uint8Array} [opts.body]  the answer bytes, checked against responseSha256
  * @param {{method:string,path:string,body?:any}} [opts.request]  checked against requestSha256
  * @returns {Promise<{valid:boolean, reason:string|null, kid?:string, record?:object}>}
  */
-export async function verifyReceipt(receipt, { keys = null, baseUrl = "https://agent402.tools", fetchImpl = globalThis.fetch, body, request } = {}) {
+export async function verifyReceipt(receipt, opts = {}) {
+  // null in place of the options is read as none given.
+  let { keys = null, baseUrl = "https://agent402.tools", fetchImpl = globalThis.fetch, body, request } = opts ?? {};
+  // Keys given in a shape that holds none are no keys at all, never a reason to fetch.
+  keys = keys == null ? null : keysOf(keys) || [];
   const no = (reason, extra = {}) => ({ valid: false, reason, ...extra });
   if (typeof receipt !== "string") return no("not_a_receipt");
   // One receipt, one text: each part must be exactly what encoding its bytes
@@ -43,7 +53,7 @@ export async function verifyReceipt(receipt, { keys = null, baseUrl = "https://a
     while (base.endsWith("/")) base = base.slice(0, -1);
     const r = await fetchImpl(`${base}${RECEIPT_KEYS_PATH}`);
     if (!r.ok) return no("keys_unavailable", { kid: head.kid, record });
-    keys = (await r.json())?.keys || [];
+    keys = keysOf((await r.json())?.keys) || [];
   }
   const key = keys.find((k) => k && k.kid === head.kid && (k.crv == null || k.crv === "Ed25519") && typeof k.x === "string");
   if (!key) return no("unknown_kid", { kid: head.kid, record });
@@ -60,6 +70,25 @@ export async function verifyReceipt(receipt, { keys = null, baseUrl = "https://a
   return { valid: true, reason: null, kid: head.kid, record };
 }
 
+// One sentence per reason verifyReceiptInclusion answers: the sentences of the
+// agent402-receipt-verify package, with "keys given" where that package says "pinned keys".
+const INCLUSION_DETAILS = Object.freeze({
+  keys_required: "No usable keys were given. Pass the keys you saved from /.well-known/agent402-receipt-key.json; this check never fetches them.",
+  not_a_receipt: "The value is not a receipt string of a usable length.",
+  not_a_compact_jws: "The value is not a compact JWS as issued: three base64url parts joined by dots, with no padding, no spaces and nothing changed in how it is written.",
+  unreadable: "The header or the payload does not decode as JSON.",
+  unexpected_header: "The protected header is not an Agent402 receipt header (alg EdDSA, typ agent402-receipt+jws, a kid).",
+  unknown_kid: "The receipt names a key id the keys given do not hold.",
+  bad_signature: "The signature does not verify under the pinned key the receipt names.",
+  key_not_valid_at_issue: "The key was not valid at the time the receipt says it was issued.",
+  response_mismatch: "The answer given does not match the answer digest the receipt signs.",
+  request_mismatch: "The request given does not match the request digest the receipt signs.",
+  proof_unreadable: "The proof is not a receipt log proof: it needs a day, an index and 22 sibling hashes.",
+  root_missing: "No root was given. Read the day's root from the repository entry or the chain and pass it in.",
+  root_mismatch: "The proof does not lead from this receipt to the root given.",
+  day_before_issue: "The proof is for a day before the receipt was issued.",
+});
+
 /**
  * Check a receipt and its place in the server's daily receipt log with no
  * request to the server, on any day after you saved the proof: the signature
@@ -73,16 +102,19 @@ export async function verifyReceipt(receipt, { keys = null, baseUrl = "https://a
  * || day || the last hash).
  * @param {string} receipt
  * @param {object} opts
- * @param {Array}  opts.keys    the `keys` of the key document you saved
+ * @param {Array|object} opts.keys  the `keys` of the key document you saved, or the document or pin file that holds them
  * @param {{v:number,day:string,index:number,siblings:string[]}} opts.proof  the `proof` of POST /api/receipt-log/proof
  * @param {string} opts.root    the day's root, 64 hex characters
- * @returns {Promise<{valid:boolean, reason:string|null, kid?:string, record?:object, day?:string, root?:string}>}
+ * @returns {Promise<{valid:boolean, reason:string|null, detail:string|null, kid?:string, record?:object, day?:string, root?:string}>}
  */
-export async function verifyReceiptInclusion(receipt, { keys, proof, root, body, request } = {}) {
-  if (!Array.isArray(keys) || !keys.length) return { valid: false, reason: "keys_required" };
+export async function verifyReceiptInclusion(receipt, opts = {}) {
+  const { proof, root, body, request } = opts ?? {};
+  const keys = keysOf(opts?.keys);
+  const detailOf = (reason) => INCLUSION_DETAILS[reason] ?? null;
+  if (!keys || !keys.length) return { valid: false, reason: "keys_required", detail: detailOf("keys_required") };
   const v = await verifyReceipt(receipt, { keys, body, request });
-  if (!v.valid) return v;
-  const no = (reason) => ({ valid: false, reason, kid: v.kid, record: v.record });
+  if (!v.valid) return { ...v, detail: detailOf(v.reason) };
+  const no = (reason) => ({ valid: false, reason, detail: detailOf(reason), kid: v.kid, record: v.record });
   const hex = /^[0-9a-f]{64}$/, DEPTH = 22;
   const dayOk = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(Date.parse(`${d}T00:00:00.000Z`) || 0).toISOString().slice(0, 10) === d;
   if (!proof || typeof proof !== "object" || proof.v !== 1 || !dayOk(proof.day) || !Number.isSafeInteger(proof.index) || proof.index < 0 || proof.index >= 2 ** DEPTH
@@ -98,7 +130,7 @@ export async function verifyReceiptInclusion(receipt, { keys, proof, root, body,
   }
   if (sha(Buffer.from([3]), "agent402-receipt-log/v1/day", zero, day, hash).toString("hex") !== want) return no("root_mismatch");
   if (proof.day < new Date(Date.parse(v.record.iat)).toISOString().slice(0, 10)) return no("day_before_issue");
-  return { valid: true, reason: null, kid: v.kid, record: v.record, day: proof.day, root: want };
+  return { valid: true, reason: null, detail: null, kid: v.kid, record: v.record, day: proof.day, root: want };
 }
 
 /** The tag of the server-sent comment line that carries a streamed answer's
@@ -131,7 +163,7 @@ export function splitStreamedReceipt(streamed) {
 export async function verifyStreamedReceipt(streamed, opts = {}) {
   const { body, receipt } = splitStreamedReceipt(streamed);
   if (!receipt) return { valid: false, reason: "no_stream_receipt" };
-  return verifyReceipt(receipt, { ...opts, body });
+  return verifyReceipt(receipt, { ...(opts ?? {}), body });
 }
 
 // verifyOffer(): check a signed offer (a 402 body's `signedOffer`: a compact
@@ -210,7 +242,8 @@ const offerResourceOf = (pr) => (typeof pr?.resource === "string" ? pr.resource 
  * @param {number} [opts.now]  ms; [opts.clockSkewSeconds] default 30
  * @returns {Promise<{valid:boolean, reason:string|null, kid?:string, record?:object, checks?:object}>}
  */
-export async function verifyOffer(offer, { keys = null, baseUrl = "https://agent402.tools", fetchImpl = globalThis.fetch, method, resource, accept, paymentRequired, now = Date.now(), clockSkewSeconds = 30 } = {}) {
+export async function verifyOffer(offer, opts = {}) {
+  let { keys = null, baseUrl = "https://agent402.tools", fetchImpl = globalThis.fetch, method, resource, accept, paymentRequired, now = Date.now(), clockSkewSeconds = 30 } = opts ?? {};
   const no = (reason, extra = {}) => ({ valid: false, reason, ...extra });
   if (typeof offer !== "string" || !offer || offer.length > OFFER_MAX_CHARS) return no("not_an_offer");
   const parts = offer.trim().split(".");

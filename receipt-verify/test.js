@@ -236,5 +236,156 @@ ok(code === 0 && /check <receipt>/.test(lines.join("")), "--help prints the usag
   ok(slowest < 50, `readRootFromRepository: 100,000 slashes in entriesUrl, at the end or before another character, cost under 50 ms (${slowest.toFixed(1)} ms)`);
   ok(await urlFor(12) === "12/2026/2026-11-21.json" && await urlFor(null) === "null/2026/2026-11-21.json", "readRootFromRepository: an entriesUrl that is not text is read as its text, as before");
 }
+// First-use findings: a command's own --help, a named file in a parse error, and a junk --rpc.
+{
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(`${tmpdir()}/a402-rv-first-`);
+  const run = async (args, fetchImpl = () => { throw new Error("network"); }) => { const o = [], e = []; let c, thrown = null; try { c = await cli(args, { stdout: { write: (t) => o.push(t) }, stderr: { write: (t) => e.push(t) }, fetchImpl }); } catch (x) { thrown = String(x?.message || x); } return { c, out: o.join(""), err: e.join(""), thrown }; };
+  for (const cmd of ["pin", "check", "check-report", "check-offer", "check-inclusion", "read-root"]) {
+    const h = await run([cmd, "--help"]), want = cmd.startsWith("check") ? 2 : 0;
+    ok(h.c === want && h.out.startsWith("Usage:") && h.out.includes(`agent402-receipt-verify ${cmd}`) && h.err === "" && h.thrown === null, `${cmd} --help prints the usage and exits ${want}, with no request`);
+  }
+  ok((await run(["check", "-h"])).c === 2 && (await run(["pin", "-h"])).c === 0 && (await run(["no-such-command"])).c === 2 && (await run(["check"])).c === 2, "-h works after a command too, and is never a pass where a receipt goes; an unknown command and a missing receipt are still usage errors");
+  for (const [cmd, line] of [["check-report", "check-report needs a file."], ["check-offer", "check-offer needs an offer."]]) {
+    const r = await run([cmd]);
+    ok(r.c === 2 && r.out === "" && r.err.startsWith(`${line}\nUsage:`), `${cmd} with nothing to check names what is missing, before the usage text (${r.err.split("\n")[0]})`);
+  }
+  writeFileSync(`${dir}/k.json`, JSON.stringify(pin));
+  writeFileSync(`${dir}/bad.json`, "{ not json");
+  const bad = await run(["check-inclusion", good, "--proof", `${dir}/bad.json`, "--root", "ab".repeat(32), "--keys", `${dir}/k.json`]);
+  ok(bad.thrown !== null && bad.thrown.startsWith(`${dir}/bad.json: `), "a proof file that is not JSON fails with the file's name in front");
+  const gone = await run(["check-inclusion", good, "--proof", `${dir}/none.json`, "--root", "ab".repeat(32), "--keys", `${dir}/k.json`]);
+  ok(gone.thrown !== null && gone.thrown.includes(`${dir}/none.json`) && !gone.thrown.startsWith(`${dir}/none.json: `), "a missing proof file's error names the file once");
+  const badEntry = await run(["check-inclusion", good, "--proof", `${dir}/k.json`, "--entry", `${dir}/bad.json`, "--keys", `${dir}/k.json`]);
+  const badReport = await run(["check-report", `${dir}/bad.json`, "--keys", `${dir}/k.json`]);
+  ok(badEntry.thrown?.startsWith(`${dir}/bad.json: `) && badReport.thrown?.startsWith(`${dir}/bad.json: `), "so do an entry file and a report file that are not JSON");
+  // Nothing a script passes in place of a receipt, and no option left without its value, is a pass.
+  {
+    const K = ["--keys", `${dir}/k.json`], D = "ab".repeat(32);
+    writeFileSync(`${dir}/answer.json`, answer);
+    writeFileSync(`${dir}/other.json`, `${answer} `);
+    writeFileSync(`${dir}/noentry.json`, "{}");
+    const fine = await run(["check", good, "--body", `${dir}/answer.json`, ...K]), wrong = await run(["check", good, "--body", `${dir}/other.json`, ...K]);
+    ok(fine.c === 0 && wrong.c === 1, "control: the answer's own file passes and another one does not");
+    const passes = [];
+    for (const text of ["--help", "-h", "--version", "-v", "--json", "", " ", "--keys", "--body"]) for (const cmd of ["check", "check-report", "check-offer", "check-inclusion"]) for (const more of [[], K, ["--body", `${dir}/answer.json`, ...K]]) {
+      const r = await run([cmd, text, ...more]);
+      if (r.c === 0) passes.push(`${cmd} ${JSON.stringify(text)} ${more.length}`);
+    }
+    ok(passes.length === 0, `no help, version or option text in place of a receipt exits 0 (${passes.join(", ") || "none"})`);
+    const named = async (args, line) => { const r = await run(args); return r.c === 2 && r.out === "" && r.thrown === null && r.err.split("\n")[0] === line ? null : `${args.filter((a) => a !== good).join(" ")} -> ${r.c} ${r.err.split("\n")[0]}`; };
+    const missed = [];
+    const needValue = { check: ["--body", "--body-sha256", "--keys"], "check-offer": ["--method", "--resource", "--keys"], "check-report": ["--keys"], "check-inclusion": ["--root", "--commitment", "--entry", "--proof", "--keys"], "read-root": ["--day", "--rpc", "--tx", "--from", "--entries-url"], pin: ["--keys-url", "--out"] };
+    for (const [cmd, flags] of Object.entries(needValue)) for (const f of flags) {
+      const own = cmd === "pin" || cmd === "read-root" ? [] : [good];
+      for (const tail of [[f], [f, ""], [f, " "], [f, "--other"]]) missed.push(await named([cmd, ...own, ...tail], `${f} needs a value.`));
+    }
+    missed.push(await named(["check", good, ...K, "--body", ""], "--body needs a value."), await named(["check", good, "--body", ...K], "--body needs a value."));
+    missed.push(await named(["check-inclusion", good, "--proof", `${dir}/k.json`, "--commitment", `agent402-receipt-log:v1:2026-11-21:${D}`, "--root", "", ...K], "--root needs a value."));
+    missed.push(await named(["check", good, ...K, `--body=${dir}/other.json`], `--body is written without "=": its value goes after a space.`), await named(["check", good, ...K, "--bodysha256", D], "check has no such option (not shown). Did you mean --body-sha256?"));
+    missed.push(await named(["check", good, ...K, "--body", `${dir}/answer.json`, "--body", `${dir}/other.json`], "--body is given twice."));
+    missed.push(await named(["check-inclusion", good, ...K, "--proof", `${dir}/k.json`, "--commitment", "x", "--entry", `${dir}/noentry.json`], "give --commitment or --entry, not both."));
+    ok(missed.filter(Boolean).length === 0, `an option with no value, an empty one, an unknown one or one given twice exits 2 and is named (${missed.filter(Boolean).slice(0, 3).join("; ") || "none missed"})`);
+    // An option typed with one dash or another dash, and an argument too many, never leave a check out quietly.
+    {
+      const { DEFAULT_KEYS_URL } = await import("./index.js");
+      const wrongFile = `${dir}/other.json`, left = [], tooMany = "one argument too many was given (not shown).";
+      const takes = { check: ["--body", "--body-sha256"] };
+      const line = (cmd, dash) => {
+        const own = (takes[cmd] || []).find((o) => o.replace(/-/g, "") === dash.replace(/[^a-z0-9]/g, ""));
+        return `${dash === "-body" ? `${cmd} has no option -body.` : `${cmd} has no such option (not shown).`}${own ? ` Did you mean ${own}?` : ""}`;
+      };
+      const base = { pin: [], check: [good, ...K], "check-report": [wrongFile, ...K], "check-offer": ["offer", ...K], "check-inclusion": [good, "--proof", `${dir}/k.json`, "--root", D, ...K], "read-root": ["--day", "2026-11-21"] };
+      for (const [cmd, args] of Object.entries(base)) for (const dash of ["-body", "-body-sha256", "-", "\u2014body", "\u2013body", "\u2212body", "\uff0d\uff0dbody"]) left.push(await named([cmd, ...args, dash, wrongFile], line(cmd, dash)), await named([cmd, dash, wrongFile, ...args], line(cmd, dash)));
+      for (const cmd of ["check", "check-offer", "check-inclusion"]) for (const extra of [wrongFile, good, D]) left.push(await named([cmd, ...base[cmd], extra], `${cmd} takes one ${cmd === "check-offer" ? "offer" : "receipt"}, and ${tooMany}`));
+      for (const cmd of ["pin", "read-root"]) left.push(await named([cmd, ...base[cmd], DEFAULT_KEYS_URL], `${cmd} takes options only, and ${tooMany}`));
+      left.push(await named(["check", good, ...K, "--body", "-body-sha256"], "--body needs a value."), await named(["check", good, ...K, ""], "check takes one receipt, and an empty argument is one argument too many."), await named(["-check", good], "there is no command -check."));
+      ok(left.filter(Boolean).length === 0, `on every command an argument that starts with any dash and is no option, and one argument too many, exit 2 and are named (${left.filter(Boolean).slice(0, 3).join("; ") || "none missed"})`);
+      // A key typed in the wrong place is never printed; a mistyped option of letters and hyphens is, up to 40 characters.
+      const key = "a7c3".repeat(16), forty = `--${"b".repeat(38)}`, shown = [];
+      for (const typed of [key, `0x${key}`, `-${key}`, `--${key}`, `--key=${key}`]) for (const args of [[typed], ...Object.entries(base).map(([cmd, a]) => [cmd, ...a, typed])]) {
+        const r = await run(args);
+        if (r.c !== 2 && !(args[0] === "check-report" && !typed.startsWith("-"))) shown.push(`${args[0].slice(0, 15)} exit ${r.c}`);
+        if (r.c === 2 && `${r.out}${r.err}${r.thrown || ""}`.includes("a7c3")) shown.push(args[0].slice(0, 15));
+      }
+      ok(shown.length === 0, `a key typed as a command, an option or one argument too many is not printed (${shown.slice(0, 3).join("; ") || "none printed"})`);
+      const names = [await named(["check", good, ...K, "--boddy", wrongFile], "check has no option --boddy."), await named(["check", good, ...K, forty], `check has no option ${forty}.`), await named(["check", good, ...K, `${forty}b`], "check has no such option (not shown).")];
+      ok(!names.some(Boolean), `a mistyped option of letters and hyphens is named, up to 40 characters (${names.filter(Boolean).join("; ") || "as written"})`);
+      const two = await run(["check-report", `${dir}/k.json`, `${dir}/k.json`, ...K]);
+      ok(two.c === 1 && two.err === "", "control: check-report still takes several files");
+    }
+    const both = await run(["check", good, ...K, "--body", `${dir}/answer.json`, "--body-sha256", D]);
+    ok(both.c === 1 && /response_mismatch/.test(both.out), "a body and a digest given together are both checked");
+  }
+  // The library functions: an empty value is a value, never a check left out.
+  {
+    const why = (o) => verifyReceipt(good, { keys: pin, ...o }).reason;
+    ok(why({ body: "" }) === "response_mismatch" && why({ bodySha256: "" }) === "response_mismatch" && why({ body: answer, bodySha256: "" }) === "response_mismatch" && why({ body: answer, bodySha256: "ab".repeat(32) }) === "response_mismatch", "verifyReceipt: an empty body or digest is checked, and both are when both are given");
+    ok(["", 0, false, [], "POST /api/hash", {}].every((request) => why({ request }) === "request_mismatch"), "verifyReceipt: a request that is empty or not an object is a mismatch, not a check left out");
+    ok(why({ body: undefined, bodySha256: null, request: null }) === null, "control: null and undefined mean not given");
+  }
+  // No pin file yet: the error gives the command that makes it.
+  {
+    const at = `${dir}/none.json`, said = async (...args) => (await run([...args, "--keys", at])).thrown;
+    const want = `there is no pinned key file ${at}. Pin the keys first: agent402-receipt-verify pin --out ${at}`;
+    ok(await said("check", good) === want && await said("check-report", `${dir}/k.json`) === want && await said("check-inclusion", good, "--proof", `${dir}/k.json`, "--root", "ab".repeat(32)) === want, "a check with no pin file says to run pin first, for that file");
+    ok(await said("check-offer", "offer") === `there is no pinned key file ${at}. Pin the keys first: agent402-receipt-verify pin --keys-url ${DEFAULT_OFFER_KEYS_URL} --out ${at}`, "check-offer with no pin file names the offer keys' own pin command");
+    const from = process.cwd(); process.chdir(dir);
+    const plain = (await run(["check", good])).thrown; process.chdir(from);
+    ok(plain === "there is no pinned key file agent402-receipt-keys.json. Pin the keys first: agent402-receipt-verify pin", "with no --keys it is the plain pin command");
+    ok(/not a pinned key file/.test((await run(["check", good, "--keys", `${dir}/answer.json`])).thrown), "control: a file that is there and is no pin keeps its own error");
+  }
+  // A receipt's iat is a date string. Anything else is named as that, not as a key out of its window.
+  {
+    const why = (iat) => verifyReceipt(mint(CUR, "cur", record(iat)), { keys: pin }).reason;
+    ok([1795132800, 1795132800000, "1795132800", "soon", null, undefined, {}, true].every((iat) => why(iat) === "iat_not_a_date"), "a receipt whose iat is a number or no date is iat_not_a_date");
+    ok(why("2026-10-01T00:00:00.000Z") === "key_not_valid_at_issue" && why("2026-11-20T00:00:00.000Z") === null, "control: a date outside the key's window is still key_not_valid_at_issue, and one inside passes");
+  }
+  // A file that is no report: the reason and nothing about a wallet or a period it does not have.
+  {
+    writeFileSync(`${dir}/notreport.json`, JSON.stringify({ hello: 1 }));
+    const r = await run(["check-report", `${dir}/notreport.json`, "--keys", `${dir}/k.json`]);
+    ok(r.c === 1 && r.out === `NOT VALID: this is not a report.\n  not_a_report (page 1): ${REPORT_REASONS.not_a_report}\n`, "check-report on a file that is not a report prints only that");
+  }
+  {
+    const r = await run(["bogus"]);
+    ok(r.c === 2 && r.err.startsWith("there is no such command (not shown).\nUsage:"), "an unknown command gets one line before the usage");
+  }
+  // The sample passes with its own key and answer, and with no other key.
+  {
+    const { readFileSync } = await import("node:fs");
+    const at = (f) => new URL(`./sample/${f}`, import.meta.url).pathname;
+    const sample = readFileSync(at("receipt.txt"), "utf8").trim(), keys = JSON.parse(readFileSync(at("sample-keys.json"), "utf8"));
+    const r = await run(["check", sample, "--keys", at("sample-keys.json"), "--body", at("answer.json")]);
+    ok(r.c === 0 && JSON.parse(r.out).valid === true, "the sample receipt checks out with the README's command");
+    ok(verifyReceipt(sample, { keys: pin }).reason === "unknown_kid" && verifyReceipt(good, { keys }).reason === "unknown_kid", "another pin refuses the sample, and the sample's key checks nothing but the sample");
+    ok(keys.keys.length === 1 && keys.keys[0].kid === "sample-not-agent402" && /^https:\/\/sample\.invalid$/.test(JSON.parse(Buffer.from(sample.split(".")[1], "base64url")).iss) && !/"d"|PRIVATE/.test(readFileSync(at("sample-keys.json"), "utf8")), "the sample names itself as one and carries no private key");
+  }
+  let asked = 0;
+  const junk = await run(["read-root", "--day", "2026-11-21", "--rpc", "not-a-url"], () => { asked++; return { status: 404, ok: false }; });
+  ok(junk.thrown === "give the address of a JSON-RPC node (rpcUrl)" && asked === 0, "read-root refuses a junk --rpc before it reads anything, also for a day with no chain record");
+  const { readRoot } = await import("./index.js");
+  const entry = { day: "2026-11-21", root: "ab".repeat(32), commitment: `agent402-receipt-log:v1:2026-11-21:${"ab".repeat(32)}` };
+  const fine = await readRoot({ day: "2026-11-21", fetchImpl: async (u) => (String(u).endsWith(".chain.json") ? { status: 404, ok: false } : { status: 200, ok: true, json: async () => entry }) }).catch((x) => String(x?.message || x));
+  ok(fine?.root === entry.root && fine.chainNote === "this day has no chain record", "read-root with no --rpc reads the repository entry as before");
+  // A missing value is named in one line before the usage text.
+  const first = (r) => r.err.split("\n")[0];
+  const usageNext = (r) => r.c === 2 && r.out === "" && r.thrown === null && r.err.split("\n")[1] === "Usage:";
+  const noReceipt = await run(["check"]), noProof = await run(["check-inclusion", good, "--root", "ab".repeat(32)]), noIncReceipt = await run(["check-inclusion", "--proof", `${dir}/k.json`]), noDay = await run(["read-root", "--rpc", "https://node.example"]);
+  ok(first(noReceipt) === "check needs a receipt." && usageNext(noReceipt), "check with no receipt says so before the usage");
+  ok(first(noProof) === "check-inclusion needs --proof <file>." && usageNext(noProof), "check-inclusion with no --proof says so before the usage");
+  ok(first(noIncReceipt) === "check-inclusion needs a receipt." && usageNext(noIncReceipt), "check-inclusion with no receipt says so before the usage");
+  ok(first(noDay) === "read-root needs --day <YYYY-MM-DD>, or --rpc, --tx and --from." && usageNext(noDay), "read-root with neither a day nor a transaction says so before the usage");
+  const both = await run(["check-inclusion"]);
+  ok(both.c === 2 && both.err.startsWith("check-inclusion needs --proof <file>.\ncheck-inclusion needs a receipt.\nUsage:"), "check-inclusion with neither names both, one line each");
+  // read-root: a day with no entry gets the sentence that fits how long ago it was.
+  const now = Date.parse("2026-12-30T10:00:00Z");
+  const said = (day) => readRoot({ day, now, fetchImpl: async () => ({ status: 404, ok: false }) }).then(() => null, (x) => String(x?.message || x));
+  ok(await said("2026-12-30") === "that day has not ended yet, so it has no root" && await said("2027-01-02") === "that day has not ended yet, so it has no root", "read-root: today (UTC) or a later day has not ended, so it has no root");
+  ok(await said("2025-11-24") === "the repository has no entry for that day; the log may not have been running then" && await said("2020-01-01") === "the repository has no entry for that day; the log may not have been running then", "read-root: a day more than 400 days back may be from before the log ran");
+  ok(await said("2026-12-29") === "the repository has no entry for that day yet (the daily job can be late)" && await said("2025-11-25") === "the repository has no entry for that day yet (the daily job can be late)", "read-root: a closed day within 400 days keeps the sentence it had");
+  rmSync(dir, { recursive: true, force: true });
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

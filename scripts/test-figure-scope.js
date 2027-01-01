@@ -28,6 +28,7 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { indexSource, serverSource } from "./lib/server-source.js";
+import { routeQuery } from "../src/x402-index.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -305,8 +306,27 @@ const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), "a402-scope-")); dirs.
     "sellersMatched counts sellers that MATCHED, never the origins present in this page");
   ok(!/sellersMatched: sellersSeen\.size/.test(ret),
     "...and is not the page-local count wearing the new name");
-  ok(/partialFields\(scored\.length, results\.length\)/.test(ret),
-    "matched is fed from the scored set, not from the rows returned");
+  ok(/partialFields\(ranked\.length, results\.length\)/.test(ret),
+    "matched is fed from the ranked set, not from the rows returned");
+  // The ranked set is the scored set: every place it is set only reorders it,
+  // but for the one that answers a task no row scored on with a single row.
+  const sets = src.slice(src.indexOf("let ranked = scored"), src.indexOf("query: q, include: inc, count: results.length"))
+    .split("\n").map((l) => l.trim()).filter((l) => /(?:^|[^\w.])ranked = /.test(l));
+  const at = (re) => sets.filter((l) => re.test(l)).length;
+  ok(sets.length === 5 && at(/^let ranked = scored, gapNamed = 0;$/) === 1 && at(/^if \(gapNamed\) ranked = named\.concat\(rest\);$/) === 1
+    && at(/^ranked = \[\.\.\.outside, row, \.\.\.above\.filter\(\(r\) => r\[1\]\.seller === LOCAL_SELLER\), \.\.\.ranked\.slice\(i \+ 1\)\];$/) === 1
+    && at(/^ranked = ranked\.slice\(0, first\)\.concat\(theirs, \[ranked\[at\]\], ours, ranked\.slice\(at \+ 1\)\);$/) === 1
+    && at(/^ranked = \[\[0, t, /) === 1,
+    `...which is the scored set reordered, or one named row when nothing scored (${sets.length} places set it)`);
+  {
+    // The counts of that one answer agree with each other, and it says why.
+    const cat = Object.fromEntries(["alpha", "beta"].map((slug) => [`GET /api/${slug}`, { route: `GET /api/${slug}`, slug, name: slug, description: `${slug} tool`, category: "data", tags: [], price: "$0.001", discovery: { input: {} } }]));
+    const ask = (query, searchLead) => routeQuery({ query, top: 5, include: "local", baseUrl: "https://a.example", catalog: cat, prices: {}, network: "base", toolCount: 2, walletName: "w", searchLead });
+    const r = ask("zqxv", { slug: "beta", near: ["beta"] }), none = ask("zqxv", null), worded = ask("alpha", { slug: "beta", near: ["beta"] });
+    ok(r.count === 1 && r.matched === 1 && r.returned === 1 && r.sellers === 1 && r.sellersMatched === 1 && r.complete === true && r.truncated === false && r.results[0].score === 0 && /matches the words of this task.*scored 0$/.test(r.matchNote || ""),
+      `a row found without a word is counted everywhere and explained (${JSON.stringify([r.count, r.matched, r.returned, r.sellersMatched])})`);
+    ok(none.count === 0 && none.matched === 0 && !("matchNote" in none) && worded.matched === 1 && worded.results[0].slug === "alpha" && !("matchNote" in worded), "CONTROL an empty answer and a matched one carry no such note");
+  }
   ok(/count: results\.length, sellers: sellersSeen\.size/.test(ret),
     "`count` and `sellers` keep their exact existing meaning - a live field rename is a second, worse break");
   const decl = src.slice(src.indexOf("const diversityCapped"), src.indexOf("const diversityCapped") + 200);

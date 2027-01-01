@@ -18,6 +18,7 @@
 //   node scripts/test-receipt-log-hardening.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { gapMeter, oursMs, timeOurs } from "./lib/ours-clock.js";
+import { markInPauses } from "./lib/collector-pauses.js";
 import { serverSource } from "./lib/server-source.js";
 import { urlMatches } from "./lib/url-host.js";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, cpSync, rmSync } from "node:fs";
@@ -250,6 +251,24 @@ const sealed2 = await log.buildDay(P2, { now: at("2026-08-04") });
   ok(!/count/i.test(JSON.stringify(page.HASHING_RULES)) && !/\bcount\b/i.test(page.howToCheck({ baseUrl: "https://seller.example" }).join(" ")), "the published hashing rules and checking steps need no count");
 }
 
+// ---------------------------------------------------------------- the page draws only real days with 64 hex roots
+{
+  const good = { day: "2026-08-02", root: "ab".repeat(32), published: [{ kind: "repository", branch: "receipt-log-data", path: "receipt-log/2026/2026-08-02.json" }] };
+  const hostile = [
+    { ...good, day: '<script>alert(1)</script>' },
+    { ...good, day: "2026-02-30" },
+    { ...good, day: "2026-08-03", root: '"><img src=x onerror=alert(1)>' },
+    { ...good, day: "2026-08-04", root: "ab".repeat(31) },
+    { ...good, day: "2026-08-05", root: `${"ab".repeat(32)}<b>` },
+    { ...good, day: "2026-08-06", root: 7 },
+    null,
+  ];
+  const html = page.receiptLogPage({ baseUrl: "https://seller.example", days: [...hostile, good] });
+  const drawn = html.split("<tbody>")[1].split("</tbody>")[0].split("<tr>").length - 1;
+  ok(drawn === 1 && html.includes(good.root) && !html.includes("alert(1)") && !html.includes("onerror") && !html.includes("2026-02-30") && !["2026-08-03", "2026-08-04", "2026-08-05", "2026-08-06"].some((d) => html.includes(`<td>${d}</td>`)), "the page drops a row whose day is not a real UTC day or whose root is not 64 hex characters");
+  ok(page.isShownDay(good) && hostile.every((d) => !page.isShownDay(d)) && page.receiptLogPage({ baseUrl: "https://seller.example", days: hostile }).includes("No day is closed yet.") && !page.receiptLogPage({ baseUrl: "https://seller.example", days: hostile }).includes("<tbody>"), "a list of only bad rows reads as no closed day");
+}
+
 // ---------------------------------------------------------------- a large day
 {
   const BIG = "2026-09-01", N = 250_000;
@@ -300,6 +319,11 @@ const sealed2 = await log.buildDay(P2, { now: at("2026-08-04") });
         seed(day, sortedHexes) { need(day).leaves = sortedHexes; },
       };
     };
+    // From here every collection marks inside a reported pause (scripts/lib/collector-pauses.js), set before the
+    // heap the builds are measured over is made: the marking steps a collection otherwise runs inside whichever
+    // turn allocates are named by no gc entry, and on a shared CI runner, whose cores the markers' helper threads
+    // wait for, they read as 60 to 86 ms of the build's own time. The meter below subtracts reported pauses only.
+    markInPauses();
     const leaves = Array.from({ length: N }, (_, i) => hex(sha(`big-${i}`))).sort();
     const metered = async (mem, day, list) => {
       mem.seed(day, list);
@@ -313,28 +337,27 @@ const sealed2 = await log.buildDay(P2, { now: at("2026-08-04") });
     };
     // A timed build is taken up to three times, each on a fresh store, and stops at the first whose longest wait is under
     // the bound. A hold that is in the code is there in all three; one turn a busy runner stretched is not.
-    // The bound is 50 ms on a machine that builds this day in two seconds or less, and a fortieth of the build's own
-    // time on a slower one (a shared CI runner takes about five seconds and read 60 to 86 ms in every build): a turn
-    // is judged against the work it is a slice of, so a slow machine is not read as a hold and a build that is not
-    // sliced at all (one turn, the whole of its time) fails on any machine.
-    const boundFor = (took) => Math.max(50, took / 40);
-    const under = (r) => r.worst < boundFor(r.took);
+    // The bound is 50 ms on every machine, whatever the build's own time: a slice is 6 ms of work and the step that
+    // ends it (src/receipt-log-tree.js buildTreeSliced), so a machine several times slower than a laptop is still
+    // well inside it, and the control's hold (HOLD_MS) is over it on any machine.
+    const BOUND_MS = 50, HOLD_MS = 80;
+    const under = (r) => r.worst < BOUND_MS;
     const bestOfThree = async (build) => {
       const runs = [];
       for (let k = 0; k < 3; k++) { runs.push(await build()); if (under(runs[runs.length - 1])) break; }
-      return { runs, best: runs.reduce((x, y) => (y.worst / boundFor(y.took) < x.worst / boundFor(x.took) ? y : x)), readings: runs.map((r) => `${r.worst.toFixed(1)} ms of ${Math.round(r.took)} ms, bound ${boundFor(r.took).toFixed(0)} ms`).join("; ") };
+      return { runs, best: runs.reduce((x, y) => (y.worst < x.worst ? y : x)), readings: runs.map((r) => `${r.worst.toFixed(1)} ms of ${Math.round(r.took)} ms`).join("; ") };
     };
     // The file store's own key for the day, so the root is the one it sealed.
     const key = await store.dayKey(BIG);
     const built = await bestOfThree(() => metered(memoryStore({ keys: { [BIG]: key } }), BIG, leaves));
     const m = built.best;
-    ok(built.runs.every((r) => r.row?.status === "sealed" && r.row.count === N && r.row.root === sealed.root && r.took > 100) && under(m), `a day of ${N.toLocaleString("en-US")} receipts is sealed in slices on a store that does no disk work, with the file store's root: the longest the event loop waited was under the bound (50 ms, or a fortieth of the build on a slower machine) in one of up to three builds (${built.readings})`);
+    ok(built.runs.every((r) => r.row?.status === "sealed" && r.row.count === N && r.row.root === sealed.root && r.took > 100) && under(m), `a day of ${N.toLocaleString("en-US")} receipts is sealed in slices on a store that does no disk work, with the file store's root: the longest the event loop waited was under the ${BOUND_MS} ms bound in one of up to three builds (${built.readings})`);
     console.log(`# the build's own hold: ${built.readings} worst over ${Math.round(m.took)} ms (the file store's build took ${Math.round(took)} ms, untimed)`);
-    // CONTROL: the meter sees a real hold. One level write that blocks for 80 ms puts the same reading over the bound, in
-    // every one of the three builds, so the same best of three fails on a hold that is in the code.
+    // CONTROL: the meter sees a real hold. One level write that blocks for HOLD_MS puts the same reading over the same
+    // bound, in every one of the three builds, so the same best of three fails on a hold that is in the code.
     let blocks = 0;
-    const held = await bestOfThree(() => { let blocked = 0; return metered(memoryStore({ onLevels: () => { if (blocked++) return; blocks++; const until = oursMs() + 80; let spun = 0; while (oursMs() < until) { for (let k = 0; k < 200_000; k++) spun += k & 1; } /* a synchronous hold, as a slow disk's checkpoint is: 80 ms of this thread's own time, the clock read between stretches of plain work so reading it leaves the collector nothing to do */ } }), "2026-08-30", leaves.slice(0, 20_000)); });
-    ok(held.runs.length === 3 && blocks === 3 && held.runs.every((r) => r.row?.status === "sealed" && r.row.count === 20_000) && held.runs.every((r) => !under(r)) && boundFor(1_999) === 50 && boundFor(6_000) === 150 && !under({ worst: 5_000, took: 5_000 }), `control: a store call that blocks for 80 ms is read as a hold over the bound in each of three builds (${held.readings}), so the bound above would fail on one`);
+    const held = await bestOfThree(() => { let blocked = 0; return metered(memoryStore({ onLevels: () => { if (blocked++) return; blocks++; const until = oursMs() + HOLD_MS; let spun = 0; while (oursMs() < until) { for (let k = 0; k < 200_000; k++) spun += k & 1; } /* a synchronous hold, as a slow disk's checkpoint is: HOLD_MS of this thread's own time, the clock read between stretches of plain work so reading it leaves the collector nothing to do */ } }), "2026-08-30", leaves.slice(0, 20_000)); });
+    ok(held.runs.length === 3 && blocks === 3 && held.runs.every((r) => r.row?.status === "sealed" && r.row.count === 20_000) && held.runs.every((r) => !under(r) && r.worst >= HOLD_MS - 5) && HOLD_MS > BOUND_MS && !under({ worst: BOUND_MS, took: 60_000 }), `control: a store call that blocks for ${HOLD_MS} ms is read as a hold over the same ${BOUND_MS} ms bound in each of three builds (${held.readings}), so the bound above, which is that bound whatever the build's time, would fail on one`);
     ok((await store.getDay(BIG))?.status === "sealed" && (await log.publicDayOf(BIG))?.root === sealed.root && (await store.getDay("2026-08-30")) === null, "the real store is back afterwards: it holds the day it sealed, and nothing of the day built in memory");
   }
   // A proof now: no tree is built and the day's leaves are not read, here or in a fresh process.
@@ -636,7 +659,8 @@ const sealed2 = await log.buildDay(P2, { now: at("2026-08-04") });
     let disagreed = false;
     try { await pkg.readRoot({ day: "2026-11-08", rpcUrl: "https://node.example", entriesUrl: "https://data.example/receipt-log", fetchImpl: fetchBoth }); } catch (e) { disagreed = /different roots/.test(e.message); }
     let late = false;
-    try { await pkg.readRoot({ day: "2026-11-10", entriesUrl: "https://data.example/receipt-log", fetchImpl: fetchBoth }); } catch (e) { late = /no entry for that day yet/.test(e.message); }
+    // Read two days after the day asked for, on the checker's own clock: at the real clock the day is over 400 days old from 2027-12-16, and the checker then says the log may not have been running.
+    try { await pkg.readRoot({ day: "2026-11-10", entriesUrl: "https://data.example/receipt-log", fetchImpl: fetchBoth, now: Date.parse("2026-11-12T00:00:00Z") }); } catch (e) { late = /no entry for that day yet/.test(e.message); }
     ok(both.root === rootOf("2026-11-08") && both.chain.root === both.root && both.chain.block === 77 && both.repository.root === both.root && repoOnly.chain === null && /no chain record/.test(repoOnly.chainNote) && noNode.chain === null && disagreed && late && !("count" in both), "the checker reads a day's root from the repository entry and from the chain and compares them, says when a day has no chain record or its entry is not there yet, and refuses when the two places disagree");
   }
   const busyJob = await import("./receipt-log-burner-busy.js");
@@ -744,16 +768,37 @@ const sealed2 = await log.buildDay(P2, { now: at("2026-08-04") });
 // ---------------------------------------------------------------- the status word, and the first day
 {
   const now = at(T.utcDayOf(Date.now() + 2 * DAY_MS), "06:00:00");
-  const tick = await log.receiptLogTick({ now, maxSeal: 2000 });
-  const tickB = await log.receiptLogTick({ now, maxSeal: 2000 });
+  // This log's first day is a fixed one in January 2025 and `now` follows the
+  // clock, so the days between them grow with the calendar. A pass gives at
+  // most 400 missing days a row (receiptLogTick, src/receipt-log.js): run the
+  // passes that many days take and one more, never a fixed two (two stopped
+  // reaching today once the gap passed about 1,200 days, early in 2028).
+  const gapDays = Math.ceil((now - at((await store.dayRange()).first, "00:00:00")) / DAY_MS);
+  const passes = Math.ceil(gapDays / 400) + 1;
+  const ticks = [];
+  for (let i = 0; i < passes; i++) ticks.push(await log.receiptLogTick({ now, maxSeal: 2000 }));
+  const tick = ticks.find((x) => x.error) || ticks[0];
   const st = log.receiptLogStatus(now);
-  ok(!tick.error && !tickB.error && st.status === "ok" && st.sealedThrough === T.utcDayOf(now - DAY_MS) && st.repairBacklog === 0 && Object.keys(st).sort().join(",") === "repairBacklog,sealedThrough,status", `after a pass the log's status is ok, with the last day sealed and an empty repair backlog, and nothing else${tick.error ? `: ${tick.error}` : ""}`);
+  ok(ticks.every((x) => !x.error) && ticks.at(-1).sealed.length === 0 && st.status === "ok" && st.sealedThrough === T.utcDayOf(now - DAY_MS) && st.repairBacklog === 0 && Object.keys(st).sort().join(",") === "repairBacklog,sealedThrough,status", `after the passes its ${gapDays} days take (${passes}, the last with nothing left to seal) the log's status is ok, with the last day sealed and an empty repair backlog, and nothing else${tick.error ? `: ${tick.error}` : ""}`);
   const later = log.receiptLogStatus(now + 4 * DAY_MS);
   const words = legend.STATUS_FIELD_WORDS.receiptLog?.status || [];
   ok(later.status === "behind" && ["ok", "backlog", "behind", "off", "unknown"].every((w) => words.includes(w)) && typeof legend.FIELD_WORD_LEGEND.receiptLog?.behind === "string" && typeof legend.FIELD_WORD_LEGEND.receiptLog?.backlog === "string", "a finished day left unsealed past its grace reads behind, and the status legend lists every word the log can say");
   const changelog = read("../CHANGELOG.md");
   const siteLog = read("../src/changelog.js");
-  ok(/### 2026-12-30 \([^)]*[Rr]eceipt log[^)]*\)/.test(changelog) && /RECEIPT_LOG=on/.test(changelog) && /date: "2026-12-30",\n    title: "Receipt log/.test(siteLog) && !/2026-12-31 \(Receipt log/.test(changelog), "the changelog has the receipt log's entry, dated 2026-12-30, in both changelog files");
+  // The log's entry shipped on 2026-12-30 and stays there: no group headed
+  // "2027-01-01 (Receipt log ..." may hold it, under its own title or another.
+  // The one group of that day that may start with those words is named here,
+  // and the entry's reviewed phrases stay in one place in each file, so a
+  // later group can neither be the entry moved nor a copy of it.
+  const LATER_GROUPS = ["Receipt log on a self-hosted server"];
+  const laterMd = [...changelog.matchAll(/2027-01-01 \(([Rr]eceipt log[^)\n]*)/g)].map((m) => m[1]);
+  const laterSite = [...siteLog.matchAll(/date: "2027-01-01",\n    title: "([Rr]eceipt log[^"\n]*)/g)].map((m) => m[1]);
+  const once = (text, phrase) => text.split(phrase).length === 2;
+  const PHRASES = ["receipts it signs are added, by", "one file a day, which the job does not change afterwards"];
+  ok(/### 2026-12-30 \([^)]*[Rr]eceipt log[^)]*\)/.test(changelog) && /RECEIPT_LOG=on/.test(changelog) && /date: "2026-12-30",\n    title: "Receipt log/.test(siteLog) && [...laterMd, ...laterSite].every((t) => LATER_GROUPS.includes(t)) && PHRASES.every((p) => once(changelog, p) && once(siteLog, p)), `the changelog has the receipt log's entry, dated 2026-12-30, in both changelog files, and no group of 2027-01-01 headed "Receipt log" but the named one (${[...laterMd, ...laterSite].join("; ") || "none"})`);
+  // The rule above refuses what it is there for, and passes the named group.
+  const guard = (md) => [...md.matchAll(/2027-01-01 \(([Rr]eceipt log[^)\n]*)/g)].every((m) => LATER_GROUPS.includes(m[1]));
+  ok(guard("### 2027-01-01 (Receipt log on a self-hosted server)\n") && !guard("### 2027-01-01 (Receipt log: one public root a day)\n") && !guard("### 2027-01-01 (Receipt log)\n") && !guard("### 2027-01-01 (Receipt log, a public root each day)\n") && !guard("### 2027-01-01 (Receipt log on a self-hosted server, and one public root a day)\n") && laterMd.length === laterSite.length, "control: the entry re-dated under its own title, a shorter one, a reworded one or one added to the named group's is refused");
 }
 {
   // A log just turned on starts at the next UTC day boundary: nothing signed earlier is logged.

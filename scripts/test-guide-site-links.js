@@ -79,7 +79,9 @@ for (const [path, html] of Object.entries(PAGES)) {
   const hostOf = (w) => { try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(w) ? w : `https://${w}`).hostname; } catch { return null; } };
   const wordsOf = (l) => l.split(/[\s()[\]<>"']+/).map((w) => w.replace(/[.,:;!?]+$/, "")).filter(Boolean);
   const named = (txt) => txt.split("\n").filter((l) => wordsOf(l).some((w) => guideHosts.has(hostOf(w))));
-  const TAIL = " x402 and MPP explained, for people: https://www.ask402.ai.";
+  // The address closes the line with no period after it: a reader that takes
+  // "ask402.ai." as the address asks for a host that ends in a period.
+  const TAIL = " x402 and MPP explained, for people: https://www.ask402.ai";
   const short = named(llmsTxt(B, {})), full = named(llmsFullTxt(B, {}));
   ok(short.length === 1 && short[0].slice(-TAIL.length) === TAIL, `/llms.txt names the guide once, with its other pointers (${short.map((l) => l.slice(-80)).join(" | ")})`);
   ok(full.length === 1 && full[0] === "- [ask402.ai](https://www.ask402.ai): x402 and MPP explained, for people", `/llms-full.txt lists the guide on one line (${full.join(" | ")})`);

@@ -53,7 +53,7 @@ export function outsideCapOf(env, which, warn = () => {}) {
   if (!Object.prototype.hasOwnProperty.call(env, name)) return fromDefault;
   const raw = String(env[name]).trim().toLowerCase();
   if (raw === "off") return { usd: which === "auto" ? 0 : Infinity, source: `environment variable ${name}`, setting: name };
-  const n = raw === "" ? NaN : Number(raw);
+  const n = raw === "" || /^[+-]?0[xbo]/.test(raw) ? NaN : Number(raw); // "0x...": a key, not an amount
   if (Number.isFinite(n) && n >= 0) return { usd: n, source: `environment variable ${name}`, setting: name };
   warn(`${name} is not a USD amount or "off"; keeping the default ($${def})`);
   return { ...fromDefault, source: `package default (${name} is set but is not a USD amount)` };

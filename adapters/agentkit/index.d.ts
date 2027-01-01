@@ -56,5 +56,5 @@ export function payFetchFor(
 ): Promise<((input: string | URL | Request, init?: RequestInit) => Promise<Response>) | undefined>;
 // The error family of agent402-client: every failure of a tool call is an
 // Agent402Error with a stable `code`, the same classes the client throws.
-export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
+export { Agent402Error, ERROR_CODES, PAYMENT_SETUP_REQUIRED, WALLET_REQUIRED, WalletRequiredError, PaymentSetupRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
 export type { Agent402ErrorCode, CreditsBalance, ToolErrorResult } from "agent402-client";

@@ -127,6 +127,7 @@ try {
     ok(!existsSync(join(r.dir, KEY_FILE_NAME)) && readStoredKey({ kind: "file", dir: r.dir }) === null, "the wallet key's slot is untouched");
     ok(state.signedOut === 1 && state.calls.join(" | ") === "POST /credits/account/sign-in | POST /credits/account/sign-in/code | GET /credits/account/session.json | POST /credits/account/new-key | POST /credits/account/sign-out", `it uses the balance page's own routes, then signs out (${state.calls.join(" | ")})`);
     ok(/Restart your MCP client/.test(r.out) && r.out.includes(`${BASE}/credits/account`), "it says what to do next and where the balance is");
+    ok(r.out.includes(`So that the server looks for this key in the same place, put the same settings in your MCP client's config (the env of its agent402 entry): AGENT402_CONFIG_DIR=${r.dir} and AGENT402_KEY_STORE=file.`), `a key kept in a place of its own comes with the settings that lead to it (${r.out.slice(-700)})`);
 
     // The server reads the stored key at start.
     const e = { ...process.env, AGENT402_URL: BASE, AGENT402_KEY_STORE: "file", AGENT402_CONFIG_DIR: r.dir, AGENT402_TELEMETRY: "off" };
@@ -182,6 +183,13 @@ try {
     reset();
     const r = await login([CODE], { argv: ["--email", EMAIL, "--yes", "--show"] });
     ok(r.code === 0 && r.out.includes(stored(r.dir)) && (r.out.match(/a402_/g) || []).length === 1, "--show prints the key once; --email and --yes answer the questions");
+  }
+
+  // ---- what a balance holds is cut to cents, never rounded up -----------------
+  {
+    reset({ balances: [{ keyId: KEY_A, balanceUsd: 1.996 }, { keyId: KEY_B, balanceUsd: 4.35 }] });
+    const r = await login([EMAIL, CODE, "1", "yes"]);
+    ok(r.out.includes(`${KEY_A}: $1.99`) && r.out.includes(`${KEY_B}: $4.35`) && r.out.includes(`Balance ${KEY_A} holds $1.99.`) && !r.out.includes("$2.00"), "$1.996 reads $1.99 in the list and the line after it");
   }
 
   // ---- wrong code, then the right one; a spent code stops --------------------

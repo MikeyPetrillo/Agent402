@@ -44,6 +44,35 @@ globalThis.fetch = async (url) => {
   ok(Array.isArray(full.missingDates) && full.missingDates.length === 0 && !("note" in full) && full.trailing12mo.length === 12, "a complete year reports an empty missingDates and no note");
 }
 
+// --- a BLS refusal for its daily limit never asks for a retry in a minute
+{
+  const { _resetUsMacroForTest } = await import("../src/tools/us-macro-series.js");
+  const ask = async (body) => { _resetUsMacroForTest(); respond = () => body; try { await tool("cpi-yoy").handler({}); return null; } catch (e) { return e; } };
+  const day = await ask({ status: "REQUEST_NOT_PROCESSED", message: ["Request could not be serviced, as the daily threshold for total number of requests allocated to the user has been reached."], Results: {} });
+  ok(day?.statusCode === 503 && day.retryAfter === 86_400 && /Retry tomorrow/.test(day.message) && !/shortly/.test(day.message) && day.attribution === "upstream", `BLS's daily limit says tomorrow (${day?.retryAfter} s, ${day?.message})`);
+  const other = await ask({ status: "REQUEST_FAILED", message: ["try again"], Results: {} });
+  ok(other?.statusCode === 503 && other.retryAfter === 60, "CONTROL any other refusal keeps the short retry");
+  process.env.BLS_DAILY_MAX = "0";
+  const own = await ask({});
+  delete process.env.BLS_DAILY_MAX;
+  const left = Math.ceil((Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1) - Date.now()) / 1000);
+  ok(own?.capRefusal && Math.abs(own.retryAfter - left) <= 2 && /after 00:00 UTC/.test(own.message), `our own day budget names the next UTC day (${own?.retryAfter} s)`);
+  _resetUsMacroForTest();
+}
+
+// --- a range whose end precedes its start is refused before payment (validateInput)
+{
+  const refused = (slug, input) => { try { tool(slug).validateInput(input); return null; } catch (e) { return `${e.statusCode} ${e.message}`; } };
+  const S = { seriesId: "DGS10" };
+  ok(refused("us-macro-series", { ...S, startDate: "2026-06-01", endDate: "2026-01-01" }) === '400 "endDate" must not precede "startDate"', "us-macro-series: start after end is a 400");
+  ok(refused("us-macro-series", { ...S, startDate: "2026-13-45" }) === '400 "startDate" is not a calendar date (YYYY-MM-DD)', "us-macro-series: a month or day that cannot exist is a 400");
+  ok([{ startDate: "2026-01-01", endDate: "2026-01-01" }, { startDate: "2026-01-01" }, { endDate: "2026-02-31" }, {}].every((w) => refused("us-macro-series", { ...S, ...w }) === null), "CONTROL one day, one bound, a month's 31 and no window still pass");
+  ok(/^400 "order"/.test(refused("us-macro-series", { ...S, order: "newest" })), "us-macro-series: an order it does not know is a 400");
+  const W = { country: "US", indicator: "NY.GDP.MKTP.CD" };
+  ok(refused("world-bank-indicator", { ...W, startYear: 2020, endYear: 2010 }) === '400 "endYear" must not precede "startYear"', "world-bank-indicator: start after end is a 400");
+  ok([{ startYear: 2010, endYear: 2020 }, { startYear: 2020 }, { endYear: 2010 }].every((w) => refused("world-bank-indicator", { ...W, ...w }) === null), "CONTROL a plain range and one bound still pass");
+}
+
 // --- world-bank-indicator default end year
 {
   const y = new Date().getUTCFullYear() - 1;
@@ -61,6 +90,9 @@ globalThis.fetch = async (url) => {
   await t.handler({ country: "US", indicator: "NY.GDP.MKTP.CD", startYear: 2018 });
   const dataRead = seen.find((u) => /^\/v2\/country\//.test(u.pathname));
   ok(dataRead?.searchParams.get("date") === `2018:${y}`, `with no endYear the request window ends at ${y} (got ${dataRead?.searchParams.get("date")})`);
+  const window = async (w) => { seen.length = 0; await t.handler({ country: "US", indicator: "NY.GDP.MKTP.CD", ...w }); return seen.find((u) => /^\/v2\/country\//.test(u.pathname))?.searchParams.get("date"); };
+  const [early, late] = [await window({ endYear: 2010 }), await window({ endYear: 2020 })];
+  ok(early === "2010:2010" && late === "2018:2020", `endYear alone is never read as another year (${early}, ${late})`);
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

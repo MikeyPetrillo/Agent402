@@ -1,3 +1,5 @@
+import { readsAsKey } from "./settings.js";
+
 // Default set of AI / LLM crawler and agent user-agents to charge.
 //
 // Deliberately AI-focused: traditional search indexers (Googlebot, Bingbot,
@@ -81,7 +83,7 @@ export const presetName = (name) => String(name ?? "").trim().toLowerCase().repl
 /** The agents a preset charges. Unset means DEFAULT_PRESET. Throws on an unknown name. */
 export function presetAgents(name) {
   const key = presetName(name);
-  if (!Object.hasOwn(AGENT_PRESETS, key)) throw new TypeError(`preset (TOLLBOOTH_PRESET): "${String(name).slice(0, 40)}" is not a preset. Use ${Object.keys(AGENT_PRESETS).join(", ")}.`);
+  if (!Object.hasOwn(AGENT_PRESETS, key)) throw new TypeError(`preset (TOLLBOOTH_PRESET): the value set is not a preset. Use ${Object.keys(AGENT_PRESETS).join(", ")}.`);
   return AGENT_PRESETS[key];
 }
 
@@ -137,11 +139,13 @@ export function parseAgentList(value, label = "agent list") {
   const raw = Array.isArray(value) ? value : String(value).split(",");
   const out = [];
   const seen = new Set();
+  let at = 0;
   for (const entry of raw) {
+    at++;
     if (typeof entry !== "string") throw new TypeError(`${label}: every entry is a user-agent token (text), got ${typeof entry}`);
     const token = entry.trim();
     if (!token) continue;
-    if (token.length < AGENT_TOKEN_MIN) throw new TypeError(`${label}: "${token}" is too short. A token is matched anywhere in the User-Agent, so it needs at least ${AGENT_TOKEN_MIN} characters.`);
+    if (token.length < AGENT_TOKEN_MIN) throw new TypeError(`${label}: entry ${at} is too short. A token is matched anywhere in the User-Agent, so it needs at least ${AGENT_TOKEN_MIN} characters.`);
     if (token.length > AGENT_TOKEN_MAX || /[\u0000-\u001f\u007f]/.test(token)) throw new TypeError(`${label}: an entry is longer than ${AGENT_TOKEN_MAX} characters or holds a control character`);
     const key = token.toLowerCase();
     if (seen.has(key)) continue;
@@ -181,12 +185,13 @@ const BROWSER_UAS = [
  *  link preview or a monitor sends ("bot"): the owner confirms those first. */
 export function parseChargeList(value, label = "chargeAgents (TOLLBOOTH_CHARGE_AGENTS)", { knownFree = true } = {}) {
   const list = parseAgentList(value, label);
-  for (const token of list) {
-    if (BROWSER_UAS.some((ua) => ua.includes(token.toLowerCase()))) throw new TypeError(`${label}: "${token}" is part of the User-Agent people's browsers send, so it would charge people. Name the crawler itself, for example SomeBot.`);
+  // The entry is named by its place in the list, never by its text.
+  for (const [at, token] of list.entries()) {
+    if (BROWSER_UAS.some((ua) => ua.includes(token.toLowerCase()))) throw new TypeError(`${label}: entry ${at + 1} is part of the User-Agent people's browsers send, so it would charge people. Name the crawler itself, for example SomeBot.`);
   }
-  if (!knownFree) for (const token of list) {
+  if (!knownFree) for (const [at, token] of list.entries()) {
     const hits = knownFreeHits(token);
-    if (hits) throw new TypeError(`${label}: "${token}" charges ${hits}, which read free. A search engine that is charged can drop the site from its results. Name the crawler you mean, for example SomeBot. To charge them on purpose, set TOLLBOOTH_CHARGE_KNOWN_FREE=true (chargeKnownFree: true).`);
+    if (hits) throw new TypeError(`${label}: entry ${at + 1} charges ${hits}, which read free. A search engine that is charged can drop the site from its results. Name the crawler you mean, for example SomeBot. To charge them on purpose, set TOLLBOOTH_CHARGE_KNOWN_FREE=true (chargeKnownFree: true).`);
   }
   return list;
 }
@@ -329,6 +334,9 @@ const KNOWN_FREE_UAS = [
 const GROUP_WORDS = { search: "search engines", preview: "link previews", monitor: "uptime monitors" };
 /** Every known free agent as [group, name, user-agent]. */
 const knownFreeSamples = () => [...KNOWN_FREE_UAS, ...Object.entries(KNOWN_FREE_GROUPS).flatMap(([group, list]) => list.filter((n) => !KNOWN_FREE_UAS.some(([, name]) => name === n)).map((n) => [group, n.replace(/\/$/, ""), n]))];
+// The owner's own list as the start lines name it. An entry that reads as a key
+// is not shown, and nor is a list that reads as a recovery phrase.
+const ownNames = (list) => (readsAsKey(list.join(" ")) ? `${list.length} entries, not shown in case they are a recovery phrase` : someOf(list.map((n) => (readsAsKey(n) ? "one not shown, in case it is a key" : n)), 8));
 const someOf = (list, most = 3) => (list.length > most ? `${list.slice(0, most).join(", ")} and ${list.length - most} more` : list.join(", "));
 /** The known free agents a charge token would also charge, in words, or "". */
 function knownFreeHits(token) {
@@ -429,8 +437,8 @@ export function whoIsWho({ agents, charges }) {
   // The owner's own names that are in none of these kinds.
   const known = makeBotMatcher([...AI_BOTS, ...KNOWN_FREE_GROUPS.search, ...KNOWN_FREE_GROUPS.preview, ...KNOWN_FREE_GROUPS.monitor]);
   const added = agents.charged.filter((a) => !known(a) && asks(a));
-  if (added.length && !everyone) pays.push(`the agents you added (${someOf(added, 8)})`);
-  if (agents.free.length) free.push(`the agents you named (${someOf(agents.free, 8)})`);
+  if (added.length && !everyone) pays.push(`the agents you added (${ownNames(added)})`);
+  if (agents.free.length) free.push(`the agents you named (${ownNames(agents.free)})`);
   if (!everyone) (asks("SomeOtherProgram/1.0") ? pays : free).push("any other client that is not a browser");
   if (!everyone && charges({ accept: "*/*" })) pays.push("a client that names no user agent");
   return { pays: pays.join(", ") || "nobody", free: free.join(", ") || "nobody" };
@@ -477,13 +485,15 @@ export function parseFreePaths(value, label = "freePaths (TOLLBOOTH_FREE_PATHS)"
   if (typeof value === "string" && !value.replace(/[\s,]/g, "")) return [...DEFAULT_FREE_PATHS];
   const raw = Array.isArray(value) ? value : String(value).split(",");
   const out = [];
+  let at = 0;
   for (const entry of raw) {
+    at++;
     if (typeof entry !== "string") throw new TypeError(`${label}: every entry is a path (text), got ${typeof entry}`);
     const p = entry.trim();
     if (!p) continue;
-    if (!p.startsWith("/") || p.length > FREE_PATH_MAX || !/^[A-Za-z0-9._~\-/*]+$/.test(p)) throw new TypeError(`${label}: "${p.slice(0, 60)}" is not a path. An entry starts with "/" and holds letters, digits, ".", "_", "~", "-", "/" and "*".`);
-    if (p.split("/").some((seg, i, all) => seg === "." || seg === ".." || (seg === "" && i > 0 && i < all.length - 1))) throw new TypeError(`${label}: "${p.slice(0, 60)}" is not a path the gate can match: no "." or ".." segment and no "//".`);
-    if (/^\/\*+$/.test(p)) throw new TypeError(`${label}: "${p}" would make every path free. To charge nothing, use observe mode.`);
+    if (!p.startsWith("/") || p.length > FREE_PATH_MAX || !/^[A-Za-z0-9._~\-/*]+$/.test(p)) throw new TypeError(`${label}: entry ${at} is not a path. An entry starts with "/" and holds letters, digits, ".", "_", "~", "-", "/" and "*".`);
+    if (p.split("/").some((seg, i, all) => seg === "." || seg === ".." || (seg === "" && i > 0 && i < all.length - 1))) throw new TypeError(`${label}: entry ${at} is not a path the gate can match: no "." or ".." segment and no "//".`);
+    if (/^\/\*+$/.test(p)) throw new TypeError(`${label}: entry ${at} would make every path free. To charge nothing, use observe mode.`);
     if (!out.includes(p)) out.push(p);
   }
   if (out.length > FREE_PATH_LIST_MAX) throw new TypeError(`${label}: at most ${FREE_PATH_LIST_MAX} entries`);

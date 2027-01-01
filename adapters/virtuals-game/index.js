@@ -24,11 +24,11 @@
 import { Agent402, evmKeyOrNull, Agent402Error, WalletRequiredError, errorOfAnswer, agent402ErrorOf, isNetworkFailure, noteHost, toolErrorResult, creditsKeySetting, baseUrlSetting, maxPerCallSetting, creditsPayFor } from "agent402-client";
 // The error family of agent402-client: every failure of a tool call is an
 // Agent402Error with a stable `code`, the same classes the client throws.
-export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
+export { Agent402Error, ERROR_CODES, PAYMENT_SETUP_REQUIRED, WALLET_REQUIRED, WalletRequiredError, PaymentSetupRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
 
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-worker-functions/0.3.2";
+const USER_AGENT = "agent402-worker-functions/0.4.0";
 
 /** The hosted connector's flagship tools, by catalog slug (src/mcp-flagship.js
  *  FLAGSHIP_SLUGS; the package's test holds the two lists equal). A slug the
@@ -272,6 +272,7 @@ function callFailure(slug, e) {
   if (e?.code === "INSUFFICIENT_FUNDS") {
     return failed(`Agent402 ${slug} was not paid for: the paying wallet does not hold enough (${msg}). Do not call it again until the wallet is funded; pick a free-tier tool from agent402_find meanwhile.`);
   }
+  if (e?.code === "UNKNOWN_TOOL") return failed(`Agent402 ${slug} failed [UNKNOWN_TOOL]: no tool has this slug. Find one with agent402_find, then call it by the slug it returns.`);
   // A credits refusal says to top up, change a limit or use a wallet.
   const next = e?.credits === true && e.status === 402 ? ` ${toolErrorResult(e).error.nextStep}` : "";
   return failed(`Agent402 ${slug} failed${typeof e?.code === "string" ? ` [${e.code}]` : ""}: ${msg}${next}`);

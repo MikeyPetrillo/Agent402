@@ -11,6 +11,8 @@ Works with the GAME framework (`game-sdk` 0.1.5). Agent402 is not affiliated wit
 
 The JavaScript package of the same name is on npm: [`agent402-worker-functions`](https://www.npmjs.com/package/agent402-worker-functions).
 
+> **Breaking in 1.0.0:** `info["agent402Code"]` `"WALLET_REQUIRED"` is now `"PAYMENT_SETUP_REQUIRED"`. See [When a call fails](#when-a-call-fails).
+
 ## Install
 
 ```bash
@@ -161,7 +163,7 @@ A function never raises: it returns `failed`, a feedback the planner reads, and 
 |---|---|---|
 | `INSUFFICIENT_FUNDS` | `InsufficientFundsError` | The paying wallet holds too little for this call. `needs` names the network, the asset and the amount. |
 | `PAYMENT_REFUSED` | `PaymentRefusedError` | Another HTTP 402. `reason` says why: from a credits key, `unknown` (the key is not recognized), `insufficient` (its balance is too low), a limit set on it, or a tool that takes a wallet only. |
-| `WALLET_REQUIRED` | `WalletRequiredError` | The tool is paid and no credits key or wallet was passed. |
+| `PAYMENT_SETUP_REQUIRED` | `WalletRequiredError`, `PaymentSetupRequiredError` | `info["agent402Code"]` is `PAYMENT_SETUP_REQUIRED` when a tool needs a way to pay. A credits key, bought by card, pays for most paid tools. A few take only a wallet. **Breaking in 1.0.0:** `info["agent402Code"]` was `"WALLET_REQUIRED"` for that failure. Code that compares it with the string `"WALLET_REQUIRED"` stops matching once you update: compare with `"PAYMENT_SETUP_REQUIRED"`. `info["errorCode"]` is still `payment_required`. For code that calls the client itself, `e.code` changed the same way: code that checks `isinstance(e, WalletRequiredError)` keeps working, and the old string is on the error as `e.legacy_code`. |
 | `BAD_INPUT` | `BadInputError` | The server refused the input. |
 | `UNKNOWN_TOOL` | `UnknownToolError` | The catalog has no tool with that slug. |
 | `SPENDING_LIMIT` | `SpendingLimitError` | One of your caps refused the call. `limit` names it. |

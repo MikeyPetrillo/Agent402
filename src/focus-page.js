@@ -117,12 +117,13 @@ const CSS = `
  *   failure        more sentences for "If a call fails" (plain text)
  *   foot           a line under the first call (HTML)
  *   more           [href, label] the panel's second link
+ *   guide          [href, label] a guide on the page's subject, linked under its own title
  *   card           the card path (src/card-connect-steps.js cardConnect) while
  *                  it is offered: its button and steps lead the page, and the
  *                  calls from code, paid from a wallet, follow the tools
  *   callNotes      more paragraphs beside the calls from code, as HTML (`card` only)
  */
-export function focusPage(baseUrl, catalog, { path, crumb, title, description, h1, lede, notes = [], groups, first, input, failure = "", foot = "", more, card: connect = null, callNotes = [] }) {
+export function focusPage(baseUrl, catalog, { path, crumb, title, description, h1, lede, notes = [], groups, first, input, failure = "", foot = "", more, card: connect = null, callNotes = [], guide = null }) {
   const canonical = `${baseUrl}${path}`;
   const tools = focusTools(catalog, groups);
   const bySlug = new Map(tools.map((t) => [t.slug, t]));
@@ -189,7 +190,8 @@ ${hero ? `<section id="pay" class="mk-sec">
   <p class="mk-text" style="margin:0;">${esc(failedCallFootnote())}${failure ? ` ${esc(failure)}` : ""}</p>
 </section>
 <section style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-8);">
-  <p class="mk-text">For an agent or a directory: <a href="${focusDocPath(path)}">these tools as OpenAPI</a>, with each input, output and price. Also here: ${others}, and <a href="/tools">every other tool</a>.</p>${connect ? `
+  <p class="mk-text">For an agent or a directory: <a href="${focusDocPath(path)}">these tools as OpenAPI</a>, with each input, output and price. Also here: ${others}, and <a href="/tools">every other tool</a>.</p>${guide ? `
+  <p class="mk-text"><a href="${esc(guide[0])}">${esc(guide[1])}</a></p>` : ""}${connect ? `
   ${connect.notice}` : ""}
   <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7) var(--sp-7);border-radius:var(--radius);">
     <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 var(--sp-4);color:var(--on-panel);">Wire it into an agent.</h2>

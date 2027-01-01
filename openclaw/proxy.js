@@ -87,7 +87,7 @@ export function resolveUpstream(option, { from = "", env = process.env } = {}) {
   const set = URL_NAMES.map((name) => [name, bare(env[name])]).filter(([, v]) => v);
   if (!set.length) return { upstream: DEFAULT_UPSTREAM, from: "the default", conflict: "" };
   const others = set.slice(1).filter(([, v]) => v !== set[0][1]).map(([n]) => n);
-  return { upstream: set[0][1], from: set[0][0], conflict: others.length ? `${set[0][0]} and ${others.join(" and ")} name different addresses; using ${set[0][0]} (${set[0][1]})` : "" };
+  return { upstream: set[0][1], from: set[0][0], conflict: others.length ? `${set[0][0]} and ${others.join(" and ")} name different addresses; using ${set[0][0]}` : "" };
 }
 /** Whether a key from the environment or a stored file may be used at
  *  `upstream`, an address from a flag or the plugin config (none is always

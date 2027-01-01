@@ -31,7 +31,8 @@ import express from "express";
 import { createTollbooth, buildCliX402Middleware } from "../tollbooth/index.js";
 import { createEdgeTollbooth } from "../tollbooth/edge.js";
 import { REQUEST_PARTS } from "../tollbooth/sinks.js";
-import { readRefusal } from "../tollbooth/payment-outcomes.js";
+import { createOutcomes, readRefusal } from "../tollbooth/payment-outcomes.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const requireCjs = createRequire(import.meta.url);
@@ -120,6 +121,7 @@ const FAC = await listen((req, res) => {
     const a = JSON.parse(body).paymentPayload.payload.authorization, payer = a.from;
     const r = act(a.nonce, what);
     if (r.mode === "hang") return undefined;
+    if (r.mode === "hold") return void book.get(a.nonce.toLowerCase()).held.push(() => json({ success: true, transaction: TX(a.nonce), network, payer }));
     if (r.mode === "drop") return req.socket.destroy();
     if (r.mode === "500") return json({ error: "gateway" }, 500);
     if (r.mode) return json(what === "verify" ? { isValid: false, invalidReason: r.mode, payer } : { success: false, errorReason: r.mode, transaction: "", network, payer });
@@ -145,6 +147,7 @@ const settles = async (header, tellsWhy) => {
   for (const what of ["verify", "settle"]) {
     const r = act(nonce, what);
     if (r.mode === "hang") return new Promise(() => {});
+    if (r.mode === "hold") return new Promise((land) => { book.get(nonce.toLowerCase()).held.push(() => land(true)); });
     if (r.mode === "drop" || r.mode === "500") throw new Error("fetch failed");
     if (r.mode && (tellsWhy || !["refused", "used"].includes(readRefusal(r.mode)))) throw new Error(r.mode);
     if (r.mode) return false; // a plain no: refused, or used already
@@ -174,7 +177,7 @@ const edge = (tellsWhy) => (id) => {
 const nonceOf = (input) => input.payload.signature;
 const relay = {
   validate: async (input) => { const r = act(nonceOf(input), "verify"); return r.mode === "hang" ? new Promise(() => {}) : r.good ? { ok: true } : { ok: false, error: r.mode }; },
-  broadcast: async (input) => { const r = act(nonceOf(input), "settle"); return r.mode === "hang" ? new Promise(() => {}) : r.good ? { ok: true, receipt: { method: "tempo", reference: TX(nonceOf(input)) } } : { ok: false, error: r.mode }; },
+  broadcast: async (input) => { const r = act(nonceOf(input), "settle"); return r.mode === "hold" ? new Promise((land) => { book.get(nonceOf(input).toLowerCase()).held.push(() => land({ ok: true, receipt: { method: "tempo", reference: TX(nonceOf(input)) } })); }) : r.mode === "hang" ? new Promise(() => {}) : r.good ? { ok: true, receipt: { method: "tempo", reference: TX(nonceOf(input)) } } : { ok: false, error: r.mode }; },
 };
 const tempo = (more, mount) => node({ payTo: undefined, mode: "all", tempo: { apiKey: "k", recipient: PAYTO, relay, ...more } }, mount);
 const WAYS = {
@@ -246,6 +249,7 @@ class Case {
   start(file) { const w = WAYS[this.way](this.id, file); this.gate = w.gate; this.hasRows = w.row; this.requests = 0; live.set(this.id, w.handler); }
   async send(path) {
     this.requests++;
+    const t0 = performance.now();
     const r = await ask(this.id, path, spelled(this.pay, this.sent = (this.sent ?? -1) + 1));
     const { moved } = this.b;
     if (r.page) {
@@ -258,6 +262,7 @@ class Case {
       if (![402, 503].includes(r.status)) this.wrong(`answered ${r.status}`);
       if (r.headers.get("x-tollbooth-paid")) this.wrong("marked paid with no page");
     }
+    r.took = performance.now() - t0;
     this.got.push(r);
     return r;
   }
@@ -270,8 +275,13 @@ class Case {
     book.set(this.pay.nonce, this.b);
     await Promise.all(Array.from({ length: this.between === "copies" ? 3 : 1 }, () => this.send("/a")));
     // What a kill just after the answer leaves: not what a later timer writes.
-    if (this.between === "kill") { await pause(400); if (existsSync(this.file)) copyFileSync(this.file, `${this.file}.killed`); }
+    // The writes the gate makes at once are in by then. When no settlement was
+    // started it makes none, and its timed write (every 5 s) may have come while
+    // the request was counted and not yet answered: the next one has the answer.
+    if (this.between === "kill") { await pause(400); await until(() => this.sorted(), this.b.settles ? 2000 : 15_000); if (existsSync(this.file)) copyFileSync(this.file, `${this.file}.killed`); }
   }
+  /** Whether every request the stats file counts has its answer there too. */
+  sorted() { if (!existsSync(this.file)) return true; const k = JSON.parse(readFileSync(this.file, "utf8")).counters || {}; return (k.requests || 0) === REQUEST_PARTS.reduce((sum, part) => sum + (k[part] || 0), 0); }
   async two() {
     if (this.between === "forgot") { // a restart that finds no file: nothing is known of it
       this.owes();
@@ -301,7 +311,21 @@ class Case {
     const last = await this.send(this.path);
     const known = !this.forgot && (this.hasRows || !this.restarted); // the edge gate keeps nothing across a restart
     const tellsWhy = !/^(verifyX402$|edge \()/.test(this.way); // a plain "no" says nothing of a used payment
-    if (this.owed && !this.pages() && !(this.b.moved === "elsewhere") && known && (tellsWhy || this.repeat === "same")) this.wrong(`the service works, and a good payment gets no page: ${last.status} ${last.text.slice(0, 300)}`);
+    this.due = this.owed && !(this.b.moved === "elsewhere") && known && (tellsWhy || this.repeat === "same");
+    this.last = last;
+  }
+  /** It is owed its page still. */
+  waits() { return this.due && !this.pages(); }
+  /** And the last answer was a 503 after the gate's own limit had passed: on a
+   *  loaded machine the service's good answer can come later than that. A 503
+   *  given sooner is the gate's own word, and sending again excuses nothing. */
+  late() { return this.waits() && this.last.status === 503 && this.last.took >= LIMIT; }
+  /** A gate that forgot, and whose every check since met a service too slow to
+   *  answer: it was never told of the payment, so it has no row of it yet. */
+  unheard() { return Boolean(this.forgot) && this.b.moved === "here" && this.got.slice(this.forgot).every((r) => r.status === 503 && /-unavailable$/.test(r.headers.get("x-tollbooth-error"))); }
+  async again() { this.last = await this.send(this.path); }
+  async five() {
+    if (this.waits()) this.wrong(`the service works, and a good payment gets no page: ${this.last.status} ${this.last.text.slice(0, 300)}`);
     if (this.between === "path") await this.send(this.path === "/a" ? "/b" : "/a");
   }
   pages() { return this.got.filter((r) => r.page).length; }
@@ -333,7 +357,7 @@ let n = 0;
 // waiting for a service that does not answer. ONLY=<name> runs one way here.
 const ONLY = process.env.ONLY;
 if (!ONLY) {
-  const todo = [...Object.keys(WAYS), "CLI"];
+  const todo = [...Object.keys(WAYS), "late", "CLI"];
   const one = (way) => new Promise((resolve) => {
     const c = spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, ONLY: way }, stdio: ["ignore", "pipe", "pipe"] });
     children.add(c);
@@ -357,12 +381,122 @@ for (const way of Object.keys(WAYS).filter((w) => w === ONLY)) {
   await inTurns(cases, 40, (c) => c.three());
   ahead += 31_000;
   await inTurns(cases, 40, (c) => c.four());
+  // The ones the machine was too slow for send the same payment again when they
+  // were told to, a few at a time. The deadline is on the shared clock, so it
+  // holds three such rounds.
+  await waitUntil(async () => {
+    const slow = cases.filter((c) => c.late() || c.unheard());
+    if (!slow.length) return true;
+    ahead += 31_000;
+    await inTurns(slow, 4, (c) => c.again());
+    return !cases.some((c) => c.late() || c.unheard());
+  }, { deadlineMs: 90_000 });
+  await inTurns(cases, 40, (c) => c.five());
   await pause(20);
   for (const c of cases) { c.finish(); live.delete(c.id); }
   const bad = cases.filter((c) => c.bad.length);
   for (const c of bad.slice(0, Number(process.env.SHOW) || 12)) cry(`  ${c.name}\n    ${c.bad.join("\n    ")}\n    answers: ${c.got.map((r) => `${r.path} ${r.status}${r.page ? " page" : ` ${r.body?.charged ?? r.body?.payment?.charged}`}`).join(" | ")}`);
   const sent = cases.reduce((a, c) => a + c.got.length, 0), served = cases.reduce((a, c) => a + c.pages(), 0), moved = cases.filter((c) => c.b.moved).length;
   ok(!bad.length, `${way}: ${cases.length} cases, ${sent} requests, ${moved} payments taken, ${served} pages, every rule held${bad.length ? ` but in ${bad.length}` : ""} (${Math.round((performance.now() - t0) / 1000)} s)`);
+}
+
+// ---- A settlement that lands while the same payment is being settled again ---------------------------------
+if (ONLY === "late") {
+  for (const [name, way] of [["x402", "node:http, x402"], ["MPP", "Express, MPP"], ["Tempo", "Tempo, no chain to ask"], ["an owner's own check", "verifyX402 that says why"], ["a check that only says no", "verifyX402"], ["the edge gate", "edge that says why"], ["the edge gate, a check that only says no", "edge (Next.js, Worker)"]]) {
+    const id = `late-${name}`, w = WAYS[way](id);
+    live.set(id, w.handler);
+    const pay = await signed(id, way), b = { step: { settle: "hold" }, repeat: "same", held: [] };
+    book.set(pay.nonce, b);
+    const first = await ask(id, "/a", pay.headers);
+    ahead += 31_000; // it comes back when it was told to
+    const again = ask(id, "/a", pay.headers);
+    await until(() => b.held.length === 2);
+    b.held[0](); // the first one lands; the second never answers
+    const second = await again, third = await ask(id, "/a", pay.headers);
+    const s = w.gate.stats();
+    ok(first.status === 503 && saysMaybe(first) && !first.headers.get("x-tollbooth-paid"), `${name}, a settlement held: ${first.status}, it may have been charged, and not marked paid`);
+    if (name === "MPP") ok(second.headers.get("payment-receipt"), "MPP, and the page carries its receipt");
+    ok(second.page && (!w.row || second.headers.get("x-tollbooth-paid")) && second.text === PAGE("/a"), `${name}, it lands while the payment is settled again: the page is sent${w.row ? ", marked paid" : ""} (${second.status} ${second.headers.get("x-tollbooth-error") || ""})`);
+    ok(!third.page && !third.headers.get("x-tollbooth-paid"), `${name}, and it buys one page (${third.status})`);
+    if (!w.row) { ok(s.outcomeUnknown === 1 && s.outcomeResolved === 1, `${name}, counted once (${s.outcomeUnknown} unknown, ${s.outcomeResolved} resolved)`); continue; } // it keeps no rows
+    const rows = w.gate.payments();
+    ok(rows.length === 1 && rows[0].outcome === "settled" && s.x402Paid + s.mppPaid + s.tempoPaid === 1 && s.paidServed === 1 && s.outcomeUnknown === s.outcomeResolved, `${name}, one row, settled, counted once (${JSON.stringify([rows.map((r) => r.outcome), s.paidServed, s.outcomeUnknown, s.outcomeResolved])})`);
+  }
+}
+
+// Two checks run out of time, the first then lands, and the second fails later still, before or after the
+// page went out. One payment, one page: a late no or error never undoes what the first one settled.
+if (ONLY === "late") {
+  for (const gateName of ["node", "edge"]) for (const fails of ["says no", "throws"]) for (const then of ["says no", "says yes again"]) for (const collected of [false, true]) {
+    const held = [], payer = `0x${randomBytes(20).toString("hex")}`;
+    let n = 0;
+    const verifyX402 = () => (++n <= 2 ? new Promise((yes, no) => held.push({ yes, no })) : Promise.resolve(then === "says yes again"));
+    const opts = { ...base, mode: "all", verifyX402, verifyTimeoutMs: 60 }, id = `twice-${gateName}-${fails}-${then}-${collected}`;
+    const headers = { "user-agent": BOT, "payment-signature": b64({ x402Version: 2, accepted: TERMS, payload: { signature: `0x${randomBytes(65).toString("hex")}`, authorization: { from: payer, to: PAYTO, value: TERMS.amount, validAfter: "0", validBefore: String(Math.floor(Date.now() / 1000) + 600), nonce: `0x${randomBytes(32).toString("hex")}` } } }) };
+    let pages = 0, send;
+    if (gateName === "node") {
+      const gate = createTollbooth(opts);
+      live.set(id, (req, res) => gate(req, res, () => { pages++; answer(id, req.url, res); }));
+      send = async () => (await ask(id, "/a", headers)).status;
+    } else {
+      const gate = createEdgeTollbooth({ payTo: PAYTO, secret: SECRET, powDifficulty: 6, mode: "all", verifyTimeoutMs: 60, verifyX402 });
+      send = async () => { const r = await gate(new Request("https://site.example/a", { headers })); if (r === null) { pages++; return 200; } return r.status; };
+    }
+    const got = [await send()]; ahead += 31_000;
+    got.push(await send()); ahead += 31_000;
+    const ranOut = held.length === 2 && got.every((s) => s === 503);
+    held[0].yes(true); await new Promise((r) => setTimeout(r, 20));
+    if (collected) got.push(await send());
+    if (fails === "throws") held[1].no(new Error("upstream failed")); else held[1].yes(false);
+    await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 3; i++) { ahead += 31_000; got.push(await send()); }
+    ok(ranOut && pages === 1, `${gateName}: both checks run out of time, the first lands, the second ${fails} ${collected ? "after" : "before"} the page, and a later check ${then}: one page (${got.join()}, ${pages})`);
+  }
+}
+
+// Two isolates of the edge gate and one store: a payment that lands late in the first is one page between them.
+if (ONLY === "late") {
+  for (const order of ["ABAA", "AABB", "ABBA", "A(AB)", "A(AA)B"]) {
+    const claims = new Set(), pages = [], first = [];
+    const store = { claim: async (k) => { await new Promise((r) => setTimeout(r, 5)); return claims.has(k) ? false : Boolean(claims.add(k)); } };
+    const verifyX402 = () => (first.length ? Promise.resolve(true) : new Promise((yes) => first.push(yes))); // one transfer, and the same yes each time
+    const make = () => createEdgeTollbooth({ payTo: PAYTO, secret: SECRET, powDifficulty: 6, mode: "all", verifyTimeoutMs: 60, verifyX402, store });
+    const gates = { A: make(), B: make() };
+    const headers = { "user-agent": BOT, "payment-signature": b64({ x402Version: 2, accepted: TERMS, payload: { signature: `0x${randomBytes(65).toString("hex")}`, authorization: { from: `0x${randomBytes(20).toString("hex")}`, to: PAYTO, value: TERMS.amount, validAfter: "0", validBefore: String(Math.floor(Date.now() / 1000) + 600), nonce: `0x${randomBytes(32).toString("hex")}` } } }) };
+    const send = async (g) => { const r = await gates[g](new Request("https://site.example/a", { headers })); if (r === null) pages.push(g); return `${g} ${r === null ? 200 : r.status}`; };
+    const steps = order.match(/\([A-Z]+\)|[A-Z]/g), got = [await send(steps.shift())];
+    first[0](true); await new Promise((r) => setTimeout(r, 10));
+    for (const s of steps) { ahead += 31_000; for (const answer of await Promise.all([...s.replace(/[()]/g, "")].map(send))) got.push(answer); }
+    ok(got[0] === "A 503" && pages.length === 1, `two edge isolates, one store, asked ${order}: one page (${got.join()})`);
+  }
+}
+
+// A gate stopped between the landing and the page: the next one owes the page.
+if (ONLY === "late") {
+  const one = createOutcomes(), e = one.open("x402 k", "checking", { request: "r", proof: "p", keepUntil: Date.now() + 600_000 });
+  e.pend(); e.again(); e.landed = true;
+  const two = createOutcomes(), [back] = two.loadUnfinished(JSON.parse(JSON.stringify(one.unfinished(10))));
+  ok(back?.entry.state === "settled" && !back.entry.doubt, `a restart after it landed keeps it as settled, its page owed (${back?.entry.state})`);
+  e.serve(); e.end("used");
+  ok(!e.landed && one.unfinished(10).length === 0, "and once its page is sent nothing is owed");
+}
+
+// ---- A payment that bought its page long ago, sent again with another signature ------------------------------
+// The record that it was used ends before its row does, and its nonce is public.
+if (ONLY === "late") {
+  for (const says of [() => false, () => { throw new Error("nonce already used"); }]) {
+    for (const file of [undefined, join(dir, `stale-${says.toString().length}.json`)]) {
+      let good = true, n = 0;
+      const gate = createTollbooth({ ...base, statsFile: file, verifyX402: async () => { if (!good) return says(); good = false; return true; } });
+      const id = `stale-${says.toString().length}-${Boolean(file)}`, name = `a check that ${says.toString().includes("throw") ? "says why" : "says no"}${file ? ", with a stats file" : ""}`;
+      live.set(id, (req, res) => gate(req, res, () => { n++; answer(id, req.url, res); }));
+      const nonce = `0x${randomBytes(32).toString("hex")}`;
+      const pay = (path) => ask(id, path, { "payment-signature": b64({ x402Version: 2, accepted: TERMS, payload: { signature: `0x${randomBytes(65).toString("hex")}`, authorization: { from: "0x52908400098527886E0F7030069857D2E4169EE7", to: PAYTO, value: TERMS.amount, validAfter: "0", validBefore: String(Math.floor(Date.now() / 1000) + 600), nonce } } }) });
+      const first = await pay("/a"), later = [];
+      for (const path of ["/a", "/b", "/b"]) { ahead += 27 * 3600_000; later.push(await pay(path), await pay(path)); }
+      ok(first.page && n === 1 && !later.some((r) => r.page), `${name}: one page, however long after and on whatever path (${[first, ...later].map((r) => r.status).join()})`);
+    }
+  }
 }
 
 // ---- The CLI itself, killed at the worst moments ------------------------------------------------------------

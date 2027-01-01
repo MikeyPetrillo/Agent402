@@ -33,6 +33,9 @@
 //   - ONE NOTE A WEEK. A send is claimed in the store first and carries the
 //     provider's idempotency key for (signup, week); a claim left by a restart
 //     is sent again only inside the day the provider keeps that key.
+//   - ONE OTHER EMAIL. A box on the same form asks for one email at the first
+//     purchase (src/seller-first-sale.js, its own switch). The choice sits on
+//     the signup's record (`firstSale`), so the same link ends both.
 //   - SWITCHED OFF, nothing is sent and every address is deleted after
 //     LIST_KEEP_MS.
 //   - DISPLAY ONLY. Nothing here is read by a ranking, the router or a listing
@@ -48,6 +51,8 @@ import { maxOf } from "./spread-safe.js";
 import { weeklyNoteMailboxCode, weeklyNoteKeyId } from "./seller-weekly-note-code.js";
 import { newsletterSender } from "./newsletter-form.js";
 import { PENDING_TTL_MS, WAIT_MAX_MS, CONFIRM_GAP_MS, LIST_KEEP_MS, RESEND_CLAIM_MS } from "./newsletter.js";
+import { createFirstSalePass, firstSaleCounts } from "./seller-first-sale.js";
+import { FIRST_SALE_CONSENT, FIRST_SALE_CONFIRM, firstSaleMailOn } from "./seller-first-sale-copy.js";
 import { WEEKLY_NOTE_PATH, WEEKLY_NOTE_CONSENT, weeklyNoteOn, weeklyNoteAsked, buildNoteConfirmEmail, buildWeeklyNoteEmail, topicMisses, NOTE_OFFSET_MAX } from "./seller-weekly-note-copy.js";
 
 const DAY = 86_400_000;
@@ -100,11 +105,13 @@ export const weekBefore = (monday) => { const m = Date.parse(`${monday}T00:00:00
  * @param {()=>Promise<object|null>} d.searchCounts  readSearchCounts
  * @param {()=>string|null} d.adsUrl  the ad guide while it is served
  * @param {(seller:string)=>string} d.statusUrl  the listing's status page
+ * @param {(sellers:string[])=>Promise<Map<string,number>>} d.firstBought  listing activity firstBought(), for the first purchase email
  */
 export function createWeeklyNote({
   dir = dataRoot(), send, secret = "", baseUrl = "https://agent402.tools", on = () => weeklyNoteOn(), asked = () => weeklyNoteAsked(), now = () => Date.now(), log = console.log,
   sender = () => newsletterSender(), caps, listed = () => false, indexReady = () => false, proofHeld = async () => false,
   activity = async () => { throw new Error("no activity"); }, topicsOf = () => [], searchCounts = async () => null, adsUrl = () => null, statusUrl = () => baseUrl, onRecords = () => {},
+  firstSaleOn = () => firstSaleMailOn(), firstBought = async () => { throw new Error("no record"); },
   gapMs = 250, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), previousSecret = "",
 } = {}) {
   const doc = createJsonDocument({ file: join(dir, "seller-weekly-note.json"), log });
@@ -115,11 +122,13 @@ export function createWeeklyNote({
     const r = await doc.update((b) => { const s = shape(b); return fn(s) === SKIP_UPDATE ? SKIP_UPDATE : s; }, { fallback: null });
     if (!r.ok) { log("[seller-weekly-note] a store write failed"); throw bad("unavailable", 503); }
     const s = shape(r.body), h = Object.keys(s.subs).length > 0 || Object.keys(s.never).length > 0 || Object.keys(s.boxes).length > 0;
-    // /privacy describes the note while any address or do-not-mail code is held (src/seller-weekly-note-legal.js).
-    if (h !== held) { held = h; try { onRecords(h); } catch { /* a notice never fails a write */ } }
+    // /privacy describes the note while any address or do-not-mail code is held (src/seller-weekly-note-legal.js),
+    // and the first purchase email while any choice of it is.
+    const f = Object.values(s.subs).some((x) => x.firstSale);
+    if (h !== held || f !== heldFirst) { held = h; heldFirst = f; try { onRecords(h, f); } catch { /* a notice never fails a write */ } }
     return s;
   }
-  let held = null;
+  let held = null, heldFirst = null;
   const read = () => write(() => SKIP_UPDATE);
 
   const mac = (text) => createHmac("sha256", secret).update(text).digest("base64url").slice(0, 32);
@@ -150,6 +159,12 @@ export function createWeeklyNote({
   }
   let faultSaidAt = -Infinity;
   const enabled = () => on() && Boolean(secret) && typeof send === "function" && Boolean(caps);
+  const firstOn = () => enabled() && firstSaleOn();
+  /** The box is offered: the switch is on and our record, read now, shows no earlier purchase. Unreadable, it is not. */
+  async function firstSaleOpen(seller) {
+    if (!firstOn()) return false;
+    try { return !(await firstBought([seller])).has(seller); } catch { return false; }
+  }
 
   // ---- the form's token: this seller, proved with this digest, until `exp` --------
   const formSig = (seller, digest, exp) => mac(`seller-weekly-note-form:${seller}\n${digest}\n${exp}`);
@@ -173,13 +188,15 @@ export function createWeeklyNote({
    * A signup from the proven page's form. Throws a refusal (`reason`: off,
    * expired, email, unavailable); otherwise answers { ok: true } whatever the
    * store holds for the address, and the link goes out as the cap allows.
+   * `firstSale` is the box for the one email at the first purchase: a confirmed
+   * address that ticks it later is sent a link too, since its first one did not ask.
    */
-  async function signup({ seller, digest, exp, sig, email } = {}) {
+  async function signup({ seller, digest, exp, sig, email, firstSale = false } = {}) {
     if (!enabled()) throw bad("off", 503);
     if (!formOk({ seller, digest, exp, sig }) || !listed(seller)) throw bad("expired", 403);
     const em = String(email ?? "").trim().toLowerCase();
     if (em.length > 254 || !EMAIL_RE.test(em) || /[\u0000-\u0020\u007f]/.test(em)) throw bad("email");
-    const t = now(), fresh = `sn_${randomBytes(9).toString("base64url")}`, code = boxCode(em), today = dayOf(t);
+    const t = now(), fresh = `sn_${randomBytes(9).toString("base64url")}`, code = boxCode(em), today = dayOf(t), first = firstSale === true && firstOn();
     let fault = 0;
     await write((s) => {
       dropExpired(s, t);
@@ -188,18 +205,18 @@ export function createWeeklyNote({
       rekey(s, em);
       if (Object.hasOwn(s.never, code)) return undefined;
       const mine = Object.values(s.subs).filter((x) => x.seller === seller);
-      if (mine.some((x) => x.status === "active" && boxCode(x.email) === code)) return undefined;
+      if (mine.some((x) => x.status === "active" && boxCode(x.email) === code && (!first || x.firstSale))) return undefined;
       const asks = own(s.asks, seller)?.d === today ? s.asks[seller].n : 0;
       if (asks >= SELLER_CONFIRMS_PER_DAY || Object.keys(s.subs).length >= MAX_SUBS) return undefined;
       const same = mine.find((x) => x.status === "pending" && boxCode(x.email) === code);
-      if (same && (Number.isFinite(same.want) || t - (same.confirmSentAt || 0) < CONFIRM_GAP_MS)) return undefined;
+      if (same && Boolean(same.firstSale) === first && (Number.isFinite(same.want) || t - (same.confirmSentAt || 0) < CONFIRM_GAP_MS)) return undefined;
       // One mailbox, however many listings name it: a few links a day and a few in 30 days, then none, with the same answer.
       const box = boxTimes(own(s.boxes, code), t);
       if (box.filter((v) => t - v < DAY).length >= MAILBOX_CONFIRMS_PER_DAY || box.length >= MAILBOX_CONFIRMS_30_DAYS) return undefined;
       s.boxes[code] = { at: [...box, t], k: keyId }; trimBoxes(s.boxes);
       for (const x of mine) if (x.status === "pending") delete s.subs[x.id];
       s.asks[seller] = { d: today, n: asks + 1 };
-      s.subs[fresh] = { id: fresh, seller, email: em, digest: String(digest), status: "pending", consent: WEEKLY_NOTE_CONSENT, createdAt: t, want: t };
+      s.subs[fresh] = { id: fresh, seller, email: em, digest: String(digest), status: "pending", consent: WEEKLY_NOTE_CONSENT, createdAt: t, want: t, ...(first ? { firstSale: { v: FIRST_SALE_CONSENT, at: t, state: "asked" } } : {}) };
       return undefined;
     });
     // Codes another secret made cannot be checked against this address: nobody new is taken, with the usual answer.
@@ -225,7 +242,10 @@ export function createWeeklyNote({
         const skip = dropExpired(s, t) ? undefined : SKIP_UPDATE;
         const next = Object.values(s.subs).filter((y) => y.status === "pending" && Number.isFinite(y.want) && !(y.hold > t) && !(t - y.claim <= CONFIRM_GAP_MS)).sort((a, b) => a.want - b.want)[0];
         if (!next) return skip;
-        next.claim = t; x = { ...next };
+        next.claim = t;
+        // Switched off since the box was ticked: the email does not name it, so confirming must not start it.
+        if (next.firstSale && !firstOn()) delete next.firstSale;
+        x = { ...next };
         return undefined;
       });
       if (!x) return;
@@ -238,7 +258,7 @@ export function createWeeklyNote({
       });
       if (!await caps.takeConfirm()) { await release(true, false); return; }
       const stopUrl = link(boxCode(x.email), "stop");
-      const r = await send({ to: x.email, ...buildNoteConfirmEmail({ seller: x.seller, url: link(x.id, "confirm"), stopUrl, sender: sender() }), replyTo: sender().contact, headers: { "List-Unsubscribe": `<${stopUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }, idempotencyKey: `snc-${x.id}` });
+      const r = await send({ to: x.email, ...buildNoteConfirmEmail({ seller: x.seller, url: link(x.id, "confirm"), stopUrl, sender: sender(), also: x.firstSale ? FIRST_SALE_CONFIRM : "" }), replyTo: sender().contact, headers: { "List-Unsubscribe": `<${stopUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }, idempotencyKey: `snc-${x.id}` });
       const sent = r.ok || (r.status === 409 && r.code === "invalid_idempotent_request");
       // Never taken by the provider (its limit, or our key): the place goes back.
       const untaken = [401, 403, 429].includes(r.status);
@@ -262,10 +282,12 @@ export function createWeeklyNote({
         ok = Boolean(x) && !expired(x, t);
         if (!ok || x.status === "active") return SKIP_UPDATE;
         // One address a listing: the one confirmed last.
-        for (const y of Object.values(s.subs)) if (y.seller === x.seller && y.status === "active") delete s.subs[y.id];
-        x.status = "active"; x.confirmedAt = t;
-        // The week under way is not sent: the first note is the next Monday's, a whole week after this.
-        x.week = mondayOf(t);
+        // The week under way is not sent: the first note is the next Monday's, a whole week after this. The same
+        // mailbox asking again (to add the first purchase email) keeps its place, unless a send of its is under way.
+        let week = mondayOf(t);
+        for (const y of Object.values(s.subs)) if (y.seller === x.seller && y.status === "active") { if (!y.claim && y.week && codesOf(x.email).includes(boxCode(y.email))) week = y.week; delete s.subs[y.id]; }
+        x.status = "active"; x.confirmedAt = t; x.week = week;
+        if (x.firstSale) { if (firstOn()) { x.firstSale.state = "watching"; x.firstSale.since = t; } else delete x.firstSale; }
         for (const f of ["confirmSentAt", "want", "hold", "claim"]) delete x[f];
         return undefined;
       });
@@ -277,6 +299,11 @@ export function createWeeklyNote({
     if (!enabled() || !linkOk(id, k, "confirm")) return "gone";
     try { const x = own((await read()).subs, id); return !x || expired(x, now()) ? "gone" : x.status === "active" ? "done" : "open"; }
     catch { return "open"; }
+  }
+  /** Whether a confirm link's signup also asks for the first purchase email, for the page's words. */
+  async function firstSaleAsked(id, k) {
+    if (!firstOn() || !linkOk(id, k, "confirm")) return false;
+    try { return Boolean(own((await read()).subs, id)?.firstSale); } catch { return false; }
   }
   /** Deletes the signup, on or off. A link whose signup is already gone is answered ok too. */
   async function unsubscribe(id, k) {
@@ -377,10 +404,11 @@ export function createWeeklyNote({
     const sent = r.ok || (r.status === 409 && r.code === "invalid_idempotent_request");
     if (!sent && [401, 403, 429].includes(r.status)) {
       // Refused before the provider took it. With no earlier try under this claim nothing can have gone out, so it
-      // is not claimed and not counted today. After a try that got no answer the note may be out already: the
-      // claim stays, so it is repeated only while the provider still holds its key, and never after.
+      // is not claimed and not counted today. After a try that got no answer, or under a claim an earlier
+      // run made (`counted`: a server that died after the provider took the note wrote nothing down), the note may
+      // be out already: the claim stays, so it is repeated only while the provider still holds its key, and never after.
       let untried = false;
-      await write((s) => { const x = own(s.subs, id); untried = Boolean(x?.claim) && !x.claim.tried; if (!untried) return SKIP_UPDATE; delete x.claim; return undefined; });
+      await write((s) => { const x = own(s.subs, id); untried = !counted && Boolean(x?.claim) && !x.claim.tried; if (!untried) return SKIP_UPDATE; delete x.claim; return undefined; });
       if (untried) await caps.returnDaily();
       return "limit";
     }
@@ -394,7 +422,7 @@ export function createWeeklyNote({
     // The refusal is this listing's turn: it goes to the back of the order, so one refused address is never tried
     // ahead of sellers who are waiting. `before` says it was refused in an earlier week's run too.
     let untried = false, before = false;
-    await write((s) => { const x = own(s.subs, id); if (!x) return SKIP_UPDATE; untried = Boolean(x.claim) && !x.claim.tried; if (untried) delete x.claim; before = Boolean(x.refusedWeek) && x.refusedWeek < monday; x.refusedWeek = monday; x.refusedAt = now(); cycleOf(s, monday).refused[id] = 1; return undefined; });
+    await write((s) => { const x = own(s.subs, id); if (!x) return SKIP_UPDATE; untried = !counted && Boolean(x.claim) && !x.claim.tried; if (untried) delete x.claim; before = Boolean(x.refusedWeek) && x.refusedWeek < monday; x.refusedWeek = monday; x.refusedAt = now(); cycleOf(s, monday).refused[id] = 1; return undefined; });
     if (untried) await caps.returnDaily();
     permanent = { id, way: `${r.status} ${r.code || ""}`.trim(), before };
     return "permanent";
@@ -438,6 +466,7 @@ export function createWeeklyNote({
 
   /** When a signup last had its turn: a note sent, or a send the provider refused. */
   const turn = (x) => Math.max(x.lastSentAt || 0, x.refusedAt || 0);
+  const firstSalePass = createFirstSalePass({ on: firstOn, read, write, link, send, caps, sender, listed, indexReady, proofHeld, statusUrl, firstBought, leaseHeld: () => leaseStillHeld(TICK_LEASE), now, sleep, gapMs, log });
   let ticking = false;
   async function tickOnce() {
     if (ticking) return { busy: true };
@@ -450,6 +479,8 @@ export function createWeeklyNote({
       await endList(s0, t);
       if (!enabled()) return { ...out, stopped: "off" };
       await drain();
+      // The one email at a first purchase, on every tick. Whatever goes wrong in it, the weekly notes go on.
+      if (firstOn()) try { out.firstSale = await firstSalePass(); } catch { log("[seller-weekly-note] the first purchase emails could not be looked at; tried again on the next run"); }
       const monday = mondayOf(t);
       if (t < Date.parse(`${monday}T00:00:00Z`) + SEND_HOUR_UTC * 3_600_000) return { ...out, stopped: "not-yet" };
       // Judged only against a loaded index: a seller is never called gone while it is still being read in.
@@ -505,6 +536,7 @@ export function createWeeklyNote({
       warnings: [...(otherKey ? [`Signups are not taken: ${keyFaultWords(otherKey)}, and keep it set while suppressionKeys.previousKey is above 0.`] : []), ...(previousKey ? [`Previous secret still needed: ${previousKey} code(s). Keep NEWSLETTER_SECRET_PREVIOUS set until this count reads 0.`] : [])],
       enabled: enabled(), pending: all.filter((x) => x.status === "pending").length, active: all.filter((x) => x.status === "active").length,
       dueThisWeek: all.filter((x) => x.status === "active" && String(x.week || "") < monday).length, doNotEmail: Object.keys(s.never).length, mailboxCodes: Object.keys(s.boxes).length, skippedLate: s.late, deletedRefused: s.gone, pausedUntil: s.pause > now() ? new Date(s.pause).toISOString() : null,
+      firstSale: { enabled: firstOn(), ...firstSaleCounts(all) },
       deletesListAt: s.offSince ? new Date(s.offSince + LIST_KEEP_MS).toISOString() : null,
     };
   }
@@ -518,5 +550,5 @@ export function createWeeklyNote({
     setTimeout(run, firstMs).unref?.();
   }
   function stop() { if (timer) clearInterval(timer); timer = null; }
-  return { enabled, formFields, signup, confirm, confirmState, unsubscribe, stopMail, linkOk, link, tick, stats, offsetFor, start, stop, idle: async () => { while (work.size) await Promise.allSettled([...work]); } };
+  return { enabled, firstSaleOn: firstOn, firstSaleOpen, firstSaleAsked, formFields, signup, confirm, confirmState, unsubscribe, stopMail, linkOk, link, tick, stats, offsetFor, start, stop, idle: async () => { while (work.size) await Promise.allSettled([...work]); } };
 }

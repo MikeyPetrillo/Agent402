@@ -86,7 +86,7 @@ import requests
 from ._shared import (
     UNSET as _UNSET, Agent402Error, AsyncJobPendingError, BadInputError, CallFailedError, InsufficientFundsError,
     NetworkError, OpenJobs, PaymentRedirectError, PaymentRefusedError, RateLimitedError, RequestFailedError, ResponseTooLargeError,
-    ServerError, SpendingLimitError, UnknownToolError, WalletRequiredError, base_url_setting, credits_key_setting as _credits_key,
+    ServerError, SpendingLimitError, UnknownToolError, WalletRequiredError, PaymentSetupRequiredError, PAYMENT_SETUP_REQUIRED, WALLET_REQUIRED, base_url_setting, credits_key_setting as _credits_key,
     LOST, UnreadCalls, credits_refusal, daily_limit_setting, error_of_answer, max_per_call_setting, network_error, next_step, read_credits_balance,
     said_of, tool_error_result, wants_job,
 )
@@ -94,7 +94,7 @@ from ._shared import (
 # The first x402 SDK release with register_policy and the before- and
 # after-creation hooks the spending guard registers.
 _MIN_X402 = "2.0.0"
-__version__ = "0.2.3"
+__version__ = "1.0.0"
 DEFAULT_BASE = "https://agent402.tools"
 # The User-Agent product token that names this package on every request.
 _USER_AGENT = f"agent402-worker-functions-py/{__version__}"
@@ -1193,7 +1193,7 @@ class _Client:
             raise TypeError(f"call takes the tool's slug as a string (got {type(slug).__name__})")
         entry = next((e for e in self.pricing().get("endpoints", []) if e.get("slug") == slug), None)
         if not entry:
-            raise UnknownToolError(f'unknown tool "{slug}": use agent402_find or agent402_search to discover one', slug=slug, status=404)
+            raise UnknownToolError(f'unknown tool "{slug}": use agent402_find or agent402_search to discover one', slug=slug, status=404, find_tool="agent402_find")
         method, path = entry["method"], entry["path"]
         # One purchase per call(): a key of its own, sent with every request of
         # this call, so a later call with the same input buys a fresh answer.
@@ -1533,7 +1533,7 @@ def _text(v: Any) -> str:
     return v if isinstance(v, str) else _json.dumps(v)
 
 
-_ERROR_CODE = {"SPENDING_LIMIT": "spend_limit", "WALLET_REQUIRED": "payment_required", "INSUFFICIENT_FUNDS": "payment_required",
+_ERROR_CODE = {"SPENDING_LIMIT": "spend_limit", "PAYMENT_SETUP_REQUIRED": "payment_required", "INSUFFICIENT_FUNDS": "payment_required",
                "PAYMENT_REFUSED": "payment_required", "BAD_INPUT": "invalid_parameters", "UNKNOWN_TOOL": "unknown_tool"}
 
 
@@ -1816,5 +1816,5 @@ def agent402_worker_config(id: str = "agent402_worker", worker_description: Opti
 __all__ = ["agent402_function_specs", "agent402_functions", "agent402_worker_config", "coerce_arg", "credits_balance", "tool_error_result",
            "Agent402Error", "AsyncJobPendingError", "BadInputError", "CallFailedError", "InsufficientFundsError", "NetworkError", "PaymentRedirectError",
            "PaymentRefusedError", "RateLimitedError", "RequestFailedError", "ResponseTooLargeError", "ServerError", "UnknownToolError",
-           "SpendingLimitError", "WalletRequiredError", "InputError", "FLAGSHIP_SLUGS",
+           "SpendingLimitError", "WalletRequiredError", "PaymentSetupRequiredError", "PAYMENT_SETUP_REQUIRED", "WALLET_REQUIRED", "InputError", "FLAGSHIP_SLUGS",
            "DEFAULT_MAX_PER_CALL_USD", "MAX_POW_DIFFICULTY", "MAX_VALIDITY_SECONDS", "MAX_ROWS", "__version__", "DEFAULT_BASE"]

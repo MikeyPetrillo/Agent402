@@ -25,7 +25,7 @@
 // nonce is never shown and is never a lookup key: the buyer holds the tx.
 import { isHostedService, operatorContactText } from "./operator-identity.js";
 import { refundsByTransaction } from "./refund-ledger.js";
-import { publicRefundStatus, REFUND_LEAD_ORDER, PUBLIC_REFUND_STATUSES } from "./refund-status-word.js";
+import { publicRefundStatus, publicRefundStatusOf, REFUND_LEAD_ORDER, PUBLIC_REFUND_STATUSES } from "./refund-status-word.js";
 
 // The large crawl's rows keyed `<tx>#unread` and `<tx>#undelivered` name their settlement too.
 const KEYED_EVIDENCE = /^(0x[0-9a-fA-F]{64})#(?:0x[0-9a-fA-F]{64}|unread|undelivered)$/;
@@ -109,9 +109,12 @@ const NOTES = {
     ? "The refund went unclaimed for three years and was reported and paid to the North Carolina Department of State Treasurer as unclaimed property; the owner can claim it there, and can write to us at help@agent402.tools for the report reference."
     : `The refund went unclaimed for three years and was reported and paid to a state's unclaimed property program; the owner can claim it there, and can write to ${operatorContactText()} for the report reference.`,
 };
-// The ledger's status as the public answer names it: a row held as blocked
-// reads `held` (recorded, under review, not paid), never `none`.
-const publicStatusOf = publicRefundStatus;
+// A ledger row as the public answer names it: a row held as blocked reads
+// `held` (recorded, under review, not paid), never `none`; so does an owed row
+// of the class its writer holds for review (a kept answer that was lost),
+// whose 409 promised no payment (src/refund-status-word.js). The row's class
+// decides it (its `hangupReason`); its note is never read here.
+const publicStatusOf = publicRefundStatusOf;
 
 /** The public answer for one row (or null = none). Same key set always.
  *  `found` is true exactly when status is not "none" (so it says no more than
@@ -119,7 +122,7 @@ const publicStatusOf = publicRefundStatus;
  *  amount a refund repays (`amountUsd`, kept for earlier readers); `txUrl`
  *  is the payment itself on its explorer. */
 export function publicRefundView(tx, row, rows = row ? [row] : []) {
-  const status = row && NOTES[publicStatusOf(row.status)] ? publicStatusOf(row.status) : "none";
+  const status = row && NOTES[publicStatusOf(row)] ? publicStatusOf(row) : "none";
   const has = status !== "none";
   const refundTx = has && status === "paid" && row.paidTx ? String(row.paidTx) : null;
   const price = has ? Number(Number(row.priceUsd || 0).toFixed(6)) : null;
@@ -139,10 +142,10 @@ export function publicRefundView(tx, row, rows = row ? [row] : []) {
     note: NOTES[status],
     // Every refund recorded for this transaction (one, except where several
     // payments settled in it), oldest first; empty when there is none.
-    refunds: rows.filter((r) => r && NOTES[publicStatusOf(r.status)] && r.status !== "none").map((r) => {
+    refunds: rows.filter((r) => r && NOTES[publicStatusOf(r)] && r.status !== "none").map((r) => {
       const sent = r.status === "paid" && r.paidTx ? String(r.paidTx) : null;
       const p = Number(Number(r.priceUsd || 0).toFixed(6));
-      return { status: publicStatusOf(r.status), priceUsd: p, amountUsd: p, refundTx: sent, refundTxUrl: sent ? explorerTxUrl(r.network, sent) : null, refundedAt: sent && r.resolvedAt ? new Date(r.resolvedAt).toISOString() : null };
+      return { status: publicStatusOf(r), priceUsd: p, amountUsd: p, refundTx: sent, refundTxUrl: sent ? explorerTxUrl(r.network, sent) : null, refundedAt: sent && r.resolvedAt ? new Date(r.resolvedAt).toISOString() : null };
     }),
   };
 }
@@ -176,7 +179,7 @@ export function refundLookup(input, { byTransaction = refundsByTransaction } = {
   const seen = new Map();
   for (const k of keys) for (const r of byTransaction(k) || []) if (r && !seen.has(r.evidence)) seen.set(r.evidence, r);
   const rows = [...seen.values()];
-  const lead = LEAD_ORDER.map((s) => rows.find((r) => publicStatusOf(r.status) === publicStatusOf(s))).find(Boolean) || null;
+  const lead = LEAD_ORDER.map((s) => rows.find((r) => publicStatusOf(r) === publicRefundStatus(s))).find(Boolean) || null;
   return publicRefundView(keys[0], lead, rows);
 }
 

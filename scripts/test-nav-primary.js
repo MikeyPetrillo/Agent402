@@ -70,7 +70,9 @@ for (const decide of [false, true]) {
   // index, followed by a named button that names its panel and starts collapsed.
   const triggers = [...page.desktop.matchAll(/<a class="ml-nav-link[^"]*" href="[^"]+"[^>]*>(?:(?!<\/a>)[\s\S])*<\/a><button type="button" class="mlnav-toggle" tabindex="-1" aria-expanded="false" aria-controls="([^"]+)" aria-label="[^"]+ menu">/g)].map((m) => m[1]);
   const panels = (page.desktop.match(/class="mlnav-dd"/g) || []).length;
-  ok(panels > 0 && triggers.length === panels && triggers.every((id) => page.desktop.includes(`<span class="mlnav-dd" id="${id}">`)), `every dropdown word is followed by a named button carrying aria-expanded="false" and aria-controls naming its panel${tag} (${triggers.join(", ")}; ${panels} panels)`);
+  // The ids the panels carry, read off the page and compared as a set: no markup is built from a captured id.
+  const panelIds = new Set([...page.desktop.matchAll(/<span class="mlnav-dd" id="([^"]+)">/g)].map((m) => m[1]));
+  ok(panels > 0 && triggers.length === panels && panelIds.size === panels && triggers.every((id) => panelIds.has(id)), `every dropdown word is followed by a named button carrying aria-expanded="false" and aria-controls naming its panel${tag} (${triggers.join(", ")}; ${panels} panels)`);
   ok(!/<a class="ml-nav-link[^"]*"[^>]*aria-expanded/.test(page.desktop), `no section word carries aria-expanded: the link only navigates${tag}`);
 
   // Exactly one primary action: one destination and label, in the bar and

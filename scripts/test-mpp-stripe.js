@@ -18,7 +18,7 @@ process.env.BASE_URL = "https://agent402.tools";
 import express from "express";
 import { createHmac } from "node:crypto";
 import Stripe from "stripe";
-import { Challenge, Credential, Method } from "mppx";
+import { Challenge, Credential, Method, Store } from "mppx";
 import { stripe as stripeMethods } from "mppx/server";
 import {
   stripeEnabled, mintStripeChallenge, checkStripeCredentialBinding,
@@ -41,7 +41,7 @@ const SECRET = createHmac("sha256", process.env.STRIPE_SECRET_KEY).update("mpp-c
 const priceFor = (m, p) => p === "/paid" ? { priceUsd: 0.50, identityBound: false } : p === "/premium" ? { priceUsd: 5.00, identityBound: false } : p === "/id" ? { priceUsd: 1.00, identityBound: true } : p === "/cheap" ? { priceUsd: 0.001, identityBound: false } : p === "/third" ? { priceUsd: 0.50, identityBound: false, paysThirdParty: true } : p === "/long" ? { priceUsd: 5.00, identityBound: false, longRunning: true } : null;
 
 // A stripe method purely for building test challenges (no API call in mint).
-const testMethod = stripeMethods.spt({ client: new Stripe("sk_test_fakekey"), networkId: PROFILE, paymentMethodTypes: ["card"], livemode: false });
+const testMethod = stripeMethods.spt({ client: new Stripe("sk_test_fakekey"), networkId: PROFILE, paymentMethodTypes: ["card"], livemode: false, store: Store.memory() });
 
 // ---- mint ----
 ok(stripeEnabled(), "stripeEnabled true with both env vars");

@@ -60,6 +60,9 @@ commits = [
 ]
 # Matched against each finding's captured secret.
 regexes = [
+  # receipt-verify/sample/receipt.txt: the package's sample receipt, signed once
+  # by a test key that was never saved. Public, signs nothing else; pinned exactly.
+  '''^eyJhbGciOiJFZERTQSIsImtpZCI6InNhbXBsZS1ub3QtYWdlbnQ0MDIiLCJ0eXAiOiJhZ2VudDQwMi1yZWNlaXB0K2p3cyJ9\.eyJ2IjoxLCJpZCI6InNhbXBsZSIsImlzcyI6Imh0dHBzOi8vc2FtcGxlLmludmFsaWQiLCJpYXQiOiIyMDI2LTEyLTMxVDAwOjAwOjAwLjAwMFoiLCJtZXRob2QiOiJQT1NUIiwicGF0aCI6Ii9hcGkvc2FtcGxlIiwic2x1ZyI6InNhbXBsZSIsInJlcXVlc3RTaGEyNTYiOiI1ZGRhOTAxMGI1MzIzODcwOTYzN2RmN2UxMjMyMjNmYjQ3Njg5YTcxYWM0ZWI0NzM1ZjRlYTI3NGI0NDFlZGQ1IiwicmVzcG9uc2VTaGEyNTYiOiIyOTNlNmE0OWVlMjg0ODlmOWNiYTlhYTJkMTRjZmQ0Nzg4MTI0NjlkZWMxMTYyOTQ3OTY0NWYyYWQ4MGRhOTA1IiwicHJpY2VVc2QiOiIwIiwicmFpbCI6InNhbXBsZSIsIm5ldHdvcmsiOm51bGwsInBheWVyIjpudWxsLCJzZXR0bGVtZW50IjpudWxsfQ\.wBx4s4OrTuRG9GtCNBYtDnhhK0gDc2O37fVnxgWD7KztOcd2HIZNoMERMvXs_ZGSxSTUpQKTMnD6RfveCUDeCw$''',
   # scripts/test-request-board-stdio.js: the second published test account of
   # the common local EVM dev chains (public, in every dev-chain README). Not a
   # credential; pinned exactly.

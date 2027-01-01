@@ -38,6 +38,7 @@ process.env.LEDGER_MIRROR_MARGIN_MS = "400";
 
 const sdb = await import("../src/state-db.js");
 const rl = await import("../src/refund-ledger.js");
+const { lostAnswerDebt } = await import("../src/idempotency-files.js");
 const T = `${sdb.stateDbSchema()}.refunds`;
 const pgRows = async (where = "TRUE", params = []) => (await sdb.stateQuery(`SELECT * FROM ${T} WHERE ${where} ORDER BY id`, params)).rows;
 
@@ -119,6 +120,15 @@ try {
     ok((await rl.recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: base.payer, priceUsd: 0.05, tx: o, httpStatus: 500 })) === false && Number((await pgRows("evidence = $1", [o]))[0].price_usd) === 0.01, "control: another tool's duplicate is not raised");
   }
   {
+    // A row raised by a lost kept answer carries its reason with its note: held in the lookup and in the refund run alike.
+    {
+      const { publicRefundStatusOf } = await import("../src/refund-status-word.js");
+      const own = { slug: "site-crawl-large", network: "eip155:8453", payer: "0xAbCd0000000000000000000000000000000000c7", tx: "0x" + "d9".repeat(32) };
+      await rl.recordRefundOwed({ ...own, priceUsd: 0.14, httpStatus: 200, note: "site-crawl-large-unread: 30 of 100 pages requested at https://a.example" });
+      ok((await rl.recordRefundOwed(lostAnswerDebt({ ...own, priceUsd: 0.2 }, { lost: true }))) === true, "crawl: a lost kept answer raises the row");
+      const [r] = await pgRows("evidence = $1", [own.tx]);
+      ok(Number(r.price_usd) === 0.2 && r.hangup_reason === "kept answer lost" && publicRefundStatusOf(rl.refundByEvidence(own.tx)) === "held", `and the row says why, in Postgres and the mirror (${r.hangup_reason})`);
+    }
     // The crawl's unread pages keyed apart (`<tx>#unread`): a hang-up debt for
     // the same settlement books the rest, and the resend that serves the stored
     // answer voids only that, in either order; at most one unread row a settlement.

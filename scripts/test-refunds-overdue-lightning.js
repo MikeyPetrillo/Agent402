@@ -32,7 +32,7 @@ await runLightningOverdueScenario({ L, R, B, store, ok, reset: async () => { awa
   const body = src.slice(at, src.indexOf("refundsOwedWord(", at));
   ok(at > 0 && /const lnOverdue = overdueLightningEvidence\(\);/.test(body)
     && /const awaitingClaim = lnOverdue\.length \? await refundsAwaitingClaim\(\{ store: lightningInvoices\(\), hashes: lnOverdue \}\)\.catch\(\(\) => null\) : null;/.test(body)
-    && /refundAlarmStatus\(\{ owedHours, noticeMinutes, awaitingClaim \}\)/.test(body), "server.js reads the claim store for the overdue Lightning debts and passes the answer to refundAlarmStatus");
+    && /refundAlarmStatus\(\{ owedHours, noticeMinutes, awaitingClaim, ownPayer: /.test(body), "server.js reads the claim store for the overdue Lightning debts and passes the answer to refundAlarmStatus");
 }
 
 // /terms states the same rule: the window ends the wait, and a claim is taken

@@ -28,7 +28,11 @@ const args = process.argv.slice(2);
 let out = null, kid = null;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--kid") { kid = args[++i] ?? ""; continue; }
-  if (args[i].startsWith("--")) fail(`unknown option ${args[i]}`);
+  if (args[i].startsWith("--")) {
+    // Named only when it is letters and hyphens: a key typed there is not printed.
+    const name = args[i].split("=", 1)[0];
+    fail(`unknown option ${name.length <= 40 && /^--[A-Za-z][A-Za-z-]*$/.test(name) ? name : "(not shown)"}`);
+  }
   if (out) fail("one output path only");
   out = args[i];
 }

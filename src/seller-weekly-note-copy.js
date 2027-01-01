@@ -33,6 +33,8 @@ export const weeklyNoteOn = (env = process.env) => weeklyNoteAsked(env) && weekl
 export const NOTE_FORM_TITLE = "Get these numbers by email";
 export const NOTE_FORM_WHAT = "A free note about this listing, about once a week, usually on a Monday. It says how often the listing was shown and opened last week, what our router bought from it, and how many searches in up to three of its topics none of our own tools matched. It can also carry one line about our ads. It never says what anyone searched for or who searched.";
 export const NOTE_FORM_FINE = "We email you a link to confirm first. Every note has a link to unsubscribe. The note stops if the listing is removed or the proof file is gone or changed.";
+/** /sell, under Manage your listing, while the note is on. */
+export const SELL_NOTE = "Prove you run the host on your status page, and you can ask for a free email about your listing, about once a week. We email you a link to confirm first, and every note has a link to unsubscribe.";
 export const NOTE_FORM_BUTTON = "Email me the weekly note";
 /** The answer a signup gets, whatever the store holds for the address. */
 export const NOTE_SENT_TITLE = "Check your inbox";
@@ -65,6 +67,9 @@ export const NOTE_PAGES = Object.freeze({
   bad: ["That link did not work", "The link is not complete, has expired or was canceled. To sign up again, open your listing's status page and enter your secret."],
   busy: ["Please try again", "We could not save that just now. Please open the link again in a minute."],
 });
+/** How to stop the note when a link is damaged, said after NOTE_PAGES.bad. `contact` is the operator's contact
+ *  address (OPERATOR_CONTACT_EMAIL; help@agent402.tools on the hosted service); with none, nothing is added. */
+export const noteStopHelp = (contact) => (contact ? `To stop the note, use the link at the bottom of any note we sent you, or write to ${contact} and we will stop it.` : "");
 
 // ---- topics -----------------------------------------------------------------------
 const LABEL = new Map(TOPICS.map((t) => [t.id, t.label]));
@@ -119,9 +124,13 @@ const para = (t) => `<p style="margin:0 0 14px">${t}</p>`;
 const list = (items) => `<ul style="padding-left:20px;margin:0 0 14px">${items.map((x) => `<li style="margin:0 0 6px">${esc(x)}</li>`).join("")}</ul>`;
 const head = (t) => `<h2 style="font-size:17px;margin:24px 0 8px">${esc(t)}</h2>`;
 
-export function buildNoteConfirmEmail({ seller, url, stopUrl, sender = null }) {
+/** The day, sender and layout helpers, for the one other email this list sends (src/seller-first-sale-copy.js). */
+export const noteDay = day, noteFrom = fromLine, noteHtml = Object.freeze({ wrap, para, fine, fineLink });
+
+/** `also`: a sentence for something else asked for on the same form (src/seller-first-sale-copy.js), or nothing. */
+export function buildNoteConfirmEmail({ seller, url, stopUrl, sender = null, also = "" }) {
   const host = hostOf(seller);
-  const lead = `Someone who showed the owner proof for the listing ${host} asked us to send its free weekly note to this address. If that was you, open this link and press the button. Nothing is sent until you do.`;
+  const lead = `Someone who showed the owner proof for the listing ${host} asked us to send its free weekly note to this address. If that was you, open this link and press the button.${also ? ` ${also}` : ""} Nothing is sent until you do.`;
   const no = `Not you? Ignore this email and we will delete this address within 3 days.${fromLine(sender)}`;
   const html = wrap(`<h2 style="font-size:17px;margin:0 0 10px">Confirm the weekly note</h2>${para(esc(lead))}<p style="margin:22px 0"><a href="${esc(url)}" style="background:#0F5E43;color:#fff;text-decoration:none;padding:12px 20px;border-radius:999px;display:inline-block">Confirm</a></p>${fine(`${esc(no)} ${fineLink(stopUrl, "Don't email me again")}`)}`);
   return { subject: headerText(`Confirm the weekly note for ${host}`, 120), html, text: `${lead}\n\n${url}\n\n${no}\nDon't email me again: ${stopUrl}` };

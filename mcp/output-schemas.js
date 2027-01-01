@@ -159,6 +159,8 @@ const toolHit = {
     slug: { type: "string", description: "Catalog tool slug (kebab-case)" },
     price: { type: "string", description: "List price, e.g. $0.001" },
     access: { type: "string", description: "free here vs wallet required" },
+    free: { type: "boolean", description: "Whether the tool runs free through proof-of-work" },
+    freeVia: { type: ["string", "null"], description: "\"proof-of-work\" for a free tool, else null" },
     description: { type: "string" },
     inputSchema: { type: "object", description: "JSON Schema for the tool's params", additionalProperties: true },
     name: { type: "string" },
@@ -253,6 +255,7 @@ export const META_OUTPUT_SCHEMAS = {
       solanaWallet: { description: "Solana address when a key is configured" },
       network: { type: "string" },
       networks: { type: "array", items: { type: "string" } },
+      networksSetting: { type: "object", additionalProperties: true, description: "Present when AGENT402_NETWORKS is set: allowed (the networks it allows), unknown (entries that name no network, which allow nothing) and problem" },
       tools: { type: "integer" },
       payableWithCompute: { type: "integer" },
       needPayment: { type: "integer", description: "Tools proof-of-work does not pay: creditsPay plus walletOnly" },
@@ -572,7 +575,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj)) {
  * Hosted URL is parameterized; npm / Claude Code / Grok Build notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.25.3";
+export const AGENT402_MCP_VERSION = "0.25.4";
 /** What to do after changing the pinned version (the text src/mcp-flagship.js
  *  serves): an app's first start on a new version downloads it, which can
  *  outlast the app's start-up limit. */
@@ -660,12 +663,12 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.25.3"],
+          args: ["-y", "agent402-mcp@0.25.4"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.25.3",
+    npm: "npx -y agent402-mcp@0.25.4",
     warmCache: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} --version`,
     afterVersionChange: afterVersionChangeText(),
     // One command: the client configs, a wallet only when asked, a free proof call.
@@ -694,7 +697,11 @@ export const HOSTED_SERVICE_URL = "https://agent402.tools";
 /** The wires the hosted line names for `baseUrl`: both for the hosted
  *  service, none for any other server. */
 export function hostedConnectorWiresFor(baseUrl) {
-  return String(baseUrl || "").replace(/\/+$/, "") === HOSTED_SERVICE_URL ? HOSTED_CONNECTOR_WIRES : {};
+  // Closing slashes are counted off the end, not matched: one pass whatever the text.
+  const b = String(baseUrl || "");
+  let end = b.length;
+  while (end > 0 && b.charCodeAt(end - 1) === 47) end--;
+  return b.slice(0, end) === HOSTED_SERVICE_URL ? HOSTED_CONNECTOR_WIRES : {};
 }
 
 /** How the hosted connector's paid tools are paid, in the words of its one

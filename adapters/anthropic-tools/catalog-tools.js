@@ -188,7 +188,12 @@ export function catalogToolRunner({ getJSON, call, creditsPayFor = () => true })
     if (name === "catalog_call") {
       const slug = String(a.slug ?? "").trim();
       if (!slug) throw inputError('catalog_call needs a "slug": find one with catalog_find');
-      return call(slug, paramsOf(slug, a.params));
+      const params = paramsOf(slug, a.params);
+      try { return await call(slug, params); } catch (e) {
+        // The model holds catalog_find, not the client: an unknown slug points there.
+        if (e?.code === "UNKNOWN_TOOL") { e.message = `unknown tool "${slug}": use catalog_find to discover one`; e.findTool = "catalog_find"; }
+        throw e;
+      }
     }
     throw inputError(`${name} is not a catalog tool (${CATALOG_TOOL_NAMES.join(", ")})`);
   };

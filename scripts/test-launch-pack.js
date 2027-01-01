@@ -14,6 +14,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { PACK_STEPS, __test } from "../src/tools/skill-runner.js";
 import { ALL_SKILL_PACKS } from "../src/skills.js";
+import { emptyPromisedArrays } from "./sweep-shape.js";
 import { launchPackAnswer, LAUNCH_PACK_LIMITS, LAUNCH_PACK_NOTICE } from "../src/tools/launch-pack.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
@@ -90,6 +91,18 @@ const HEADERS = { headers: { "content-security-policy": "default-src 'self'; fra
   } });
   ok(out.summary === "3/4 steps succeeded" && out.fixes.length === 0 && out.fixCount.high === 0 && out.ready === true, `a clean site with one failed step answers no fixes (${out.fixes.map((f) => f.check).join()})`);
   ok(out.notChecked.some((n) => n.check === "page-speed"), "the failed step is listed in notChecked");
+  // The example check (scripts/sweep-shape.js): the pack's example is our own
+  // site, so an empty list is a true answer, but only while the same answer
+  // shows nothing to list.
+  const op = { responses: { 200: { content: { "application/json": { example: ALL_SKILL_PACKS.find((p) => p.slug === "launch-pack").answerExample } } } } };
+  const hollow = (b) => emptyPromisedArrays("/api/skill/launch-pack", op, b).join();
+  const withStep = (slug, step) => ({ ...out, steps: out.steps.map((s) => (s.slug === slug ? { ...s, ...step } : s)) });
+  ok(hollow(out) === "", "the example check accepts an empty fix list from a clean site, the step that did not run named");
+  ok(hollow({ ...out, notChecked: [] }) === "fixes", "not when a failed step is left unnamed");
+  ok(hollow(withStep("launch-check", { ok: false, result: undefined })) === "fixes" && hollow({ fixes: [] }) === "fixes", "not when the launch check itself did not answer");
+  ok(hollow(withStep("launch-check", { result: { checks: [{ id: "title", result: "fail" }] } })) === "fixes", "not when a check failed and the list dropped it");
+  ok(hollow(withStep("page-speed", { ok: true, result: { webVitals: { lcpMs: 4100 }, opportunities: [] } })) === "fixes" && hollow(withStep("http-headers", { result: { security: { findings: [] } } })) === "fixes", "not when the page is slow or a security header is missing and the list dropped it");
+  ok(emptyPromisedArrays("/api/skill/other", op, out).join() === "fixes", "no other route is excused");
 }
 
 // Caps: the list is a page of at most maxFixes, said in fields.

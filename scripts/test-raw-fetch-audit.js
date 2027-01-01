@@ -55,7 +55,7 @@ const L = (note) => ({ cls: "loopback", note });
 // Call sites, per file, in order of appearance.
 const CALLS = {
   "src/algorand-sellers.js": [F("Algorand facilitator, configured base")],
-  "src/backup.js": [F("object store endpoint from config, SigV4 signed")],
+  "src/s3-wire.js": [F("object store endpoint from config (the backup bucket, the kept-answers bucket), SigV4 signed; the deadline is joined into the signal built beside the call", { t: "init" })],
   "src/circle-facilitator.js": [F("Circle facilitator: constant base, redirect refused, byte cap; the deadline rides in the request init", { t: "init" })],
   "src/gateway-nanopayments.js": [F("Circle Gateway: constant base, redirect refused, byte cap; the deadline rides in the request init", { t: "init" })],
   "src/email.js": [F("mail provider A"), F("mail provider B"), F("mail provider B, a list email: constant address, 12 s deadline, no caller input in the URL")],

@@ -258,6 +258,10 @@ ok(applyInputAliases({ domain: "x" }, { discovery: {} }).length === 0, "a tool w
     ok(ignoredShapeParams({ url: "u", formats: ["markdown"], onlyMainContent: true }, EXTRACT).length === 0, "extract: markdown-only formats and onlyMainContent:true are what the tool does, so nothing is reported");
     ok(ignoredShapeParams({ url: "u", formats: ["markdown", "html"], onlyMainContent: false }, EXTRACT).join() === "formats,onlyMainContent", "extract: an html format or onlyMainContent:false is named as not applied");
     ok(ignoredShapeParams({ q: "x", type: "auto" }, tool("dns", ["name"], ["name", "type"])).length === 0, "a tool outside the scoped sets never reports ignoredParams");
+    ok(ignoredShapeParams({ date: "2026-01-02" }, tool("treasury-yield-curve", [], [])).join() === "date", "a latest-only tool names a date it did not read");
+    ok(ignoredShapeParams({ from: "USD", to: "EUR", date: "2020-01-02" }, tool("fx-rate", ["from", "to"], ["from", "to", "amount"])).join() === "date", "fx-rate too, and never its own from and to");
+    ok(ignoredShapeParams({ days: 5, startDate: "2026-01-01" }, tool("treasury-yield-history", [], ["days", "maturity"])).join() === "startDate", "a declared count of days is not named, a start date is");
+    ok(ignoredShapeParams({ seriesId: "DGS10", start: "2026-01-01", order: "desc" }, tool("us-macro-series", ["seriesId"], ["seriesId", "startDate", "endDate", "limit", "order"])).join() === "start", "us-macro-series names a window field it does not read");
     ok(ignoredShapeParams({ q: "x", type: "news" }, tool("search", ["q"], ["q", "type"])).length === 0, "a field the tool declares is never reported as ignored");
   }
   {

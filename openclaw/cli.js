@@ -13,7 +13,7 @@ import { mkdirSync, readFileSync, existsSync, statSync, realpathSync } from "nod
 import { pathToFileURL } from "node:url";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { STATE_DIR, CREDITS_KEY_FILE, WALLET_KEY_FILE, CONFIG_WALLET_KEY_FILE, SPEND_FILE, cleanCreditsKey, resolveCreditsKey, resolveWalletKey, heldKeysNotice, resolvePayFetch, createWalletFile, maxPerCallUsd, maxPerCallProblem, dailyLimitUsd, dailyLimitProblem, DEFAULT_DAILY_LIMIT_USD, USDC_BASE, DEFAULT_BASE_RPC, uptoReady } from "./index.js";
+import { homeProblem, hideKeyLikePaths, STATE_DIR, CREDITS_KEY_FILE, WALLET_KEY_FILE, CONFIG_WALLET_KEY_FILE, SPEND_FILE, cleanCreditsKey, resolveCreditsKey, resolveWalletKey, heldKeysNotice, resolvePayFetch, rpcErrorText, createWalletFile, maxPerCallUsd, maxPerCallProblem, dailyLimitUsd, dailyLimitProblem, DEFAULT_DAILY_LIMIT_USD, USDC_BASE, DEFAULT_BASE_RPC, uptoReady } from "./index.js";
 import { startProxy, loadRoutes, resolveUpstream, envKeysGoTo, noAnswerError, isCreditsKeyForm, keySpaceNote, DEFAULT_MODEL_ALIAS } from "./proxy.js";
 import { capValue } from "./spend.js";
 import { providerModelsConfig, defaultPrimary, AUTO_ID, OPENCLAW_MIN_INPUT_CHARS } from "./models.js";
@@ -24,6 +24,12 @@ const args = process.argv.slice(2);
 const cmd = args[0] || "help";
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
 const has = (k) => args.includes(k);
+// What is wrong with a command it does not have. A key can be typed there by
+// mistake, so it is named only as an option of letters and hyphens, up to 40.
+function commandProblem(arg) {
+  const name = arg.split("=", 1)[0];
+  return `${arg.startsWith("-") ? "unknown option" : "unknown command"} ${name.length <= 40 && /^--?[A-Za-z][A-Za-z-]*$/.test(name) ? name : "(not shown)"}`;
+}
 const out = (s) => process.stdout.write(s + "\n");
 
 /** The provider block for openclaw.json (JSON, so it can be merged; OpenClaw reads JSON5 which is a superset). */
@@ -65,7 +71,9 @@ function capFlags() {
   for (const [flag, key] of [["--max-per-call", "maxPerCallUsd"], ["--daily-limit", "dailyLimitUsd"]]) {
     if (!has(flag)) continue;
     const v = opt(flag);
-    try { if (v == null || v.startsWith("--")) throw new TypeError("missing value"); capValue(v); } catch (e) { return { error: `${flag} takes a USD amount, 0 or "off" (${e.message})` }; }
+    // The value is not repeated: a key pasted there by mistake stays off the screen.
+    if (v == null || v.startsWith("--")) return { error: `${flag} needs a value: a USD amount, 0 or "off"` };
+    try { capValue(v); } catch { return { error: `${flag} takes a USD amount of 0 or more, or "off"` }; }
     cfg[key] = v;
   }
   return { cfg };
@@ -79,6 +87,11 @@ async function main() {
   }
   const { upstream, from: upstreamFrom, conflict } = resolveUpstream(opt("--upstream"), { from: "--upstream" });
   if (conflict) console.error(conflict);
+  // A folder setting that reads as a key or a recovery phrase: nothing is made
+  // or printed with it.
+  const badHome = homeProblem();
+  if (badHome) { console.error(badHome); return 2; }
+  hideKeyLikePaths([process.env.AGENT402_HOME, process.env.AGENT402_OPENCLAW_HOME]);
   if (!/^https?:\/\/[^\s/]/i.test(upstream)) { console.error(`${upstreamFrom} is not an http(s) address`); return 2; }
   // A key from the environment or a stored file is not used at another host
   // named by --upstream (./proxy.js envKeysGoTo).
@@ -216,6 +229,7 @@ async function main() {
     await new Promise(() => {}); // run until killed
   }
 
+  const rpc = (opt("--rpc") || process.env.AGENT402_BASE_RPC || DEFAULT_BASE_RPC).trim();
   // One-time USDC -> Permit2 approval on Base so the wallet can pay ACTUAL
   // usage over `upto` instead of the per-request quote over `exact`.
   if (cmd === "permit2-approve") {
@@ -224,7 +238,6 @@ async function main() {
     try {
       const [{ createPermit2ApprovalTx, getPermit2AllowanceReadParams }, { createWalletClient, createPublicClient, http }, { privateKeyToAccount }, { base }] = await Promise.all([import("@x402/evm/upto/client"), import("viem"), import("viem/accounts"), import("viem/chains")]);
       const account = privateKeyToAccount(pk);
-      const rpc = (opt("--rpc") || process.env.AGENT402_BASE_RPC || DEFAULT_BASE_RPC).trim();
       const pub = createPublicClient({ chain: base, transport: http(rpc) });
       const read = () => pub.readContract(getPermit2AllowanceReadParams({ tokenAddress: USDC_BASE, ownerAddress: account.address }));
       if (uptoReady(await read())) { out(`already approved: ${account.address} has a Permit2 allowance on USDC (Base); the proxy pays actual usage plus the per-request fixed part (upto)`); return 0; }
@@ -235,7 +248,7 @@ async function main() {
       await pub.waitForTransactionReceipt({ hash, timeout: 120_000 });
       out(uptoReady(await read()) ? `approved: ${account.address} can now pay actual usage plus the per-request fixed part over upto. Restart the gateway.` : "transaction confirmed but the allowance still reads low - check the wallet on basescan");
       return 0;
-    } catch (e) { console.error(`permit2-approve failed: ${String(e?.message || e).slice(0, 300)}`); return 1; }
+    } catch (e) { console.error(`permit2-approve failed: ${rpcErrorText(e, rpc)}`); return 1; }
   }
 
   // Address + USDC balance of the wallet the proxy pays from. Read-only.
@@ -245,13 +258,13 @@ async function main() {
     try {
       const [{ createPublicClient, http, erc20Abi, formatUnits }, { privateKeyToAccount }, { base }] = await Promise.all([import("viem"), import("viem/accounts"), import("viem/chains")]);
       const account = privateKeyToAccount(pk);
-      const pub = createPublicClient({ chain: base, transport: http((opt("--rpc") || process.env.AGENT402_BASE_RPC || DEFAULT_BASE_RPC).trim()) });
+      const pub = createPublicClient({ chain: base, transport: http(rpc) });
       const bal = await pub.readContract({ address: USDC_BASE, abi: erc20Abi, functionName: "balanceOf", args: [account.address] });
       out(`address: ${account.address}`);
       out(`USDC on Base: $${formatUnits(bal, 6)}`);
       if (bal === 0n) out(`fund it: send USDC on Base (eip155:8453) to ${account.address}`);
       return 0;
-    } catch (e) { console.error(`wallet: ${String(e?.message || e).slice(0, 200)}`); return 1; }
+    } catch (e) { console.error(`wallet: ${rpcErrorText(e, rpc)}`); return 1; }
   }
 
   if (cmd === "doctor") {
@@ -266,10 +279,10 @@ async function main() {
       try {
         const [{ getPermit2AllowanceReadParams }, { createPublicClient, http }, { privateKeyToAccount }, { base }] = await Promise.all([import("@x402/evm/upto/client"), import("viem"), import("viem/accounts"), import("viem/chains")]);
         const account = privateKeyToAccount(walletPk);
-        const pub = createPublicClient({ chain: base, transport: http((process.env.AGENT402_BASE_RPC || DEFAULT_BASE_RPC).trim()) });
+        const pub = createPublicClient({ chain: base, transport: http(rpc) });
         const allowance = await pub.readContract(getPermit2AllowanceReadParams({ tokenAddress: USDC_BASE, ownerAddress: account.address }));
         out(`wallet ${account.address}: ${uptoReady(allowance) ? "pays actual usage plus the per-request fixed part (upto; Permit2 approved)" : "pays the per-request quote (exact) - run permit2-approve once to pay actual usage plus the per-request fixed part"}`);
-      } catch (e) { out(`wallet: allowance unreadable (${String(e?.message || e).slice(0, 80)})`); }
+      } catch (e) { out(`wallet: allowance unreadable (${rpcErrorText(e, rpc)})`); }
     }
     try { const r = await loadRoutes(upstream, fetch, { pricing }); out(`gateway: ok, ${r.size} models (${pricing} pricing: ${[...r.values()].filter((x) => x.metered).length} metered)`); } catch (e) { out(`gateway: could not read the models of ${upstream}: ${e?.message || e}`); return 1; }
     // A key that cannot pay, or that could not be checked, is a non-zero exit.
@@ -288,7 +301,7 @@ async function main() {
     return 0;
   }
 
-  console.error(`unknown command: ${cmd}`); return 2;
+  console.error(`${commandProblem(cmd)}. Run agent402-model-provider help for the commands`); return 2;
 }
 
 // Entry guard that survives npm's bin SYMLINK and paths with spaces: Node

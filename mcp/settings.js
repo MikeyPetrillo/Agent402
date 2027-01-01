@@ -3,8 +3,9 @@
 // ./test-surface.js holds the README to it: every setting the README names is
 // here, every setting here is in the README and in `--help`, and the hosts
 // the README says `init` sets up are the hosts named here. It imports only
-// node:fs, so the start-up path stays as light as it was.
-import { readFileSync } from "node:fs";
+// node:fs and node:path, so the start-up path stays as light as it was.
+import { readFileSync, statSync } from "node:fs";
+import { resolve, normalize, delimiter } from "node:path";
 
 /** This package's version, from its own package.json: beside this file in the
  *  npm package, one folder up in the desktop bundle (which keeps the package's
@@ -62,7 +63,7 @@ export const SETTINGS = Object.freeze([
   ["AGENT402_MAX_USD_PER_DAY", "cap on USD spent per UTC day, kept across restarts (default: none)"],
   ["AGENT402_DAILY_LIMIT_USD", "other name for AGENT402_MAX_USD_PER_DAY; with both set the lower applies"],
   ["AGENT402_MAX_USD_PER_MONTH", "cap on USD spent per UTC month, kept across restarts (default: none)"],
-  ["AGENT402_NETWORKS", "chains to pay on, in order (for example base,solana)"],
+  ["AGENT402_NETWORKS", "pay only on these chains; the order breaks price ties (for example base,solana)"],
   ["AGENT402_TOOLS", "comma-separated tool slugs to list first-class (default: the flagship set)"],
   ["AGENT402_SHOW_ROUTER", "1: list router.execute and sellers.list without a wallet"],
   ["AGENT402_URL", "target service (default https://agent402.tools)"],
@@ -82,6 +83,7 @@ export const SETTINGS = Object.freeze([
   ["AGENT402_OUTSIDE_MAX_PER_SELLER_DAY", "pay.fetch: most USD to one seller per UTC day (default 2)"],
   ["AGENT402_OUTSIDE_AUTO_USD", "pay.fetch: pay a known seller without asking below this (default 0.05)"],
   ["AGENT402_OUTSIDE_SESSIONS", "pay.fetch: only (default), prefer or off: when an MPP session is opened"],
+  ["AGENT402_PURCHASE_RECORD_URL", "pay.fetch: public https address of a purchase record you choose (default: none)"],
   ["AGENT402_ALLOW_PRIVATE_URLS", "1: pay.fetch may reach a private or loopback address"],
   ["AGENT402_LINK_PAY", "on: pay.fetch may pay card sellers through your own Link CLI"],
   ["AGENT402_LINK_CLI", "the Link CLI command, when it is not link-cli on the PATH"],
@@ -113,6 +115,54 @@ export function walletKeyAlias(env = process.env) {
   return null;
 }
 
+/** Whether a value reads as a key or a recovery phrase, whatever it was set
+ *  as: a secret's usual prefix, 11 or more words of a phrase, or one long run
+ *  of a key's letters and digits (base64 writes a slash now and then, so a few
+ *  are allowed). So does an address (https://...), which can carry one. Such a
+ *  value is never printed. An absolute path is none. */
+export function readsAsKey(value) {
+  const v = String(value ?? "").trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return true;
+  if (/^([A-Za-z0-9+/]{43}=|[A-Za-z0-9+/]{86}==)$/.test(v)) return true; // 32 or 64 bytes in base64, whatever its slashes
+  const words = v.split(/[\s,]+/);
+  if (words.length >= 11 && words.every((w) => /^[A-Za-z]{3,8}$/.test(w))) return true;
+  if (/^(sk|pk|rk|whsec|ghp|a402)_[^\s/]{12,}$/.test(v)) return true;
+  if (!/^[A-Za-z0-9+=_-][A-Za-z0-9+/=_-]{31,}$/.test(v)) return false;
+  if (/^(0x)?[0-9a-f]+$/i.test(v) || (/\d/.test(v) && /^([A-Z0-9]+|[a-z0-9]+)$/.test(v))) return true;
+  return /[A-Z]/.test(v) && /[a-z]/.test(v) && /\d/.test(v) && v.split("/").length - 1 <= v.length / 16;
+}
+/** Whether the value of a setting that names a folder reads as a key or a
+ *  recovery phrase typed in the wrong place: no folder that exists, no path's
+ *  own start or separator, and long with no space, or many words. */
+export function looksMisplaced(value) {
+  const v = String(value ?? "").trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return true; // an address, not a folder
+  if (!v || /[\\/]/.test(v) || /^[.~]/.test(v)) return false;
+  try { if (statSync(v).isDirectory()) return false; } catch { /* not there */ }
+  return v.split(/[\s,]+/).length >= 11 || /^\S{32,}$/.test(v);
+}
+/** Why a folder setting cannot be used, said without its value, or "". */
+export function folderSettingProblem(name, value) {
+  const v = String(value ?? "").trim();
+  if (/^(\$\{?[A-Za-z_]\w*\}?|%[A-Za-z_]\w*%)([\\/]|$)/.test(v)) {
+    try { if (statSync(v).isDirectory()) return ""; } catch { /* not there */ }
+    return `${name} begins with a variable that was not expanded (such as $HOME), so it names no folder. Write the full path in its place.`;
+  }
+  return looksMisplaced(v) ? `${name} does not read as a folder (its value is not shown, in case it is a key). Set it to a full path, or remove it to use the default folder.` : "";
+}
+/** Keep these settings' values out of everything this process prints, when
+ *  they read as a key though they can be a folder (base64 can hold a slash). */
+export function hideKeyLikePaths(values, streams = [process.stdout, process.stderr]) {
+  const forms = [...new Set(values.map((v) => String(v ?? "").trim()).filter(readsAsKey).flatMap((v) => [v, normalize(v)]))].sort((a, b) => b.length - a.length);
+  if (!forms.length) return;
+  for (const s of streams) {
+    const write = s.write.bind(s);
+    s.write = (chunk, ...rest) => write(typeof chunk === "string" ? forms.reduce((t, f) => t.split(f).join("(folder name not shown)"), chunk) : chunk, ...rest);
+  }
+}
+/** The values of the folder settings that read as a key, kept out of everything printed. */
+export const misplacedValues = (env = process.env) => [env.AGENT402_CONFIG_DIR, env.AGENT402_OUTPUT_DIR, ...String(env.AGENT402_INPUT_DIRS || "").split(delimiter)].filter((v) => readsAsKey(v) || looksMisplaced(v));
+
 /** The names the service address is set under, in the order they are read:
  *  the same in every Agent402 package. */
 export const URL_NAMES = Object.freeze(["AGENT402_URL", "AGENT402_BASE_URL", "AGENT402_UPSTREAM"]);
@@ -123,7 +173,7 @@ export function serviceUrlSetting(env = process.env) {
   const set = URL_NAMES.map((name) => ({ name, value: bare(env[name]) })).filter((s) => s.value);
   if (!set.length) return null;
   const others = set.slice(1).filter((s) => s.value !== set[0].value).map((s) => s.name);
-  return { ...set[0], conflict: others.length ? `${set[0].name} and ${others.join(" and ")} name different addresses; using ${set[0].name} (${set[0].value.replace(/[^\x21-\x7e]/g, "?").slice(0, 200)})` : "" };
+  return { ...set[0], conflict: others.length ? `${set[0].name} and ${others.join(" and ")} name different addresses; using ${set[0].name}` : "" };
 }
 /** The server AGENT402_URL (or its other names) gives when it is not the default (a self-hosted
  *  one), else "" (the default needs no line). */
@@ -135,15 +185,56 @@ export function ownServerUrl(env = process.env) {
 }
 /** Where this run's server is: the one AGENT402_URL names, or the default. */
 export const serverUrl = (env = process.env) => ownServerUrl(env) || "https://agent402.tools";
+/** Every AGENT402_KEY_STORE value but auto (the default). */
+export const KEY_STORE_VALUES = Object.freeze(["macos", "windows", "secret-tool", "file", "off"]);
+/** Where this run keeps its keys, when that is not the default place:
+ *  AGENT402_CONFIG_DIR (made absolute: a client starts the server from a
+ *  folder of its own) and AGENT402_KEY_STORE, each only when it is set. Never
+ *  a key or any other setting. */
+export function storeSettings(env = process.env) {
+  const dir = String(env.AGENT402_CONFIG_DIR || "").trim();
+  const store = String(env.AGENT402_KEY_STORE || "").trim().toLowerCase();
+  return { ...(dir ? { AGENT402_CONFIG_DIR: resolve(dir) } : {}), ...(KEY_STORE_VALUES.includes(store) ? { AGENT402_KEY_STORE: store } : {}) };
+}
+/** The settings a client entry made by this run carries: the server it uses
+ *  and where its keys are kept, so the server the client starts reads the key
+ *  stored here. {} when all are the defaults. */
+export function entrySettings(env = process.env) {
+  const url = ownServerUrl(env);
+  return { ...(url ? { AGENT402_URL: url } : {}), ...storeSettings(env) };
+}
+/** One argument as a person pastes it into a shell, quoted only when it has to be. */
+export function shellWord(text, platform = process.platform) {
+  const s = String(text);
+  if (platform === "win32") return /^[\w@%+=:,.~/\\-]+$/.test(s) ? s : `"${s.replace(/"/g, "")}"`;
+  return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
+}
+/** An argument that is not known, as printed back. Only one in the shape of an
+ *  option is named, without its value: anything else can be a wallet key or a
+ *  credits key typed in the wrong place. */
+export function shownArgument(arg) {
+  const s = String(arg);
+  if (!s.startsWith("-")) return "unexpected argument (not shown)";
+  const name = s.split("=", 1)[0];
+  return `unknown option ${name.length <= 40 && /^--?[A-Za-z][A-Za-z-]*$/.test(name) ? name : "(not shown)"}`;
+}
+/** The first argument a command that takes `known` ones does not know, as
+ *  printed back ("" when there is none). */
+export function unknownOptionText(argv, known = []) {
+  const a = argv.find((x) => !known.includes(x));
+  return a === undefined ? "" : shownArgument(a);
+}
 /** `npx -y agent402-mcp@<version> <rest>` as a person pastes it: with another
- *  server configured the line names it, or a new terminal would run the
- *  command against the default one. */
+ *  server or another place for the keys configured, the line names it, or a
+ *  new terminal would run the command against the default one. */
 export function pasteCommand(rest, { version = packageVersion(), env = process.env, platform = process.platform } = {}) {
   const run = `npx -y agent402-mcp@${version}${rest ? ` ${rest}` : ""}`;
   const url = ownServerUrl(env).replaceAll("'", "%27");
-  if (!url) return run;
-  if (platform === "win32") return `cmd /c "set AGENT402_URL=${url.replace(/[&^|<>()%]/g, "^$&")}&& ${run}"`;
-  return `AGENT402_URL=${/^[\w:/.%~[\]-]+$/.test(url) && !/[[\]]/.test(url) ? url : `'${url}'`} ${run}`;
+  const store = Object.entries(storeSettings(env));
+  if (!url && !store.length) return run;
+  if (platform === "win32") return `cmd /c "${[...(url ? [["AGENT402_URL", url]] : []), ...store].map(([k, v]) => `set ${k}=${v.replace(/[&^|<>()%]/g, "^$&")}&& `).join("")}${run}"`;
+  const words = url ? [`AGENT402_URL=${/^[\w:/.%~[\]-]+$/.test(url) && !/[[\]]/.test(url) ? url : `'${url}'`}`] : [];
+  return [...words, ...store.map(([k, v]) => `${k}=${shellWord(v, platform)}`), run].join(" ");
 }
 
 /** What `--help` prints. */
@@ -170,5 +261,5 @@ export function usageText(version, env = process.env) {
 
 /** What an unknown first argument (or `wallet` subcommand) prints on stderr. */
 export function unknownCommandText(what, version) {
-  return `unknown command ${String(what).replace(/[^\x20-\x7e]/g, "?").slice(0, 60)}\nRun npx -y agent402-mcp@${version} --help for the commands. With no command, the MCP server starts.`;
+  return `${shownArgument(what)}\nRun npx -y agent402-mcp@${version} --help for the commands. With no command, the MCP server starts.`;
 }

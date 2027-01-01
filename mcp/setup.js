@@ -3,10 +3,10 @@
 // the client config that needs no AGENT_KEY variable. The key is never
 // printed, logged or passed on a command line.
 import { configDir } from "./config-dir.js";
-import { packageVersion } from "./settings.js";
+import { packageVersion, entrySettings, shellWord, unknownOptionText } from "./settings.js";
 import { DAY_CAP_HOW } from "./spend-ledger.js";
 import { evmKeyOrNull, EVM_KEY_FORM } from "./wallet-key.js";
-import { keyStoreKind, storeKey, removeKeyFile, runCommand } from "./key-store.js";
+import { keyStoreKind, storeKey, fileReason, removeKeyFile, runCommand } from "./key-store.js";
 
 const VERSION = packageVersion();
 export const SETUP_USAGE = `Usage: npx -y agent402-mcp@${VERSION} setup
@@ -52,13 +52,16 @@ export function readHiddenLine(input, output, prompt) {
   });
 }
 
-/** The config snippets for each client, pinned to this version. */
+/** The config snippets for each client, pinned to this version. They name the
+ *  server and the place the key is kept when this run uses ones of its own
+ *  (./settings.js entrySettings), so the client's server finds the key. */
 // The config carries no spending cap: none is written by default
 // (DAY_CAP_HOW, printed after it, says how to add one).
-export function configSnippets(version = VERSION) {
-  const json = JSON.stringify({ mcpServers: { agent402: { command: "npx", args: ["-y", `agent402-mcp@${version}`] } } }, null, 2);
+export function configSnippets(version = VERSION, { env = process.env, platform = process.platform } = {}) {
+  const own = entrySettings(env);
+  const json = JSON.stringify({ mcpServers: { agent402: { command: "npx", args: ["-y", `agent402-mcp@${version}`], ...(Object.keys(own).length ? { env: own } : {}) } } }, null, 2);
   return {
-    claudeCode: `claude mcp add agent402 -s user -- npx -y agent402-mcp@${version}`,
+    claudeCode: ["claude", "mcp", "add", "agent402", "-s", "user", ...Object.entries(own).flatMap(([k, v]) => ["-e", `${k}=${v}`]), "--", "npx", "-y", `agent402-mcp@${version}`].map((w) => shellWord(w, platform)).join(" "),
     claudeDesktop: json,
     cursor: json,
   };
@@ -71,10 +74,12 @@ async function addressOf(key) {
 
 /**
  * Run the setup. Returns the process exit code.
- * @param {{input?: NodeJS.ReadStream, output?: NodeJS.WriteStream, env?: object, run?: Function, platform?: string}} o
+ * @param {{argv?: string[], input?: NodeJS.ReadStream, output?: NodeJS.WriteStream, env?: object, run?: Function, platform?: string}} o
  */
-export async function runSetup({ input = process.stdin, output = process.stdout, env = process.env, run = runCommand, platform = process.platform } = {}) {
+export async function runSetup({ argv = [], input = process.stdin, output = process.stdout, env = process.env, run = runCommand, platform = process.platform } = {}) {
   const say = (s = "") => output.write(`${s}\n`);
+  const bad = unknownOptionText(argv);
+  if (bad) { say(bad); say(SETUP_USAGE); return 1; }
   const dir = configDir({ env, platform });
   let kind = keyStoreKind({ env, platform, run });
   if (kind === "off") { say("AGENT402_KEY_STORE=off turns every key store off, so setup has nowhere to keep the key. Unset it and run setup again."); return 1; }
@@ -92,11 +97,11 @@ export async function runSetup({ input = process.stdin, output = process.stdout,
     if (!key && !input.isTTY) return 1;
   }
   if (!key) return 1;
-  let saved = storeKey(key, { kind, dir, run });
+  let saved = storeKey(key, { kind, dir, run, why: fileReason({ env }) });
   if (!saved.stored && kind !== "file") {
     say(`Note: ${saved.reason}; storing it in a file instead.`);
     kind = "file";
-    saved = storeKey(key, { kind, dir, run });
+    saved = storeKey(key, { kind, dir, run, why: fileReason({ env, refused: true }) });
   } else if (saved.stored && kind !== "file") removeKeyFile(dir);
   if (!saved.stored) { say(`Could not store the key: ${saved.reason}.`); return 1; }
   const address = await addressOf(key);
@@ -104,7 +109,7 @@ export async function runSetup({ input = process.stdin, output = process.stdout,
   say(`Stored in ${saved.where}.${address ? ` Wallet ${address}.` : ""}`);
   if (saved.warning) say(`Warning: ${saved.warning}.`);
   say("Fund that wallet with USDC on Base. A Base payment needs no ETH: you sign an authorization and the facilitator pays the network fee.");
-  const s = configSnippets();
+  const s = configSnippets(VERSION, { env, platform });
   say("");
   say("Claude Code, run:");
   say(`  ${s.claudeCode}`);

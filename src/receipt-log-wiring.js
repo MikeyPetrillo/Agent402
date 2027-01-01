@@ -41,8 +41,10 @@ function startLeftover({ leased, log }) {
   first.unref?.();
 }
 
-/** Mount the log. Answers true when it is on. `deps`: { baseUrl, limiter, clientIp, leased, eligible } (eligible: receipts are signed here and this is not FREE_MODE). */
-export function mountReceiptLog(app, { baseUrl, limiter, clientIp, leased, eligible = true, env = process.env, log = console.log }) {
+/** Mount the log. Answers true when it is on. `deps`: { baseUrl, limiter, clientIp, leased, eligible, freeMode } (eligible: receipts are signed here and this is not FREE_MODE; freeMode only picks the words of the log line). */
+export function mountReceiptLog(app, { baseUrl, limiter, clientIp, leased, eligible = true, freeMode = false, env = process.env, log = console.log }) {
+  // Asked for but not possible here: say so once, or the operator sees only routes that do not exist.
+  if (!eligible && receiptLogEnabled(env)) log(`[receipt-log] RECEIPT_LOG=on is ignored: ${freeMode ? "FREE_MODE is on, so no receipt is signed" : "receipts are not signed here (set RECEIPT_SIGNING_KEY and RECEIPT_SIGNING_KEY_ID)"}; the log's routes are not served`);
   if (!eligible || !receiptLogEnabled(env)) { startLeftover({ leased, log }); return false; }
   void recordLegalSwitches({ RECEIPT_LOG: true });
   void beginReceiptLog().catch((e) => console.warn(`[receipt-log] the first day is not read yet (${String(e?.message || e).slice(0, 120)}); nothing is written until it is`));

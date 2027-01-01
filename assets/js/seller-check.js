@@ -27,13 +27,26 @@
     var address = document.getElementById("check-origin").value.trim();
     if (!raw && !address) { line("p", "Give your API's address, or paste a document."); text.focus(); return; }
     if (!raw) { ask("/api/index/check", { origin: address }, null); return; }
+    // A terminal paste: the prompt and curl's own lines before the answer go.
+    var start = /^(?:[$%>*]|[^\n]*\bcurl )/.test(raw) ? raw.search(/^(?:< )?HTTP\/[\d.]+ \d{3}/m) : 0;
+    if (start > 0) raw = raw.slice(start);
+    if (/^< HTTP\//.test(raw)) raw = raw.replace(/^(?:[*>] .*|>)\r?(?:\n|$)/gm, "").replace(/\* Connection #\d+ to host \S{1,255} left intact\s*$/, "");
     // A PAYMENT-REQUIRED header is base64: the JSON inside it is the 402.
     var header = "";
     if (/^[A-Za-z0-9+\/_=-]{40,}$/.test(raw)) {
       try { var inner = atob(raw.replace(/-/g, "+").replace(/_/g, "/")); JSON.parse(inner); header = raw; raw = inner; } catch (e) { /* not a header: read as it is */ }
     }
-    var kind = kindOf(raw), body = {};
+    var body = {};
     if (address) body.origin = address;
+    // A whole answer pasted with its headers ("curl -i"): a 402 is sent as it
+    // is, and the server reads its headers. Of any other, the body is read.
+    if (/^(?:< )?payment-required:/im.test(raw.slice(0, 65536)) || /^(?:< )?HTTP\/[\d.]+ 402\b/.test(raw)) {
+      body.paymentRequired = raw;
+      ask("/api/index/validate", body, "paymentRequired");
+      return;
+    }
+    for (var head; /^(?:< )?HTTP\/[\d.]+ \d{3}/.test(raw) && (head = raw.match(/\n(?:<[ \t]*)?\r?\n/));) raw = raw.slice(head.index + head[0].length).trim();
+    var kind = kindOf(raw);
     body[kind] = kind !== "paymentRequired" ? raw : header ? { status: 402, headers: { "PAYMENT-REQUIRED": header } } : { status: 402, body: raw };
     ask("/api/index/validate", body, kind);
   });

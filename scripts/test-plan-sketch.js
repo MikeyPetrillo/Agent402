@@ -143,7 +143,7 @@ ok(!/\breq\?\.ip\b/.test(findFn) && /computeFind = async \(q, k, meter = null, i
   ok((server.match(/computeFind\(q, k, meter, req\.ip, \{ quiet, onRecorded: /g) || []).length === 1 && /computeFind\(q, k, meter, req\.ip, \{ quiet, onRecorded: /.test(serve), "the shared find serving path hands computeFind the caller IP");
   ok(/app\.get\("\/api\/find", \(req, res\) => \{[\s\S]{0,700}?return serveFindQuery\(req, res,/.test(server) && /app\.post\("\/api\/find", \(req, res\) => serveFindQuery\(req, res,/.test(server) && /wellKnownSearchHandler\(\{ serveFind: serveFindQuery,/.test(server) && (server.match(/\bcomputeFind\(/g) || []).length === 1, "both /api/find routes and /.well-known/search go through it, and nothing else calls computeFind");
 }
-ok(/const plan = q \? planSketchFor\(q\) : null;\s*if \(plan\) out\.plan = plan;/.test(server), "/api/route attaches the sketch");
+ok(/const plan = q \? planSketchFor\(q\) : null;[\s\S]{0,900}?\n  const out = await computeRoute\([^\n]*\n  if \(plan\) out\.plan = plan;/.test(server), "/api/route attaches the sketch");
 ok(/buildPlanSketch\(taskStr,/.test(mcp) && /\.\.\.\(plan \? \{ plan \} : \{\}\)/.test(mcp), "the connector's catalog.find attaches the sketch");
 ok(!/multiStep/.test(server), "the fixed multiStep pointer is gone (decide is named inside a sketch instead)");
 

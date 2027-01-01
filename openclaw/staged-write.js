@@ -312,9 +312,9 @@ const CLAIMS_MAX = 16;
  */
 export function lockBeside(file, { waitMs = 250, staleMs = 10_000, uncomparedStaleMs = LOCK_UNCOMPARED_STALE_MS, alive = pidAlive, startOf = processStartOf, now = () => Date.now() } = {}) {
   const lock = `${file}.lock`;
-  const until = now() + waitMs;
   const token = randomBytes(9).toString("hex");
-  const start = ownStartOf(startOf);
+  const start = ownStartOf(startOf); // may run `ps`, so the wait is counted from after it
+  const until = now() + waitMs;
   const mine = { pid: process.pid, run: RUN, token, ...(start ? { start } : {}) };
   // A pid's start time is read once per wait: a holder judged alive is read
   // again only when its pid is gone (which needs no start time).
@@ -358,6 +358,7 @@ export function lockBeside(file, { waitMs = 250, staleMs = 10_000, uncomparedSta
     }
     return false;
   };
+  let tookOver = false;
   for (;;) {
     const made = makeWhole(lock, JSON.stringify(mine));
     if (made === "made") return release;
@@ -368,7 +369,11 @@ export function lockBeside(file, { waitMs = 250, staleMs = 10_000, uncomparedSta
     // Anything at the lock's name that is not a plain file is never taken over.
     const h = st.isFile() ? holderOf(lock) : null;
     if (st.isFile() && staleAt(lock, st, h)) {
-      if (now() >= until) return null;
+      // Judging a holder can take longer than the wait (its start time is read
+      // from `ps` on a busy host), so a stale lock gets one takeover however
+      // late it was judged; only a further one is held to the deadline.
+      if (tookOver && now() >= until) return null;
+      tookOver = true;
       if (takeOver(lockIdOf(h, st))) continue;
     }
     if (now() >= until) return null;

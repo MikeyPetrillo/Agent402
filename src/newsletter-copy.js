@@ -7,6 +7,7 @@
 import { newsletterOn, newsletterAsked, newsletterTextServed } from "./newsletter-form.js";
 import { legalSwitchDate } from "./legal-switch-days.js";
 import { weeklyNoteOn } from "./seller-weekly-note-copy.js";
+import { firstSaleMailOn } from "./seller-first-sale-copy.js";
 import { PENDING_TTL_MS, SIGNUP_KEEP_MS } from "./newsletter.js";
 
 /** The day this wording was written. */
@@ -43,7 +44,11 @@ export const addressFormsWords = (env = process.env) => (weeklyNoteOn(env)
   ? "Free email\nalerts and the newsletter are the forms that take an address, and each\nsays so where you enter it"
   : "Free email\nalerts are the form that takes an address, and it\nsays so where you enter it");
 export const newsletterMailProviderWords = (env = process.env) => (newsletterOn(env) ? " The newsletter is sent through Resend." : "");
-export const newsletterConsentWords = (env = process.env) => (weeklyNoteOn(env)
+export const newsletterConsentWords = (env = process.env) => (firstSaleMailOn(env)
+  ? (newsletterTextServed(env)
+    ? { what: "for email alerts, the newsletter, the weekly seller note and the first purchase email", where: "in every alert, every issue, every note and the first purchase email" }
+    : { what: "for email alerts, the weekly seller note and the first purchase email", where: "in every alert, every note and the first purchase email" })
+  : weeklyNoteOn(env)
   ? (newsletterTextServed(env)
     ? { what: "for email alerts, the newsletter and the weekly seller note", where: "in every alert, every issue and every note" }
     : { what: "for email alerts and the weekly seller note", where: "in every alert and every note" })

@@ -1,6 +1,6 @@
 {
   "name": "agent402-structured-tools",
-  "version": "0.5.5",
+  "version": "0.6.0",
   "description": "Agent402 tools for use with LangChain.js (Agentic Finance over x402 or MPP): Agent402's 500+ pay-per-call tools and skill packs as structured tools, through four meta-tools (find/route/call/about). Formerly agent402-langchain.",
   "type": "module",
   "main": "index.js",

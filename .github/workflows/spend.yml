@@ -1,11 +1,12 @@
 name: Spend (owner dispatch)
-run-name: "Spend: ${{ inputs.job || (github.event.schedule == '17 5 * * 1' && 'report-quality (weekly, when switched on)') || 'listing-pass (weekly)' }}"
+run-name: "Spend: ${{ inputs.job || (github.event.schedule == '17 5 * * 1' && 'report-quality (weekly, when switched on)') || (github.event.schedule == '41 5 * * 4' && 'decide-golden (weekly, when switched on)') || 'listing-pass (weekly)' }}"
 
 # The one workflow that spends on demand: a paid purchase from production or
 # an outside seller, a model or vendor call billed to us, or a transfer out of
-# a burner. Dispatch only, except two weekly schedules: one starts the listing
-# pass, and one starts report-quality when the repository variable
-# REPORT_QUALITY_WEEKLY is "on" (unset: it starts nothing). Each run still
+# a burner. Dispatch only, except three weekly schedules: one starts the listing
+# pass, one starts report-quality when the repository variable
+# REPORT_QUALITY_WEEKLY is "on", and one starts decide-golden when
+# DECIDE_GOLDEN_WEEKLY is "on" (unset: they start nothing). Each run still
 # waits for the `spending` approval like every other, so nothing here spends
 # unless the owner approves it:
 #
@@ -34,6 +35,10 @@ on:
     # REPORT_QUALITY_MAX_USD (default 3.00) by the list prices of the reports
     # it asks for; the largest weekly group's list prices sum to 2.85.
     - cron: "17 5 * * 1"
+    # The weekly golden run of /api/decide. OFF unless the repository variable
+    # DECIDE_GOLDEN_WEEKLY is "on". On, the run still waits for the spending
+    # approval, and is held to DECIDE_GOLDEN_MAX_USD (default 3.00).
+    - cron: "41 5 * * 4"
   workflow_dispatch:
     inputs:
       job:
@@ -42,6 +47,7 @@ on:
         type: choice
         options:
           - report-quality
+          - decide-golden
           - catalog-buy
           - listing-pass
           - smoke-buy
@@ -280,6 +286,143 @@ jobs:
           FAILED=""
           [ "$GRADE" = "failure" ] && FAILED=failure
           TITLE="Scheduled check needs review: report-quality"
+          EXISTING=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty')
+          if [ "$FAILED" = "failure" ]; then
+            if [ -n "$EXISTING" ]; then gh issue comment "$EXISTING" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID";
+            else node scripts/check-issue.js --title "$TITLE" --trust-owner; fi
+          elif [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
+
+  # Does /api/decide still write plans that run? Its golden set
+  # (scripts/decide-golden-eval.mjs, GOLDEN) is planned on a local boot of this
+  # checkout and each plan is checked: known tools, valid parameters, no value
+  # left open, under budget. No plan is executed and no payment is made; the
+  # spend is the planner's own model calls, on the AUDIT key, never prod's.
+  # The index holds our own tools only (no crawl), so outside sellers are not
+  # in these plans. Fit is judged over OpenRouter, where a request past that
+  # leg's size limit goes to the model judge instead.
+  decide-golden:
+    if: inputs.job == 'decide-golden' || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * 4' && vars.DECIDE_GOLDEN_WEEKLY == 'on')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: spending
+    # It installs packages and runs their code, so it holds no GitHub token:
+    # decide-golden-page files the issue.
+    permissions:
+      contents: read
+    # started: set by the first step, so a job whose approval was not given
+    # never reads as a clean run.
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      grade: ${{ steps.grade.outcome == 'success' && 'success' || 'failure' }}
+    steps:
+      - name: Mark the job started
+        id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts && npm rebuild better-sqlite3
+
+      # The token the two processes share: made here, used on this machine only.
+      - name: Make the run's own service token
+        run: |
+          T=$(openssl rand -hex 24)
+          echo "::add-mask::$T"
+          echo "DECIDE_INTERNAL_TOKEN=$T" >> "$GITHUB_ENV"
+
+      # Holds no model key: every paid call is made, and metered, by the service.
+      - name: Boot the server
+        env:
+          DECIDE_SERVICE_URL: http://127.0.0.1:8090
+          FREE_MODE: "true"
+          X402_INDEX_CRAWL: "off"
+          PORT: "3000"
+        run: |
+          node src/server.js > server.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/health >/dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:3000/health || { echo "::error::server did not boot"; tail -40 server.log; exit 1; }
+
+      - name: Boot the decision service with real models
+        env:
+          # AUDIT keys, never prod's, and no fallback to them: a run that
+          # cannot be told from buyer traffic on the invoice does not start.
+          DECIDE_OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_AUDIT_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_AUDIT_KEY }}
+          DECIDE_OPENAI_API_KEY: ${{ secrets.OPENAI_AUDIT_KEY }}
+          # The judge's rate, so its calls are metered; unset, each decision
+          # counts at the ceiling and the cap ends the run early.
+          UPSTREAM_COSTS_JSON: ${{ secrets.UPSTREAM_COSTS_JSON }}
+          DECIDE_SOURCE_URL: http://127.0.0.1:3000
+          DECIDE_SYNC_RETRY_MS: "2000"
+          # The index is our own catalog, embedded once, plus the queries.
+          DECIDE_EMBED_DAILY_MAX_ITEMS: "5000"
+          PORT: "8090"
+        run: |
+          for k in DECIDE_OPENROUTER_API_KEY:OPENROUTER_AUDIT_KEY DECIDE_OPENAI_API_KEY:OPENAI_AUDIT_KEY; do
+            v="${k%%:*}"; [ -n "${!v}" ] || { echo "::error::${k##*:} is not set - refusing to grade a planner buyers do not get, or to use prod's key"; exit 1; }
+          done
+          node services/decide/server.js > decide.log 2>&1 &
+          for i in $(seq 1 180); do curl -sf "http://127.0.0.1:8090/health?ready=1" >/dev/null && break; sleep 1; done
+          curl -sf "http://127.0.0.1:8090/health?ready=1" || { echo "::error::the decision service has no index"; tail -40 decide.log; exit 1; }
+
+      - name: Plan and check the golden set
+        id: grade
+        env:
+          TARGET_URL: http://127.0.0.1:3000
+          DECIDE_SERVICE_URL: http://127.0.0.1:8090
+          # The run's hard cap, on metered cost (scripts/lib/decide-golden-cap.js).
+          DECIDE_GOLDEN_MAX_USD: ${{ vars.DECIDE_GOLDEN_MAX_USD || '3.00' }}
+          # The share of tasks, in percent, that must pass.
+          DECIDE_GOLDEN_MIN_PASS: ${{ vars.DECIDE_GOLDEN_MIN_PASS || '85' }}
+        run: node scripts/decide-golden-eval.mjs --out golden.json
+
+      - name: Upload the graded plans
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: decide-golden
+          path: golden.json
+          if-no-files-found: ignore
+
+  # Files decide-golden's issue. No install and no package code: a fresh
+  # checkout without stored credentials, the runner's own node and gh, and the
+  # grade step's outcome from the job's outputs, read against its values.
+  decide-golden-page:
+    needs: decide-golden
+    if: always() && (inputs.job == 'decide-golden' || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * 4' && vars.DECIDE_GOLDEN_WEEKLY == 'on')) && needs.decide-golden.outputs.started == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # An open issue this check filed under a previous title gets the current
+      # one, so the lookups below find it (scripts/adopt-issue-titles.js).
+      - name: Adopt an open issue filed under a previous title
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adopt-issue-titles.js
+
+      # Heartbeat-style: one open issue, and a clean run closes it.
+      - name: Open or close the alert
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GRADE: ${{ needs.decide-golden.outputs.grade }}
+        run: |
+          FAILED=""
+          [ "$GRADE" = "failure" ] && FAILED=failure
+          TITLE="Scheduled check needs review: decide-golden"
           EXISTING=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty')
           if [ "$FAILED" = "failure" ]; then
             if [ -n "$EXISTING" ]; then gh issue comment "$EXISTING" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID";

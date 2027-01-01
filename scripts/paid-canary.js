@@ -18,6 +18,8 @@
 // Exit codes: 0 = buying works (warnings allowed) · 1 = buying broken · 2 = misconfig
 //   · 3 = underfunded (settlement proven; burner empty) · 4 = green but burner low
 //   · 5 = partial-rail (tools settled; one or more chain rail legs failed)
+//   · 6 = held (the tool legs were stopped before they finished: a production
+//     deploy in progress or the job's time limit near; nothing graded or recorded)
 import { minOf, pushAll } from "./lib/spread-safe.js";
 import { withConnRetry } from "./lib/conn-retry.js";
 import "../src/tls-distrust-boot.js"; // refuse TLS chains through a distrusted intermediate CA
@@ -40,6 +42,7 @@ import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHmac } from "node:crypto";
 import { canaryRailPlan, readConfiguredNetworks, absentLegOutcome, fundingDue } from "./lib/canary-rail-plan.js";
+import { createLegHold, HELD_EXIT_CODE } from "./lib/canary-leg-hold.js";
 // The run's one rail plan: the legs below and the offered-options audit
 // read it, so a leg this run skips by design is never graded as not run.
 const RAIL_PLAN = canaryRailPlan(process.env);
@@ -1086,6 +1089,13 @@ async function main() {
     console.warn(`WARN  preflight: GET ${TARGET}/health failed: ${(e?.message || String(e)).slice(0, 120)}`);
   }
 
+  // No new paid leg starts while a production deploy is in progress or with
+  // the job's time limit near (scripts/lib/canary-leg-hold.js). Checked before
+  // each leg, never inside one; once it holds, no later leg starts.
+  const legHold = createLegHold({ env: process.env, target: TARGET, targetFetch: synthFetch });
+  const paidLeg = async (run) => { if (await legHold.check()) return undefined; return run(); };
+  let toolLegsHeld = false;
+
   const results = [];
   // Run context for legs whose body depends on an earlier leg (the attest leg
   // attests the settlement tx of the leg before it).
@@ -1107,6 +1117,7 @@ async function main() {
       console.log(`SKIP  ${t.kit.padEnd(10)} ${t.path}  (weekly leg, runs on UTC weekday ${t.weekday})`);
       continue;
     }
+    if (await legHold.check()) { toolLegsHeld = true; break; }
     const url = `${TARGET}${t.path}`;
     const init = { method: t.method };
     const body = typeof t.body === "function" ? t.body(ctx) : t.body;
@@ -1128,6 +1139,14 @@ async function main() {
     }
   }
 
+  // Held before the tool legs finished: what was bought is no full reading
+  // (the core tool may not have run, and a deploy cuts calls on its own), so
+  // nothing is graded or recorded and the next scheduled attempt buys.
+  if (toolLegsHeld) {
+    console.log(`\nHELD  the run stopped with ${results.length} of its tool legs bought (${legHold.kind}); nothing is graded or recorded, and the next scheduled attempt buys`);
+    process.exit(HELD_EXIT_CODE);
+  }
+
   // Optional Solana leg — gated on SOLANA_BURNER_KEY (base58 64-byte secret
   // or JSON byte array; fund it with USDC on Solana). Buys the
   // skill-decode-blob pack (seven pure-CPU tools, deterministic, no upstream
@@ -1137,7 +1156,7 @@ async function main() {
   // the printed tx signature is still the authoritative proof either way.
   // Informational: failures WARN, never page (the EVM verdict above decides
   // paging), so an unset or unfunded burner cannot open an issue.
-  await (async () => {
+  await paidLeg(async () => {
     const raw = (process.env.SOLANA_BURNER_KEY || "").trim();
     if (!raw) { console.log("\nsolana leg: skipped (no SOLANA_BURNER_KEY)"); return; }
     try {
@@ -1210,7 +1229,7 @@ async function main() {
       noteRail("solana", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  solana leg errored: ${errText(e)}`);
     }
-  })();
+  });
 
   // Optional Robinhood Chain leg — same burner key as the EVM canary above
   // (one 0x address, funded with USDG on chain 4663). wrapFetchWithPayment
@@ -1223,7 +1242,7 @@ async function main() {
   // covers years of daily proof. Informational: failures WARN, never page
   // (the EVM verdict above decides paging) — but a WARN here that robinhood
   // is missing from the accepts is the early signal the rail was dropped.
-  await (async () => {
+  await paidLeg(async () => {
     try {
       const { x402HTTPClient } = await import("@x402/core/client");
       const http = new x402HTTPClient(client);
@@ -1288,7 +1307,7 @@ async function main() {
       noteRail("robinhood", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  robinhood leg errored: ${errText(e)}`);
     }
-  })();
+  });
 
   // CASHCAT on Robinhood Chain (scripts/canary-cashcat-leg.js): the same
   // burner pays one call in CASHCAT through Permit2, only while production's
@@ -1297,7 +1316,7 @@ async function main() {
   // read joins the low-water sweep below. Once offered with the
   // preconditions held, a failure is graded by the USDG leg's rules.
   let cashcatFunding = null;
-  await (async () => {
+  await paidLeg(async () => {
     try {
       const out = await runCashcatLeg({ target: TARGET, account, synthFetch, rpcUrl: CHAIN_FUNDING.find((c) => c.key === "robinhood").rpcs[0] });
       cashcatFunding = out.funding || null;
@@ -1319,7 +1338,7 @@ async function main() {
       noteRail("robinhood-cashcat", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  robinhood-cashcat leg errored: ${errText(e)}`);
     }
-  })();
+  });
 
   // The Base payment channel (x402 batch-settlement, scripts/canary-batch-leg.js):
   // the same burner pays one call from a channel of its own with the
@@ -1327,7 +1346,7 @@ async function main() {
   // the accept. Not offered: the cap report decides (a cut it does not name
   // fails, never a silent skip). Offered and not paid: a failure, apart from
   // a funding-shaped refusal (WARN).
-  await (async () => {
+  await paidLeg(async () => {
     try {
       const [{ x402Client: BatchClient, x402HTTPClient }, { BatchSettlementEvmScheme }] = await Promise.all([
         import("@x402/core/client"), import("@x402/evm/batch-settlement/client"),
@@ -1353,7 +1372,7 @@ async function main() {
       noteRail(BATCH_LEG_KEY, false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  ${BATCH_LEG_KEY} leg errored: ${errText(e)}`);
     }
-  })();
+  });
 
   // Lightning (scripts/canary-lightning-leg.js): the canary's own Lightning
   // wallet (LIGHTNING_CANARY_MNEMONIC) pays one call over the MPP lightning
@@ -1365,7 +1384,7 @@ async function main() {
   // key, so it only reads the result line that job handed over
   // (LIGHTNING_LEG_RESULT_FILE): it never loads the wallet SDK or starts a
   // process that could read this one's environment.
-  await (async () => {
+  await paidLeg(async () => {
     try {
       const out = readLightningLegResult(process.env.LIGHTNING_LEG_RESULT_FILE);
       if (out.kind === "skip") console.log(`\nSKIP  lightning  ${LIGHTNING_LEG_PATH}  (skipped: ${out.detail})`);
@@ -1394,14 +1413,14 @@ async function main() {
       noteRail("lightning", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  lightning leg errored: ${errText(e)}`);
     }
-  })();
+  });
 
   // MPP sessions (scripts/canary-session-leg.js): the canary's own Tempo
   // session key (TEMPO_SESSION_CANARY_KEY) opens a channel, pays two calls
   // with vouchers, reads the statement and closes, only while production's
   // 402 offers a tempo/session challenge. A skip records nothing; money asked
   // for wrongly, or an accepted voucher refused its call, pages.
-  await (async () => {
+  await paidLeg(async () => {
     try {
       const out = await runSessionLeg({ target: TARGET, fetchImpl: synthFetch });
       if (out.kind === "skip") console.log(`\nSKIP  mpp-session  ${SESSION_LEG_PATH}  (skipped: ${out.detail})`);
@@ -1412,7 +1431,7 @@ async function main() {
       noteRail("mpp-session", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  mpp-session leg errored: ${errText(e)}`);
     }
-  })();
+  });
 
   // Credits top-up (scripts/canary-credits-topup-leg.js): one $2 pack onto a
   // credits key of our own (CANARY_CREDITS_KEY, booked internal by the
@@ -1420,7 +1439,7 @@ async function main() {
   // production serves the route. A skip (switched off, no key, the key has no
   // room) records nothing; money asked for wrongly, or a payment that arrived
   // and was not credited, pages.
-  await (async () => {
+  await paidLeg(async () => {
     try {
       const out = await runCreditsTopupLeg({
         target: TARGET, fetchImpl: synthFetch, currencies: [...TEMPO_SCRIPT_CURRENCIES].reverse(),
@@ -1439,7 +1458,7 @@ async function main() {
       noteRail("credits-topup", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  credits-topup leg errored: ${errText(e)}`);
     }
-  })();
+  });
 
   // MPP dual-stack legs — prove the NATIVE MPP wire end to end on prod: the
   // live 402 must carry WWW-Authenticate: Payment (src/mpp-shim.js minted it,
@@ -1466,7 +1485,7 @@ async function main() {
   // Unset (a local or hand run) means every leg runs.
   const CELO_DUE = RAIL_PLAN.due("mpp-celo");
   for (let mppRound = 1; mppRound <= MPP_CANARY_ROUNDS; mppRound++) {
-  await (async () => {
+  await paidLeg(async () => {
     try {
       const [{ Mppx: MppClientNS, evm: mppEvm }, { Challenge: MppChallenge, Receipt: MppReceipt }] = await Promise.all([
         import("mppx/client"), import("mppx"),
@@ -1577,7 +1596,7 @@ async function main() {
     } catch (e) {
       railFail("mpp", `errored: ${errText(e)}`);
     }
-  })();
+  });
   }
 
   // Metered tier over `upto` — the settle-ACTUAL path (2026-08-26). The daily
@@ -1590,7 +1609,7 @@ async function main() {
   // response must carry X-Metered-Usd strictly UNDER the quote, and the
   // receipt must settle. The selector mirrors the plugin's selectAccept
   // (openclaw/index.js). Own try/catch, own rail key.
-  await (async () => {
+  await paidLeg(async () => {
     const path = "/v1/metered/chat/completions";
     const body = { model: "openai/gpt-5-nano", messages: [{ role: "user", content: "Reply with exactly: OK" }], max_tokens: 2000 };
     const init = () => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -1646,7 +1665,7 @@ async function main() {
     } catch (e) {
       railFail("metered-upto", `errored: ${errText(e)}`);
     }
-  })();
+  });
 
   // Tempo — MPP's OWN native method (src/mpp-tempo.js), architecturally
   // distinct from the mpp/mpp-celo legs above: those settle via
@@ -1664,7 +1683,7 @@ async function main() {
   // (no railFail) when the server doesn't offer a tempo challenge at all,
   // which is the honest signal for "TEMPO_API_KEY unset on prod" rather
   // than a rail regression.
-  await (async () => {
+  await paidLeg(async () => {
     try {
       const [{ Mppx: MppClientNS, tempo: mppTempo }, { Challenge: MppChallenge, Receipt: MppReceipt }] = await Promise.all([
         import("mppx/client"), import("mppx"),
@@ -1782,7 +1801,7 @@ async function main() {
     } catch (e) {
       railFail("mpp-tempo", `errored: ${errText(e)}`);
     }
-  })();
+  });
 
   // Pinned EVM legs — Polygon, Arbitrum, Monad, Celo: same negotiation as the Robinhood
   // leg above (filter the live 402's accepts down to ONE CAIP-2 chain and pay
@@ -1799,6 +1818,7 @@ async function main() {
     { key: "ink", caip2: "eip155:57073", sym: "USDC", chainLabel: "Ink", tx: (h) => `https://explorer.inkonchain.com/tx/${h}` },
     ...(RAIL_PLAN.due("bnb") ? [{ key: "bnb", caip2: BNB_CAIP2, sym: bnbToken().symbol, chainLabel: "BNB Chain", tx: (h) => `https://bscscan.com/tx/${h}` }] : []),
   ].filter((leg) => RAIL_PLAN.due(leg.key))) {
+    if (await legHold.check()) break;
     try {
       const { x402HTTPClient } = await import("@x402/core/client");
       const http = new x402HTTPClient(client);
@@ -1866,7 +1886,7 @@ async function main() {
   // silent EVM fallback (same isolation trick as the Solana leg). Fees are
   // facilitator-sponsored per the exact-scheme spec, so the burner spends
   // USDC, not XLM. Informational: failures WARN, never page.
-  await (async () => {
+  await paidLeg(async () => {
     const secret = (process.env.STELLAR_BURNER_SECRET || "").trim();
     if (!secret) { console.log("\nstellar leg: skipped (no STELLAR_BURNER_SECRET)"); return; }
     try {
@@ -1943,7 +1963,7 @@ async function main() {
     } catch (e) {
       railFail("stellar", `errored: ${errText(e)}`);
     }
-  })();
+  });
 
   // Optional Algorand leg — gated on ALGORAND_BURNER_MNEMONIC (a 25-word
   // Algorand mnemonic; fund the account with USDC — ASA 31566704 — and make
@@ -1954,7 +1974,7 @@ async function main() {
   // Solana/Stellar legs). Fees are facilitator-sponsored per the exact-scheme
   // spec, so the burner spends USDC, not ALGO. Informational: failures WARN,
   // never page.
-  await (async () => {
+  await paidLeg(async () => {
     const mnemonic = (process.env.ALGORAND_BURNER_MNEMONIC || "").trim();
     if (!mnemonic) { console.log("\nalgorand leg: skipped (no ALGORAND_BURNER_MNEMONIC)"); return; }
     try {
@@ -2091,14 +2111,14 @@ async function main() {
       noteRail("algorand", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  algorand leg errored: ${errText(e)}`);
     }
-  })();
+  });
 
   // Prompt-cache leg - pays once with cache:true, then repeats the IDENTICAL
   // request: unpaid it gets the 402 (a cached answer is never handed to a
   // request that carries no payment), and with the payment wallet the
   // pre-paywall cache answers 200 + X-Cache: hit with the same response
   // object and nothing is settled. Informational: failures WARN, never page.
-  await (async () => {
+  await paidLeg(async () => {
     try {
       const init = {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -2123,14 +2143,14 @@ async function main() {
     } catch (e) {
       console.warn(`\nWARN  prompt-cache leg errored: ${(e?.message || String(e)).slice(0, 140)}`);
     }
-  })();
+  });
 
   // Embeddings cache - DEFAULT-ON (no cache flag anywhere): the llm-embed leg
   // above already paid for this exact body. Unpaid, the repeat gets the 402;
   // with the payment wallet it comes back 200 + X-Cache: hit and nothing is
   // settled. This is the billing-relevant promise in the tool description -
   // prove it daily.
-  await (async () => {
+  await paidLeg(async () => {
     try {
       const init = {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -2149,7 +2169,7 @@ async function main() {
     } catch (e) {
       console.warn(`\nWARN  embed-cache leg errored: ${(e?.message || String(e)).slice(0, 140)}`);
     }
-  })();
+  });
 
   const decision = decideCanary(results);
   // Base is graded through `results`/decideCanary, not railFail — its
@@ -2161,7 +2181,10 @@ async function main() {
   // every option /api/pricing says the probe route's 402 carries is in the
   // live 402 unless the cap report names it cut, and every option the live
   // 402 carries has a leg that reached a verdict this run. Two unpaid reads.
-  await (async () => {
+  // A held run has legs that did not start: the audit below would read each
+  // as an option with no leg, so it is left out, and the run says how many.
+  if (legHold.reason) console.log(`\nHELD  ${legHold.notStarted} rail leg(s) or leg group(s) were not started (${legHold.reason}); each records nothing, and the offered-options audit is not run`);
+  else await (async () => {
     try {
       const pricing = await (await synthFetch(`${TARGET}/api/pricing`, { signal: AbortSignal.timeout(20_000) })).json();
       const kinds = pricing?.payment?.acceptKinds;

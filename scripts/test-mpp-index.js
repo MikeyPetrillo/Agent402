@@ -12,7 +12,7 @@ import { isMppChallenge, removeOrigin, restoreOrigin } from "../src/x402-index.j
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mppCrawlDue, loadPersistedMppIndexCache, persistMppIndexCacheMerged, mppIndexSavesSettled } from "../src/mpp-index.js";
+import { mppCrawlDue, loadPersistedMppIndexCache, persistMppIndexCacheMerged, mppIndexSavesSettled, mppFirstRunDelayMs, mppFirstRunWaitNow } from "../src/mpp-index.js";
 
 // The operator's removed-origins list lives in a file of this run's own (read
 // lazily, so set before any call reads it).
@@ -405,6 +405,44 @@ ok("discoveryMppScan" in mppIndexSnapshot(), "snapshot exposes the MPPScan disco
   const back = await verify(R);
   ok(back?.verified === true && calls.includes(`${R}/w`) && listed().has(R), "restore: the next crawl probes it and it is listed again");
   restoreOrigin(SEEDED);
+}
+// ---- restarts: the first crawl's wait, and the candidate count ---------------
+// A restart with a stored copy waits five minutes before its first discovery
+// and crawl. Restarts closer together than that put the crawl off each time
+// (and the candidate count, which only discovery fills, read low meanwhile).
+{
+  const MIN = 60_000, T0 = Date.UTC(2026, 11, 30, 12);
+  ok(mppFirstRunDelayMs({ held: false, crawledAt: T0, now: T0 + MIN }) === 0, "first run: with no stored copy there is nothing to wait for");
+  ok(mppFirstRunDelayMs({ held: true, crawledAt: T0, now: T0 + 10 * MIN }) === 5 * MIN - 15_000, "first run: a stored copy crawled 10 minutes ago waits for the index to warm");
+  ok(mppFirstRunDelayMs({ held: true, crawledAt: T0, now: T0 + 30 * MIN }) === 0 && mppFirstRunDelayMs({ held: true, crawledAt: 0, now: T0 }) === 0, "first run: a copy whose last crawl is a crawl interval old, or that names none, does not wait");
+  // A restart every four minutes, none of which lives long enough to crawl.
+  const waits = [];
+  for (let at = T0 + 2 * MIN; at <= T0 + 60 * MIN; at += 4 * MIN) waits.push(mppFirstRunDelayMs({ held: true, crawledAt: T0, now: at + 15_000 }));
+  const firstFree = waits.findIndex((w) => w === 0);
+  ok(firstFree > 0 && firstFree <= 7 && waits.slice(firstFree).every((w) => w === 0), `first run: restarts four minutes apart stop putting the crawl off once it is a crawl interval old (start ${firstFree + 1} of ${waits.length})`);
+
+  __testReset();
+  const dir = mkdtempSync(join(tmpdir(), "mpp-first-run-"));
+  const file = join(dir, "mpp-cache.json");
+  const row = (o) => [o, { origin: o, verified: true, verifiedAt: Date.now(), lastProbeAt: Date.now(), name: "x" }];
+  const recent = Date.now() - 10 * MIN;
+  writeFileSync(file, JSON.stringify({ savedAt: Date.now(), crawledAt: recent, discovered: 180, entries: [row("https://kept-one.example")] }));
+  loadPersistedMppIndexCache(file);
+  ok(mppIndexSnapshot().verifiedSellers === 1 && mppIndexSnapshot().discoveredTotal === 180, `restart: the candidate count is the stored copy's until discovery has run here (${mppIndexSnapshot().discoveredTotal})`);
+  ok(mppFirstRunWaitNow() === 5 * MIN - 15_000, "restart: a copy crawled 10 minutes ago waits");
+  ok(mppFirstRunWaitNow(recent + 31 * MIN) === 0, "restart: the same copy 31 minutes after its crawl does not");
+  await persistMppIndexCacheMerged(file);
+  await mppIndexSavesSettled();
+  const kept = JSON.parse(readFileSync(file, "utf8"));
+  ok(kept.crawledAt === recent && kept.discovered === 180, `restart: a save that follows no crawl keeps the stored crawl time and count (${kept.crawledAt === recent}, ${kept.discovered})`);
+
+  // A copy an earlier build stored names no crawl: the time it was saved stands in.
+  __testReset();
+  writeFileSync(file, JSON.stringify({ savedAt: Date.now() - 45 * MIN, entries: [row("https://kept-two.example")] }));
+  loadPersistedMppIndexCache(file);
+  ok(mppFirstRunWaitNow() === 0 && mppIndexSnapshot().discoveredTotal === 1, "restart: an earlier build's copy saved 45 minutes ago does not wait, and counts the seeds held");
+  __testReset();
+  rmSync(dir, { recursive: true, force: true });
 }
 rmSync(removalDir, { recursive: true, force: true });
 

@@ -113,7 +113,7 @@ export const PRICE_WEBHOOK_TOOLS = [
       inputSchema: {
         properties: {
           url: { type: "string", maxLength: MAX_URL_CHARS, description: "The https URL that receives the signed POST. No credentials in the URL; it must resolve to a public address." },
-          slugs: { type: "array", items: { type: "string" }, description: `Tool slugs to watch (up to ${MAX_SLUGS}), as listed on /api/pricing. Omit it to watch every tool.` },
+          slugs: { type: "array", items: { type: "string" }, description: `Tool slugs to watch (up to ${MAX_SLUGS}), as /api/pricing lists them. Omit it to watch every tool.` },
         },
         required: ["url"],
       },

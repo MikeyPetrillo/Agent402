@@ -49,7 +49,7 @@ export interface Agent402McpEnv {
   AGENT402_PREFER_POW?: string;
   /** "1" lists router.execute and sellers.list without a wallet. */
   AGENT402_SHOW_ROUTER?: string;
-  /** Restrict and order the chains paid on, e.g. "base,solana" or "eip155:4663". */
+  /** Pay only on these chains, in catalog calls and pay.fetch; the order decides between options of equal price, e.g. "base,solana" or "eip155:4663". */
   AGENT402_NETWORKS?: string;
   /** pay.fetch: the most one payment to an outside seller may be (default "0.50"; "off" means none). */
   AGENT402_OUTSIDE_MAX_PER_CALL?: string;
@@ -61,6 +61,8 @@ export interface Agent402McpEnv {
   AGENT402_OUTSIDE_AUTO_USD?: string;
   /** pay.fetch: when an MPP session is used: "only" (default: when nothing else is payable, or a channel is open), "prefer" or "off". */
   AGENT402_OUTSIDE_SESSIONS?: string;
+  /** pay.fetch: the public https address of a purchase record you choose (default: none). It is sent the URL about to be called, without the query, and the HTTP method; its last delivery date is shown in the approval prompt or quote. */
+  AGENT402_PURCHASE_RECORD_URL?: string;
   /** The Tempo JSON-RPC an MPP session's opening transaction is built against (default: Tempo's public RPC). */
   AGENT402_TEMPO_RPC_URL?: string;
   /** "1" lets pay.fetch reach a private or loopback address (and plain http). */
@@ -108,6 +110,9 @@ export interface CatalogFindMatch {
   slug: string;
   name?: string;
   price?: string;
+  /** Whether the tool runs free through proof-of-work, and how; absent when the server does not say. */
+  free?: boolean;
+  freeVia?: "proof-of-work" | null;
   description?: string;
   example?: unknown;
   required?: string[];

@@ -33,6 +33,7 @@ export const RUNS = [
   { file: "scripts/test-fred-series-sources.js", why: "expected the default 10-year window to start in 2017 and dated the 2-year window's rows 2026: wrong from 2027-01-01 and 2028-01-01" },
   { file: "scripts/test-contractor-report.js", why: "drove the handler at the real clock against a FY2027 fixture: wrong from 2027-10-01, when FY2028 is in progress" },
   { file: "scripts/test-traffic-classifier.js", why: "warm-started a store of 2026-09-22 rows at the real clock, which the 90-day retention pruned from 2026-12-21" },
+  { file: "scripts/test-data-root.js", why: "failed every shifted run of 2026-12-28, at no date: its holder process kept no reference to its database handle, and under the preload (more allocated at start) a scavenge ran within 60 ms and closed it, the -wal went with the last close, and the removed-file failure it shows never happened; the holder's timer reads the handle now" },
 ];
 
 // Suites that read today on purpose: a committed date is compared with the

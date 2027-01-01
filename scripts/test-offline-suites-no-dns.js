@@ -46,6 +46,7 @@ const SUITES = [
   "test-finance-kit.js",
   "test-free-tier-egress.js",
   "test-gone-routes.js",
+  "test-gone-reask.js",
   "test-index-tools-catalog.js",
   "test-leak-guard.js",
   "test-live-price-adopt.js",

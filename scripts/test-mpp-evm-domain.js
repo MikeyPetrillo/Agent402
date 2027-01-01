@@ -23,7 +23,8 @@
 // the assertions are about the real gate chain and not a mock of it.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
-import { Challenge, Credential, PaymentRequest, x402 } from "mppx";
+import { Challenge, Credential, PaymentRequest } from "mppx";
+import * as x402 from "mppx/x402";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { diagnoseEvmAuthorizationDomain, domainMismatchDetail } from "../src/mpp-evm-domain.js";
 import { mppChallengesSuppressed, noteWrongDomainSigner, mppFallbackStatus, _resetMppFallback, _setMppFallbackLogger } from "../src/mpp-fallback.js";

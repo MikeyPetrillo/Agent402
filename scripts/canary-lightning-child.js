@@ -12,6 +12,10 @@
 // and a leg is marked unfinished before it starts, so a leg stopped at the
 // deadline reads as a warn and the legs before it keep their results.
 //
+// No leg starts while a production deploy is in progress or with the step's
+// own deadline near (scripts/lib/canary-leg-hold.js): a leg not started is a
+// skip that says so, and no leg after it starts.
+//
 //   LIGHTNING_LEG_TARGET (or TARGET_URL)  the server to call
 //   LIGHTNING_LEG_HEARTBEAT_FILE          the tokens, unsealed by the job's step
 //   LIGHTNING_LEG_RESULT_FILE             where the result line goes
@@ -19,6 +23,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { runLightningLeg, runLnbtcLeg, runL402Leg, canaryLightningWallet, canaryRateUsd } from "./canary-lightning-leg.js";
 import { writeLightningLegResult } from "./canary-lightning-result.js";
 import { assertOwnPaidTarget } from "./lib/buyer-guard.js";
+import { createLegHold } from "./lib/canary-leg-hold.js";
 
 const env = { ...process.env };
 const resultFile = env.LIGHTNING_LEG_RESULT_FILE;
@@ -50,8 +55,13 @@ try {
   const out = { ...UNFINISHED, legs: {} };
   const write = () => { if (resultFile) writeLightningLegResult(resultFile, out); };
   write();
-  Object.assign(out, await runLightningLeg(args).catch((e) => ({ kind: "warn", detail: `errored: ${String(e?.message || e).slice(0, 200)}` })));
+  const legHold = createLegHold({ env, target, targetFetch: fetchImpl });
+  const notStarted = (why) => ({ kind: "skip", detail: `not started: ${why}`.slice(0, 300) });
+  const held = await legHold.check();
+  Object.assign(out, held ? notStarted(held) : await runLightningLeg(args).catch((e) => ({ kind: "warn", detail: `errored: ${String(e?.message || e).slice(0, 200)}` })));
   for (const [name, run] of [["lnbtc", runLnbtcLeg], ["l402", runL402Leg]]) {
+    const why = await legHold.check();
+    if (why) { out.legs[name] = notStarted(why); write(); console.log(`lightning ${name} leg: skip: ${out.legs[name].detail}`); continue; }
     out.legs[name] = UNFINISHED;
     write();
     out.legs[name] = await run(args).catch((e) => ({ kind: "warn", detail: `errored: ${String(e?.message || e).slice(0, 200)}` }));

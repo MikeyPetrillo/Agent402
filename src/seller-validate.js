@@ -230,9 +230,52 @@ const headerOf = (headers, name) => {
   return null;
 };
 
+const STATUS_LINE = /^HTTP\/\d(?:\.\d)? (\d{3})(?: |$)/i;
+const HEADER_LINE = /^([A-Za-z0-9-]{1,100}):(.*)$/;
+/** More heads than this in one paste (redirects, "100 Continue") are not read. */
+const MAX_HEADS = 10;
+/** A pasted raw HTTP answer, as `curl -i` or `curl -v` prints it (a header line
+ *  alone counts too), as { status, headers, body }; null for other text. What
+ *  stands before the first status line (a prompt, curl's "* " and "> " lines)
+ *  is skipped, and so are curl's own lines after it. The last answer in the
+ *  paste is the one read. Bounded by the route's body cap. */
+export function parseRawAnswer(text) {
+  let rest = String(text).replace(/^\s+/, ""), out = null;
+  const start = rest.search(/^(?:< )?HTTP\/\d(?:\.\d)? \d{3}(?: |\r?$)/im);
+  if (start > 0) rest = rest.slice(start);
+  const verbose = rest.startsWith("< ");
+  if (verbose) {
+    rest = rest.split("\n").filter((l) => !/^(?:[*>] |>\r?$|[{}] \[\d+ bytes data\])/.test(l)).join("\n");
+    // A body with no newline at its end has curl's closing line behind it.
+    const left = rest.lastIndexOf("* Connection #");
+    if (left > 0 && /^\* Connection #\d+ to host \S+ left intact\s*$/.test(rest.slice(left, left + 400)) && rest.length - left <= 400) rest = rest.slice(0, left);
+  }
+  for (let n = 0; n < MAX_HEADS; n++) {
+    if (out && !STATUS_LINE.test(rest.slice(0, rest.indexOf("\n") < 0 ? 200 : rest.indexOf("\n")).replace(/^< /, ""))) break;
+    let at = 0, status, headers = null;
+    while (at < rest.length) {
+      let end = rest.indexOf("\n", at);
+      if (end < 0) end = rest.length;
+      const line = rest.slice(at, end).replace(/^<(?: |$)/, "").trim();
+      const first = status === undefined && !headers, started = first ? line.match(STATUS_LINE) : null;
+      const head = started || !line ? null : line.match(HEADER_LINE);
+      if (line && !started && !head) { if (first) return out; break; }
+      at = end + 1;
+      if (!line) break;
+      if (started) { status = Number(started[1]); headers = {}; }
+      else (headers ||= {})[head[1].toLowerCase()] = head[2].trim();
+    }
+    if (!headers) return out;
+    rest = rest.slice(at).replace(/^\s+/, "");
+    out = { ...(status === undefined ? {} : { status }), headers };
+  }
+  if (out && rest.trim()) out.body = rest;
+  return out;
+}
+
 const QUOTE = Symbol("quote");
 function checkPaymentRequired(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "paymentRequired must be an object: { status, headers, body } as your route answered an unpaid request" };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "paymentRequired must be an object: { status, headers, body } as your route answered an unpaid request, or that whole answer as text with its headers" };
   const status = raw.status === undefined ? 402 : Number(raw.status);
   if (status !== 402) return { ok: false, status, error: `the answer's status is ${Number.isFinite(status) ? status : "not a number"}: a paid route answers an unpaid request with 402` };
   const header = headerOf(raw.headers, "payment-required");
@@ -336,14 +379,15 @@ export function validateSellerDocuments(input) {
   const openapi = has("openapi") ? checkOpenapi(b.openapi, base) : null;
   if (has("manifest")) checks.manifest = checkManifest(b.manifest, base, openapi?.[ROWS]);
   if (openapi) checks.openapi = openapi;
-  if (has("paymentRequired")) checks.paymentRequired = checkPaymentRequired(b.paymentRequired);
+  const pasted402 = typeof b.paymentRequired === "string" ? parseRawAnswer(b.paymentRequired) : b.paymentRequired;
+  if (has("paymentRequired")) checks.paymentRequired = checkPaymentRequired(pasted402);
   const basePath = base.named ? new URL(base.origin).pathname : "/";
   const paid = checks.paymentRequired?.[QUOTE];
   if (paid) {
-    const method = methodOf402(b.paymentRequired, paid.challenge);
+    const method = methodOf402(pasted402, paid.challenge);
     const said = new Set();
     for (const doc of [checks.manifest, checks.openapi]) {
-      const row = rowOf402(b.paymentRequired, paid.challenge, method, doc?.[ROWS], basePath);
+      const row = rowOf402(pasted402, paid.challenge, method, doc?.[ROWS], basePath);
       if (!row) continue;
       // The manifest speaks first: the OpenAPI document's own difference from
       // it is named below.

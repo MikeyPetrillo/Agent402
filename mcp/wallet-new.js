@@ -8,8 +8,9 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { configDir } from "./config-dir.js";
 import { DAY_CAP_HOW } from "./spend-ledger.js";
 import { evmKeyOrNull } from "./wallet-key.js";
-import { keyStoreKind, storeKey, readStoredKey, removeKeyFile, runCommand, keyFileProblem } from "./key-store.js";
+import { keyStoreKind, storeKey, fileReason, readStoredKey, removeKeyFile, runCommand, keyFileProblem } from "./key-store.js";
 import { configSnippets } from "./setup.js";
+import { packageVersion, pasteCommand, unknownOptionText } from "./settings.js";
 
 export const WALLET_USAGE = `Usage: npx agent402-mcp wallet new      (makes a wallet key on this computer and stores it for the MCP server)
        npx agent402-mcp wallet export   (prints the stored wallet key so you can back it up)
@@ -25,6 +26,14 @@ export const EMPTY_WALLET_LINE = "Free tools keep working while the wallet is em
 /** What `wallet new` and `init --wallet` say for a key file they refuse to read. */
 export function untrustedKeyText(detail) {
   return `A wallet-key file is in the config folder, but ${detail}, so it was not read and no wallet address is shown for it. Nothing was made or changed. Do not fund any address from it. If you did not put it there, delete it; then make the folder yours and private (chmod 700, the file chmod 600) or set AGENT402_CONFIG_DIR to a folder only you can write, and run this again.`;
+}
+
+/** The wallet address of the key already stored on this computer, or null:
+ *  none is stored, the store is off, or its file is not trusted. The key
+ *  itself never leaves this function. */
+export function storedWalletAddress({ env = process.env, run = runCommand, platform = process.platform } = {}) {
+  const key = evmKeyOrNull(readStoredKey({ kind: keyStoreKind({ env, platform, run }), dir: configDir({ env, platform }), run }) || "");
+  return key ? privateKeyToAccount(key).address : null;
 }
 
 /**
@@ -46,11 +55,11 @@ export function makeWallet({ env = process.env, run = runCommand, platform = pro
   if (problem) return { made: false, reason: "untrusted", detail: problem, notes };
   const key = generate();
   const address = privateKeyToAccount(key).address;
-  let saved = storeKey(key, { kind, dir, run });
+  let saved = storeKey(key, { kind, dir, run, why: fileReason({ env }) });
   if (!saved.stored && kind !== "file") {
     notes.push(`Note: ${saved.reason}; storing it in a file instead.`);
     kind = "file";
-    saved = storeKey(key, { kind, dir, run });
+    saved = storeKey(key, { kind, dir, run, why: fileReason({ env, refused: true }) });
   } else if (saved.stored && kind !== "file") removeKeyFile(dir);
   if (!saved.stored) return { made: false, reason: "store", detail: saved.reason, notes };
   return { made: true, address, where: saved.where, warning: saved.warning, notes };
@@ -58,16 +67,18 @@ export function makeWallet({ env = process.env, run = runCommand, platform = pro
 
 /**
  * Run `wallet new`. Returns the process exit code.
- * @param {{output?: NodeJS.WriteStream, env?: object, run?: Function, platform?: string, generate?: () => string}} o
+ * @param {{argv?: string[], output?: NodeJS.WriteStream, env?: object, run?: Function, platform?: string, generate?: () => string}} o
  */
-export async function runWalletNew({ output = process.stdout, env = process.env, run = runCommand, platform = process.platform, generate = generatePrivateKey } = {}) {
+export async function runWalletNew({ argv = [], output = process.stdout, env = process.env, run = runCommand, platform = process.platform, generate = generatePrivateKey } = {}) {
   const say = (s = "") => output.write(`${s}\n`);
+  const bad = unknownOptionText(argv);
+  if (bad) { say(bad); say(WALLET_USAGE); return 1; }
   const w = makeWallet({ env, run, platform, generate });
   for (const n of w.notes) say(n);
   if (w.reason === "off") { say("AGENT402_KEY_STORE=off turns every key store off, so there is nowhere to keep a new key. Unset it and run this again."); return 1; }
   if (w.reason === "exists") {
     say(`A wallet key is already stored (wallet ${w.address}). Nothing was changed: a new key would replace it, and the funds in that wallet would be out of reach.`);
-    say("The MCP server uses that wallet whenever AGENT_KEY is not set. To use a different one, run `npx agent402-mcp setup` and paste its key.");
+    say(`The MCP server uses that wallet whenever AGENT_KEY is not set. To use a different one, run \`${pasteCommand("setup", { env, platform })}\` and paste its key.`);
     return 1;
   }
   if (w.reason === "untrusted") { say(untrustedKeyText(w.detail)); return 1; }
@@ -82,8 +93,8 @@ export async function runWalletNew({ output = process.stdout, env = process.env,
   say("");
   say("Fund it with USDC on Base, no ETH needed: send a few dollars of USDC on the Base network to the address above. A Base payment is an authorization you sign, and the facilitator pays the network fee.");
   say(EMPTY_WALLET_LINE);
-  say("To back the key up, run `npx agent402-mcp wallet export` in a terminal. Without a backup, a lost or reset computer loses the wallet.");
-  const s = configSnippets();
+  say(`To back the key up, run \`${pasteCommand("wallet export", { env, platform })}\` in a terminal. Without a backup, a lost or reset computer loses the wallet.`);
+  const s = configSnippets(packageVersion(), { env, platform });
   say("");
   say("Claude Code, run:");
   say(`  ${s.claudeCode}`);
@@ -106,8 +117,8 @@ export async function runWalletNew({ output = process.stdout, env = process.env,
  */
 export async function runWalletExport({ argv = [], output = process.stdout, errput = process.stderr, input = process.stdin, env = process.env, run = runCommand, platform = process.platform } = {}) {
   const note = (s = "") => errput.write(`${s}\n`);
-  const unknown = argv.find((a) => a !== "--force" && a !== "--yes");
-  if (unknown !== undefined) { note(`unknown option ${String(unknown).replace(/[^\x20-\x7e]/g, "?").slice(0, 40)}`); note(WALLET_USAGE); return 1; }
+  const unknown = unknownOptionText(argv, ["--force", "--yes"]);
+  if (unknown) { note(unknown); note(WALLET_USAGE); return 1; }
   const dir = configDir({ env, platform });
   const kind = keyStoreKind({ env, platform, run });
   if (kind === "off") { note("AGENT402_KEY_STORE=off turns every key store off, so there is no stored key to export. Unset it and run this again."); return 1; }
