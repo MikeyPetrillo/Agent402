@@ -215,7 +215,7 @@ async function boot(query = { range: "7d" }) {
     const d = new JSDOM(revenuePage("https://example.test", { asOf, rails: [], allTime, mpp: {}, standing: {} })).window.document;
     // The read times are items of one row; the cadence is said once in the prose above it.
     const head = d.querySelector('[data-rv-live="head"]');
-    return `${d.getElementById("rvAsOf")?.textContent || ""} | ${[...head.querySelectorAll("p.rv-prose")].map((p) => p.textContent).find((t) => /are read/.test(t)) || ""}`;
+    return `${d.getElementById("rvAsOf")?.textContent || ""} | ${[...head.querySelectorAll("p.rv-prose")].map((p) => p.textContent).find((t) => /are read .*every \d/.test(t)) || ""}`;
   };
   await check("the timestamp line names the payments' read time apart from the rail status scan", () => {
     const sec = (iso) => Date.parse(iso) / 1000;

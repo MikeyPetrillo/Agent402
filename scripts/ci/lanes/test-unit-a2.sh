@@ -244,6 +244,7 @@ t node scripts/test-mpp-index-replicas-pg.js
 t node scripts/test-x402-removals-pg.js
 t node scripts/test-scan-state-version-pg.js
 t node scripts/test-revenue-ledger-pg.js
+t node scripts/test-revenue-count-pg.js
 t node scripts/test-revenue-ledger-enable-pg.js
 t node scripts/test-refund-ledger-pg.js
 # A Lightning refund waiting on its buyer's claim is owed, never overdue (REAL postgres: ledger and claim store)

@@ -288,6 +288,8 @@ const INTERNAL_TX_ALLOWLIST = [
   "561fe173ad9014ba96b4192561617df277015dcd6772b4e5ef93ed951bc6be47",
   "de87dd82801ce94ae78c204202d34752503c3d7f9f0f5ba65a647d81bb2d933b",
   "1947d770a561d3c611486edb8ceca0d2e3bbd9e8e4cbffd5f8a68f72d49623aa",
+  // Our own first live card payment over MPP, 2026-08-26 (a card payment names no payer).
+  "pi_3U8VOXRaPcokjIwV0WvAvBAb",
 ];
 const sweepLog = (swept, oneOff) => { if (swept + oneOff > 0) console.log(`[sales-ledger] reclassified ${swept + oneOff} row(s) internal (burner-set membership${oneOff ? ` + ${oneOff} pre-fix AgentCore test buy(s)` : ""})`); };
 if (!USE_PG) {
@@ -799,6 +801,29 @@ export function privateRailBuyersByTx(tx, rail) {
   if (!t || !PRIVATE_RAILS.includes(String(rail))) return [];
   try { return selectPrivateBuyersByTx.all(t, String(rail)).map((r) => ({ payer: r.payer || null, internal: !!r.internal })); } catch { return []; }
 }
+// The unary plus keeps those two columns' indexes out of the plan: without it
+// SQLite walks every outside sale (idx_sales_ext_ts) for each transaction asked.
+const selectOutsideSalesByTx = db.prepare("SELECT price_usd, quote_usd, wire FROM sales /* private-rail */ WHERE tx IN (?, ?) AND +internal = 0 AND +rail IN ('usdc', 'marketplace', 'referral')");
+/** The dollars of the largest outside sale this on-chain transaction settled
+ *  (its price, or its quote when higher), or null when it settled none. The
+ *  on-chain revenue figures (src/inbound-external.js) read it to tell a
+ *  purchase above the per-call ceiling from a top-up. A sale settled off
+ *  chain proves nothing about a transfer; never a payer or a slug. */
+// Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
+export function outsideSaleUsdByTx(tx) {
+  const t = String(tx || "").trim();
+  if (!t) return null;
+  // Only an EVM hash is case-insensitive: folding a base58 signature could name another transaction.
+  const fold = /^0x[0-9a-f]+$/i.test(t) ? t.toLowerCase() : t;
+  let best = null;
+  try {
+    for (const r of selectOutsideSalesByTx.all(t, fold)) {
+      if (settlementKindOf(r.wire) !== "onchain") continue;
+      best = Math.max(best ?? 0, Number(r.price_usd) || 0, Number(r.quote_usd) || 0);
+    }
+  } catch { return null; }
+  return best;
+}
 const selectPrivateSlugWindow = db.prepare(`
   SELECT slug, internal, COUNT(*) AS n, SUM(price_usd) AS net, SUM(COALESCE(quote_usd, price_usd)) AS gross,
          MIN(ts) AS first_ts, MAX(ts) AS last_ts
@@ -1205,14 +1230,17 @@ export function relabelCreditsTax(paymentIntents, status = "reverse-charge", { w
   catch { return 0; }
 }
 
+// The rows a card charge paid for: card sales, and tool calls paid by card over
+// the MPP wire (booked on a paying rail, known by their wire).
+const REVERSIBLE_SQL = "(rail IN ('card', 'card-prepaid') OR wire = 'mpp-stripe')";
 // The ids a card sale row carries in tx: a PaymentIntent (a checkout or a
 // credit pack) or an invoice (a subscription invoice).
 const CARD_PAYMENT_ID_RE = /^(pi|in)_[A-Za-z0-9_]{1,200}$/;
 const cardPaymentIds = (ids) => [...new Set((Array.isArray(ids) ? ids : [ids]).filter((x) => typeof x === "string" && CARD_PAYMENT_ID_RE.test(x)))].slice(0, 20);
 /**
  * A card charge was refunded (in part or whole) or disputed: the card sale
- * rows it paid for (rails card and card-prepaid, matched by the PaymentIntent
- * or invoice id in tx) are marked. `refundedUsd` is the charge's running
+ * rows it paid for (REVERSIBLE_SQL, matched by the PaymentIntent or invoice id
+ * in tx) are marked. `refundedUsd` is the charge's running
  * refunded total, held to the row's price. An event can be old, so the total
  * only grows on a row, unless `chargedUsd` says it was read from the charge
  * itself (and what that charge came to): then it replaces the stored one, so a
@@ -1240,7 +1268,7 @@ export function markCardChargeReversed(paymentIds, { refundedUsd = null, fullyRe
             WHEN $3::double precision >= 0 THEN LEAST(price_usd, GREATEST(COALESCE(refunded_usd, 0), $3::double precision)) ELSE refunded_usd END,
           disputed = CASE WHEN $4::int = 1 THEN 1 ELSE disputed END,
           updated_at = ${PG_NOW_MS}
-        WHERE tx = ANY($1::text[]) AND rail IN ('card', 'card-prepaid') RETURNING *`, [ids, full, total, dis, read]);
+        WHERE tx = ANY($1::text[]) AND ${REVERSIBLE_SQL} RETURNING *`, [ids, full, total, dis, read]);
       for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
       return r.rows.length;
     }, 0);
@@ -1251,18 +1279,18 @@ export function markCardChargeReversed(paymentIds, { refundedUsd = null, fullyRe
           WHEN @total >= 0 AND @read > 0 AND (substr(tx, 1, 3) = 'pi_' OR price_usd <= @read + 0.001) THEN NULLIF(MIN(price_usd, @total), 0)
           WHEN @total >= 0 THEN MIN(price_usd, MAX(COALESCE(refunded_usd, 0), @total)) ELSE refunded_usd END,
         disputed = CASE WHEN @dis = 1 THEN 1 ELSE disputed END
-      WHERE tx IN (SELECT value FROM json_each(@ids)) AND rail IN ('card', 'card-prepaid')`).run({ full, total, read, dis, ids: JSON.stringify(ids) }).changes;
+      WHERE tx IN (SELECT value FROM json_each(@ids)) AND ${REVERSIBLE_SQL}`).run({ full, total, read, dis, ids: JSON.stringify(ids) }).changes;
   } catch { return 0; }
 }
 /** A dispute on a card charge closed. Won (or an inquiry closed with the
  *  money kept): the dispute mark is cleared, so the payment counts again.
  *  Lost: the mark stays. Answers the rows changed (database mode: a Promise). */
-/** The card sale rows a reversal can mark (rails card and card-prepaid, with
- *  a payment id), for the operator backfill (src/card-reversal-backfill.js):
+/** The card sale rows a reversal can mark (rails card and card-prepaid, and card
+ *  payments over MPP, with a payment id), for the operator backfill (src/card-reversal-backfill.js):
  *  each row's payment id, kind, price and current marks. Operator only. */
 export function cardSaleReversalRows() {
   return db.prepare(`SELECT tx, rail, wire, price_usd AS priceUsd, refunded_usd AS refundedUsd, disputed
-    FROM sales /* private-rail */ WHERE rail IN ('card', 'card-prepaid') AND tx IS NOT NULL ORDER BY id`).all()
+    FROM sales /* private-rail */ WHERE ${REVERSIBLE_SQL} AND tx IS NOT NULL ORDER BY id`).all()
     .filter((r) => CARD_PAYMENT_ID_RE.test(String(r.tx)));
 }
 export function markCardDisputeClosed(paymentIds, { won = false } = {}) {
@@ -1270,12 +1298,12 @@ export function markCardDisputeClosed(paymentIds, { won = false } = {}) {
   if (!ids.length || won !== true) return USE_PG ? Promise.resolve(0) : 0;
   if (USE_PG) {
     return pgWrite("mark-card-dispute-won", async () => {
-      const r = await stateQuery(`UPDATE ${T("sales")} SET disputed = 0, updated_at = ${PG_NOW_MS} WHERE tx = ANY($1::text[]) AND rail IN ('card', 'card-prepaid') AND disputed = 1 RETURNING *`, [ids]);
+      const r = await stateQuery(`UPDATE ${T("sales")} SET disputed = 0, updated_at = ${PG_NOW_MS} WHERE tx = ANY($1::text[]) AND ${REVERSIBLE_SQL} AND disputed = 1 RETURNING *`, [ids]);
       for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
       return r.rows.length;
     }, 0);
   }
-  try { return db.prepare(`UPDATE sales SET disputed = 0 WHERE tx IN (${ids.map(() => "?").join(",")}) AND rail IN ('card', 'card-prepaid') AND disputed = 1`).run(...ids).changes; }
+  try { return db.prepare(`UPDATE sales SET disputed = 0 WHERE tx IN (${ids.map(() => "?").join(",")}) AND ${REVERSIBLE_SQL} AND disputed = 1`).run(...ids).changes; }
   catch { return 0; }
 }
 
@@ -2426,11 +2454,25 @@ function* mppSalesPublicSteps() {
 // credits calls and left pack purchases out.
 const CARD_KEPT_SQL = "COALESCE(disputed, 0) = 0 AND COALESCE(refunded_usd, 0) < price_usd";
 const CARD_KEPT_USD_SQL = "(price_usd - MIN(price_usd, COALESCE(refunded_usd, 0)))";
+// The unary plus sends this to the rail index: without it SQLite walks every
+// outside sale (idx_sales_ext_ts), and the revenue summary runs it in one step.
 const qCard = db.prepare(`
   SELECT COUNT(*) AS n, COALESCE(SUM(${CARD_KEPT_USD_SQL}), 0) AS usd, MAX(ts) AS last_ts,
          COALESCE(SUM(rail = 'card' AND wire = 'stripe-subscription'), 0) AS subs,
          COALESCE(SUM(rail = 'card-prepaid'), 0) AS packs
-  FROM sales WHERE internal = 0 AND rail IN ('card', 'card-prepaid') AND ${CARD_KEPT_SQL} AND ts >= ?`);
+  FROM sales WHERE +internal = 0 AND rail IN ('card', 'card-prepaid') AND ${CARD_KEPT_SQL} AND ts >= ?`);
+// Card payments made over the MPP wire (wire mpp-stripe): a tool call paid by
+// card. An MPP sale on every per-wire view, so cardSales leaves it out; the
+// /revenue headline adds it from here, by the same kept rule.
+const qMppCard = db.prepare(`
+  SELECT COUNT(*) AS n, COALESCE(SUM(${CARD_KEPT_USD_SQL}), 0) AS usd
+  FROM sales WHERE internal = 0 AND wire = 'mpp-stripe' AND rail IN ${PAYING_RAILS_SQL} AND ${ONCE_SQL} AND ${CARD_KEPT_SQL}`);
+/** { externalCount, externalUsd } of outside card payments over MPP, net of refunds and disputes; zeros on an unreadable ledger. */
+// Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
+export function mppCardPayments() {
+  try { const r = qMppCard.get(); return { externalCount: Number(r?.n || 0), externalUsd: +Number(r?.usd || 0).toFixed(6) }; }
+  catch { return { externalCount: 0, externalUsd: 0 }; }
+}
 // Decide (the paid planner) and its execute route, for the /revenue monitor.
 // Counts, dollars and DISTINCT payers only, per slug x internal: never a
 // per-call row (the mppSales lesson). Paying rails only, so a proof-of-work
@@ -2497,7 +2539,7 @@ export function cardSales({ days = 30 } = {}) {
   const lastAt = all?.last_ts ? new Date(Math.floor(all.last_ts / 3_600_000) * 3_600_000).toISOString() : null;
   // count/usd (window) and allTimeCount/allTimeUsd are the Stripe charges kept;
   // subscriptionInvoices and creditPacks say how many of the all-time count
-  // they are (the rest are card reports). Read by the page's one line only.
+  // they are (the rest are card reports). Read by the /revenue headline (src/revenue-ledger.js ledgerSummary).
   return { days, count: Number(w?.n || 0), usd: +Number(w?.usd || 0).toFixed(2), allTimeCount: Number(all?.n || 0), allTimeUsd: +Number(all?.usd || 0).toFixed(2), subscriptionInvoices: Number(all?.subs || 0), creditPacks: Number(all?.packs || 0), lastAt };
 }
 

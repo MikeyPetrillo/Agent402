@@ -1302,7 +1302,7 @@ import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync }
 import { claimPaidCredits, createCardReversalHooks, fulfillPaidReport } from "./card-reversal-hooks.js";
 import { sendFailingEventNotice, sendKeyMailGivenUpNotice, sendUnreadReversalNotice } from "./unread-reversal-notice.js";
 import { isOwnCreditsKey, isOwnCardEmail } from "./own-sales.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, steadyExternalPayersAsync, protectedSlugsAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, mppSalesAsync, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, payerFirstPaidAt, payerPaidUsd, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage, payerSalesOfTool } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, steadyExternalPayersAsync, protectedSlugsAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, mppSalesAsync, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, payerFirstPaidAt, payerPaidUsd, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage, payerSalesOfTool } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -5753,7 +5753,7 @@ app.use(CHECKOUT_RATE_PATHS, (req, res, next) => {
 });
 // Public transaction data (/revenue and its four JSON surfaces). These are
 // MEANT to be world-readable - publishing settlement data is the point of the
-// page, and every figure links to its own on-chain proof - so this is not an
+// page, and each chain links to its public record - so this is not an
 // access control. It is a scraping bound: the recent-transfer feed names the
 // payer of each settlement, and while any one of those is derivable from the
 // tx hash beside it (the hash is the verification primitive and cannot be
@@ -7138,7 +7138,6 @@ const revenueAllTime = ({ awaitRebuild = false } = {}) => memoSurfaceAsync("reve
 // than a second full read.
 async function buildRevenuePageLedger() {
   const totals = await revenueAllTime({ awaitRebuild: true });
-  const card = cardSales({ days: 30 }); await revenueTurn();
   const decide = decideSales({ days: 30 }); await revenueTurn();
   // Lightning by wire, from the sale records (no chain carries it), with
   // whether each wire is offered now, so a quiet offered rail still shows.
@@ -7152,7 +7151,7 @@ async function buildRevenuePageLedger() {
   // only (src/revenue-sources.js publicChainAssetSplit). A failed read shows no split.
   let robinhoodByAsset = null;
   try { robinhoodByAsset = publicChainAssetSplit(await revenueBySourceMemo(), "robinhood"); } catch { robinhoodByAsset = null; }
-  return { allTime: totals.allTime, mpp: totals.mpp, card, decide, agents, lightning, ...(robinhoodByAsset ? { robinhoodByAsset } : {}), ...(partial ? { partial: true } : {}) };
+  return { allTime: totals.allTime, mpp: totals.mpp, decide, agents, lightning, ...(robinhoodByAsset ? { robinhoodByAsset } : {}), ...(partial ? { partial: true } : {}) };
 }
 // The /revenue series, built across event-loop turns: each figure is one
 // synchronous SQLite pass, and together they held the loop 0.6-1.2 s in one
@@ -12226,7 +12225,11 @@ let __settledMemo = { at: 0, n: 0, external: null };
 const externalSettled = (allTime) => {
   const count = allTime?.allTimeExternalAllCount ?? allTime?.allTimeExternalWithTempoCount;
   const usd = allTime?.allTimeExternalAllUsd ?? allTime?.allTimeExternalWithTempoUsd;
-  return Number.isFinite(Number(count)) && count !== undefined ? { count: Number(count), usd: Number(usd || 0) } : null;
+  // `settled`: the part of the count the settled total (railThroughput) also
+  // holds. Card payments and AWS Marketplace sales never cross a pay rail it
+  // counts, so "ours" on the home page is that total less this, not less the count.
+  const offRails = Number(allTime?.card?.count || 0) + Number(allTime?.awsMarketplace?.externalCount || 0);
+  return Number.isFinite(Number(count)) && count !== undefined ? { count: Number(count), usd: Number(usd || 0), settled: Number(count) - offRails, syncing: Boolean(allTime?.syncing) } : null;
 };
 const storeSettledCount = ({ allTime, mpp }) => { const n = railThroughput({ allTime, mpp }).total; if (n >= 0) __settledMemo = { at: Date.now(), n, external: externalSettled(allTime) }; };
 let __settledRefresh = null;

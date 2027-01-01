@@ -108,8 +108,8 @@ export const SLIDES = [
     body: `<p><strong>Stablecoins</strong> are dollars on a public ledger: USDC is designed to hold one dollar. Payments here are USDC (or USDG on Robinhood Chain), never a volatile token.</p>
 <p><strong>{{RailCount}} chains.</strong> A buyer pays on whichever chain their wallet already uses; the 402 lists every rail with its own amount, the list price on most and a little more on a rail whose settlement carries a fee. On the EVM chains the buyer pays no network fee at all.</p>
 <p><strong>Every payment is a public record.</strong> Sellers can be ranked by settlements the chain shows, revenue can be published with proof, and a router can try sellers with proven settlement before anyone untested.</p>
-<p class="s101-links"><a href="/revenue">Live transactions with every figure linked to its receipt &rarr;</a></p>`,
-    notes: "'Is this crypto speculation?' No: dollar stablecoins only, and the buyer needs no native token on the EVM chains. The public ledger enables trust without accounts; on /revenue every number links to chain proof.",
+<p class="s101-links"><a href="/revenue">Live transactions, with each chain linked to its public record &rarr;</a></p>`,
+    notes: "'Is this crypto speculation?' No: dollar stablecoins only, and the buyer needs no native token on the EVM chains. The public ledger enables trust without accounts; on /revenue every chain links to its public record.",
   },
   {
     id: "agent402", kicker: "07 / where we sit",

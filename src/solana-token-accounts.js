@@ -9,8 +9,8 @@
 // each call site.
 //
 // While a lane serves getTokenAccountsByOwner the read is that call, with the
-// same parameters and the same answer as before. When a lane answers that it
-// does not serve the method (JSON-RPC -32601, "Method not found", or a public
+// same parameters and its own answer, the owner's associated account first.
+// When a lane answers that it does not serve the method (JSON-RPC -32601, "Method not found", or a public
 // lane's own refusal of indexed requests: read on 2026-12-25, the permitted
 // public mainnet lane, on Agave 4.5.2, answers the scan with -32602 "Indexed
 // requests require a personal token"), a read filtered by a
@@ -102,9 +102,9 @@ export async function associatedTokenAccount(owner, mint, tokenProgram = SPL_TOK
  */
 export async function tokenAccountsByOwner(call, owner, filter, { encoding = "jsonParsed", tokenProgram = SPL_TOKEN_PROGRAM } = {}) {
   const { method, params } = tokenAccountsRequest(owner, filter, { encoding });
-  try {
-    return await call(method, params);
-  } catch (e) {
+  let res;
+  try { res = await call(method, params); }
+  catch (e) {
     if (typeof filter?.mint !== "string" || !scanMethodGone(e)) throw e;
     const pubkey = await associatedTokenAccount(owner, filter.mint, tokenProgram);
     const info = await call("getAccountInfo", [pubkey, { encoding }]);
@@ -114,4 +114,13 @@ export async function tokenAccountsByOwner(call, owner, filter, { encoding = "js
     const ours = account !== null && (encoding !== "jsonParsed" || (parsed?.mint === filter.mint && parsed?.owner === owner));
     return { ...(info?.context ? { context: info.context } : {}), value: ours ? [{ pubkey, account }] : [], associatedOnly: true };
   }
+  // Anyone may open another account of the mint in this owner's name, and a
+  // node may list that one first. Payments go to the associated account, and
+  // most sites read the first entry, so it comes first.
+  if (typeof filter?.mint === "string" && Array.isArray(res?.value) && res.value.length > 1) {
+    const own = await associatedTokenAccount(owner, filter.mint, tokenProgram).catch(() => null);
+    const i = res.value.findIndex((a) => a?.pubkey === own);
+    if (i > 0) return { ...res, value: [res.value[i], ...res.value.slice(0, i), ...res.value.slice(i + 1)] };
+  }
+  return res;
 }

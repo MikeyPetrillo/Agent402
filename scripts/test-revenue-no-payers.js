@@ -100,16 +100,14 @@ ok(/const seen = newestOwnSettle\(r\.recent\);/.test(live), "the snapshot's last
   ok(/card, no public ledger/.test(mppProofSeg) && !/pi_123/.test(mppProofSeg), "a card settlement shows no payment id: it has no public ledger");
   const withCard = revenuePage("https://agent402.tools", {
     asOf: "2026-10-02T00:00:00.000Z", rails: [{ rail: "Base", asset: "USDC", balance: 1, recent: [] }],
-    allTime: { perChain: {}, allTimeInboundCount: 10, allTimeExternalCount: 4, allTimeExternalUsd: 0.5 },
-    card: { allTimeCount: 2, allTimeUsd: 7 },
+    allTime: { perChain: {}, allTimeInboundCount: 10, allTimeExternalCount: 4, allTimeExternalUsd: 0.5, allTimeExternalAllCount: 6, allTimeExternalAllUsd: 7.5, card: { count: 2, usd: 7 } },
   });
   ok(/2<\/strong> card payments \(\$7\.00\)/.test(withCard), "the hero's card purchase total carries its dollar sign");
   const oneCard = revenuePage("https://agent402.tools", {
     asOf: "2026-10-02T00:00:00.000Z", rails: [{ rail: "Base", asset: "USDC", balance: 1, recent: [] }],
-    allTime: { perChain: {}, allTimeInboundCount: 10, allTimeExternalCount: 4, allTimeExternalUsd: 0.5 },
-    card: { allTimeCount: 1, allTimeUsd: 20 },
+    allTime: { perChain: {}, allTimeInboundCount: 10, allTimeExternalCount: 4, allTimeExternalUsd: 0.5, allTimeExternalAllCount: 5, allTimeExternalAllUsd: 20.5, card: { count: 1, usd: 20 } },
   });
-  ok(/1<\/strong> card payment \(\$20\.00\), not on-chain/.test(oneCard) && !/credits payment/.test(oneCard), "one card payment reads singular, and the line never calls a credits call a payment");
+  ok(/1<\/strong> card payment \(\$20\.00\) included above/.test(oneCard) && !/credits payment/.test(oneCard), "one card payment reads singular, and the line never calls a credits call a payment");
 }
 
 // --- page copy reads the figures and switches that decide it -----------------
@@ -120,11 +118,12 @@ ok(/const seen = newestOwnSettle\(r\.recent\);/.test(live), "the snapshot's last
   ok(/It costs \$0\.004 a call/.test(html) && !/tenth of a cent/.test(html), "the 'put a line on this table' price is the hash tool's catalog price, not typed");
   ok(/3<\/div>\s*<div[^>]*>distinct outside wallets have paid us on-chain/.test(html), "the hero counts wallets, not agents");
   ok(!/not an offer, a solicitation/.test(html), "no legal disclaimer register in the intro");
-  ok(/is read from the chain\. Card payments come from our card processor's records: reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed\./.test(html.replace(/&#39;/g, "'")), "the intro does not claim card payments are read from the chain, and names what a card payment is");
+  ok(/Payments in the stablecoin named beside each chain in the x402 table are read from that chain, whether they came over (<strong>)?x402(<\/strong>)? or (<strong>)?MPP(<\/strong>)?\. MPP payments on Tempo( and Circle Gateway batched payments)? come from our sale records\. The external total includes card payments, from our sale records too: reports, monitor invoices, credit packs, seller ads and tool calls paid by card, each counted once, less anything refunded or disputed\./.test(html.replace(/&#39;/g, "'")), "the intro does not claim card payments are read from the chain, and names what a card payment is");
   ok(!/>x402scan/i.test(html) && /a public x402 explorer indexes our settlements/.test(html), "no third-party index named in our copy");
   ok(/THE MARKET WE INDEX/.test(html) && /12 x402 chains \+ Tempo \(MPP\)/.test(html), "the standing band names its scope and counts chains and Tempo apart");
   const { transparencyPage } = await import("../src/transparency.js");
   const tp = transparencyPage("https://agent402.tools");
+  ok(/already inside the on-chain count\. MPP payments on Tempo are added\s+on top, and MPP payments by card are added to the external total\./.test(tp), "/transparency says which MPP payments the external total adds");
   ok(/at most \$0\.75|at most \$\d/.test(tp), "the per-call ceiling carries its currency sign");
   ok(/cached for an hour/.test(tp) && !/60-second cache/.test(tp) && !/not shown/.test(tp), "the cache and balance wording match what /api/revenue does");
   ok(!/about 200 Tempo/.test(tp) && !/x402scan/i.test(tp.replace(/href="[^"]*"/g, "")), "no typed daily rate and no third-party index named");

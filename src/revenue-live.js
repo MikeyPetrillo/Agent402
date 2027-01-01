@@ -34,8 +34,10 @@ import { REVENUE_RANGE_PRESETS, REVENUE_RANGE_PRESET_LABELS, windowLabel } from 
 // Pure, main-guarded helpers shared with the daily scanners — one
 // classification rule everywhere: a transfer is external revenue only if the
 // payer isn't one of OUR wallets (canary/test burners) AND the amount is a
-// plausible per-call price. Internal test money is shown but never counted.
-import { usdcDeltaForOwner, payerFromMeta, isExternalPayment } from "../scripts/revenue-scan-solana.js";
+// plausible per-call price, or a larger one a sale in our records matches
+// (src/inbound-external.js). Internal test money is shown but never counted.
+import { usdcDeltaForOwner, payerFromMeta } from "../scripts/revenue-scan-solana.js";
+import { isExternalInbound } from "./inbound-external.js";
 import { cdpSql, cdpConfigured } from "./tools/cdp-kit.js";
 import { redactSecrets } from "./tools/redact.js";
 
@@ -682,7 +684,7 @@ export async function recentInbound(c, wallet, latest, { prior = null, chainKey 
       usd: r.usd, from: r.from,
       tx: c.tx(r.hash),
       block: r.block,
-      external: isExternalPayment({ payer: r.from, usd: r.usd }, { ourWallets: OUR_EVM_WALLETS, maxUsd: MAX_CALL_USD }),
+      external: isExternalInbound({ payer: r.from, usd: r.usd, tx: r.hash }, { ourWallets: OUR_EVM_WALLETS, maxUsd: MAX_CALL_USD }),
       internal: r.from != null && OUR_EVM_WALLETS.has(r.from),
     };
     const when = knownWhen.get(`${r.hash}:${r.logIndex}`);
@@ -1110,7 +1112,7 @@ async function solanaRail(wallet) {
           if (usd > 0) {
             item.usd = usd;
             item.from = payerFromMeta(txn?.meta, wallet);
-            item.external = isExternalPayment({ payer: item.from, usd }, { ourWallets: OUR_SOLANA_WALLETS, maxUsd: MAX_CALL_USD });
+            item.external = isExternalInbound({ payer: item.from, usd, tx: s.signature }, { ourWallets: OUR_SOLANA_WALLETS, maxUsd: MAX_CALL_USD });
             item.internal = item.from != null && OUR_SOLANA_WALLETS.has(item.from);
           }
         } catch { /* leave as a bare signature link */ }
@@ -1306,7 +1308,7 @@ export async function stellarRail(wallet) {
         for (const r of records) {
           const entry = parseStellarPayment(r, wallet);
           if (!entry) continue;
-          entry.external = isExternalPayment({ payer: entry.from, usd: entry.usd }, { ourWallets: ours, maxUsd: MAX_CALL_USD });
+          entry.external = isExternalInbound({ payer: entry.from, usd: entry.usd, tx: r.transaction_hash }, { ourWallets: ours, maxUsd: MAX_CALL_USD });
           entry.internal = entry.from != null && ours.has(entry.from);
           out.recent.push(entry);
         }
@@ -1367,7 +1369,7 @@ export async function algorandRail(wallet) {
             usd,
             from: t.sender || null,
           };
-          entry.external = isExternalPayment({ payer: entry.from, usd }, { ourWallets: ours, maxUsd: MAX_CALL_USD });
+          entry.external = isExternalInbound({ payer: entry.from, usd, tx: t.id }, { ourWallets: ours, maxUsd: MAX_CALL_USD });
           entry.internal = entry.from != null && ours.has(entry.from);
           out.recent.push(entry);
         }
@@ -2375,7 +2377,7 @@ const MPP_RAIL_META = {
   tempo: { label: "Tempo", get asset() { const l = (tempoDiscoveryInfo()?.currencies || []).map(tempoTokenLabel).filter(Boolean); return l.length ? l.join(" / ") : "USDC.e / pathUSD"; }, how: "native tempo/charge", explorer: "https://explore.tempo.xyz/address/", tx: "https://explore.tempo.xyz/tx/" },
   lightning: { label: "Lightning", asset: "BTC", how: "a Lightning invoice, paid before the run", paymentHash: true },
   // Card payments over MPP settle in US dollars, not a stablecoin.
-  stripe: { label: "Card (MPP wire)", asset: "USD", how: "a card credential on an MPP call; card payments are counted separately under the headline" },
+  stripe: { label: "Card (MPP wire)", asset: "USD", how: "a card credential on an MPP call" },
 };
 const mppRailLabel = (n) => MPP_RAIL_META[n]?.label || netName(n) || n;
 
@@ -2470,7 +2472,7 @@ function mppRailsSection(mpp, { wallets = {} } = {}) {
       <thead><tr><th>Rail</th><th class="num">Settlements</th><th class="num">External</th><th class="num">External $</th><th>Last settled</th><th>Explorer</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
-    <p style="font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-2) 0 0;">Settlements count ours too; on Base and Celo an MPP payment settles as USDC through x402, so its dollars are already in the x402 table above, while Tempo and card payments are counted here.</p>`;
+    <p style="font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-2) 0 0;">Settlements count ours too; on Base and Celo an MPP payment settles as USDC through x402, so its dollars are already in the x402 table above, while Tempo payments and card payments made over MPP are counted here.</p>`;
 }
 
 // Lightning: no chain to read, so its figures come from the sale records
@@ -2587,7 +2589,7 @@ export function revenueRangeControl(range) {
       </form>
     </div>
     ${range.notice ? `<p class="rvr-note" id="rvzRangeNotice">That range could not be read (${esc(range.notice)}), so this shows the default.</p>` : ""}
-    <p class="rvr-window" id="rvzWindow">Showing <span class="rvr-hold"><strong id="rvzWindowText">${esc(windowLabel(w))}</strong>.</span> Cumulative lines start at zero on the first day shown; distinct buyers to date are all-time. The headline figures above and the tables below are all-time.</p>
+    <p class="rvr-window" id="rvzWindow">Showing <span class="rvr-hold"><strong id="rvzWindowText">${esc(windowLabel(w))}</strong>.</span> Cumulative lines start at zero on the first day shown; distinct buyers to date are all-time. The headline figures above and the tables below are all-time. Card payments are in the headline, not in this chart.</p>
     ${totals}`;
 }
 
@@ -2699,7 +2701,7 @@ export function revenueNextStep(hashPriceUsd = null) {
   const cost = Number.isFinite(p) && p > 0 ? `It costs $${String(p)} a call` : "It is priced in the 402 it answers";
   return `<div style="margin:var(--sp-7) 0 0;border:1px solid var(--hairline);background:var(--card);padding:var(--sp-5) var(--sp-4h);border-radius:var(--radius);">
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0 0 var(--sp-1);">Put a line on this table.</h2>
-    <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-3h);">Every number above is a settlement through the same gate this command hits. ${cost} and needs no account: the 402 comes back with the price and the rails, your client signs, the call is served.</p>
+    <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-3h);">The x402 payments above came through the same gate this command hits. ${cost} and needs no account: the 402 comes back with the price and the rails, your client signs, the call is served.</p>
     ${codeBlock(`<code>curl -i https://agent402.tools/api/hash?text=hello</code>`, { html: true, style: "margin:0 0 var(--sp-4)" })}
     <div style="display:flex;gap:var(--sp-2);flex-wrap:wrap;">
       <a href="/markets" style="font-family:var(--font-mono);font-size:var(--fs-sm);border:1px solid var(--ink);padding:var(--sp-2) var(--sp-3);text-decoration:none;color:var(--btn-fg);background:var(--btn-bg);">Tools an agent can call &rarr;</a>
@@ -2713,7 +2715,7 @@ export function revenuePage(baseUrl, snap) {
   const canonical = baseUrl + "/revenue";
   const title = "Transactions - x402 and MPP settlements on-chain | Agent402";
   const description =
-    "External payments and revenue on the Agent402 rails over x402 and MPP, with every settlement through our rails counted. Each figure links to its proof.";
+    "External payments and revenue over x402, MPP and card, with every settlement through our rails counted. The on-chain figures can be checked against the chain.";
   const chainKeyByLabel = { ...Object.fromEntries(Object.entries(EVM).map(([k, c]) => [c.label, k])), Solana: "solana", Stellar: "stellar", Algorand: "algorand" };
   const at0 = snap.allTime || {};
   // Past sales on a retired rail (src/rails.js RETIRED_RAILS): one "Retired
@@ -2867,12 +2869,14 @@ export function revenuePage(baseUrl, snap) {
   // One short line naming where the payments came from (DESIGN.md "Wrap": a
   // stat caption is one line); the AWS share and the card dollars are items of
   // the row under the pair, and how each is read is said once in the prose.
-  const channels = ["x402", "MPP", ...(gwBatched ? ["Circle Gateway"] : []), ...(lnSold ? ["Lightning"] : []), ...(awsSold ? ["AWS Marketplace"] : [])];
+  const cards = Number(at.card?.count) > 0 ? at.card : null;
+  const channels = ["x402", "MPP", ...(gwBatched ? ["Circle Gateway"] : []), ...(lnSold ? ["Lightning"] : []), ...(awsSold ? ["AWS Marketplace"] : []), ...(cards ? ["card"] : [])];
   const extSub = channels.length === 2 ? "settled on-chain over x402 and MPP" : `via ${channels.slice(0, -1).join(", ")} and ${channels.at(-1)}`;
-  // Card payments: each card charge kept (a report, a monitor invoice or a
-  // credit pack), counted once (cardSales). A call paid from credits spends a
-  // pack already counted here, so it is not a payment on this line.
-  const card = snap.card?.allTimeCount ? `<strong style="color:var(--ink);">${Number(snap.card.allTimeCount).toLocaleString()}</strong> card payment${snap.card.allTimeCount === 1 ? "" : "s"} ($${Number(snap.card.allTimeUsd).toFixed(2)}), not on-chain` : "";
+  // Card payments: each card charge kept (a report, a monitor invoice, a
+  // credit pack, a seller ad or a tool call paid by card), counted once and already in the pair above: the
+  // line says how much of it they are. A call paid from credits spends a pack
+  // already counted, so it is not a payment here.
+  const card = cards ? `<strong style="color:var(--ink);">${Number(cards.count).toLocaleString()}</strong> card payment${Number(cards.count) === 1 ? "" : "s"} ($${Number(cards.usd).toFixed(2)}) included above` : "";
   const throughputLine = throughput ? `<strong style="color:var(--ink);">${throughput.toLocaleString()}</strong> settled transaction${throughput === 1 ? "" : "s"}, ours included` : "";
   const awsLine = awsSold ? `<strong style="color:var(--ink);">${esc(usdCell(awsUsd))}</strong> through AWS Marketplace` : "";
   // Whole items, balanced: a row that wraps breaks between items, never inside one.
@@ -2889,10 +2893,10 @@ export function revenuePage(baseUrl, snap) {
     <section data-rv-live="head">
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);"><code>$ GET /api/revenue</code></div>
     <h1 class="ml-h1-display">Transactions.</h1>
-    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;">Payments through our rails and card sales, each counted once.</p>
+    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;">Payments from outside buyers, each counted once, with our own test payments shown apart.</p>
     ${hero}
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);letter-spacing:-.01em;margin:var(--sp-5) 0 var(--sp-1);">How these are counted</h2>
-    <p class="rv-prose">Every payment through our rails on both wires, <strong>x402</strong> and <strong>MPP</strong>, is read from the chain. Card payments come from our card processor's records: reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed.${lnSold ? " Lightning payments, which no chain we read carries, are counted once each from our sale records." : ""}${awsSold ? " AWS Marketplace sales, paid on the buyer's AWS bill, are counted once each from our sale records." : ""} Revenue counts only money from others; throughput counts our own canary and volume runs too.</p>
+    <p class="rv-prose">Payments in the stablecoin named beside each chain in the x402 table are read from that chain, whether they came over <strong>x402</strong> or <strong>MPP</strong>. MPP payments on Tempo${gwBatched ? " and Circle Gateway batched payments" : ""} come from our sale records. The external total includes card payments, from our sale records too: reports, monitor invoices, credit packs, seller ads and tool calls paid by card, each counted once, less anything refunded or disputed. A call paid from credits is not counted again.${lnSold ? " Lightning payments, which no chain we read carries, are counted once each from our sale records." : ""}${awsSold ? " AWS Marketplace sales, paid on the buyer's AWS bill, are counted once each from our sale records." : ""} Revenue counts only money from others; throughput counts our own canary and volume runs too.</p>
     ${agents ? `<p class="rv-prose">The wallet count reads on-chain transfers plus Tempo MPP settlements${snap.agents?.scope?.since ? ` from ${esc(snap.agents.scope.since)}` : ""}, one wallet once across rails. It is a floor, not a lifetime total. It cannot see card or prepaid-credits buyers${gwBatched ? ", Circle Gateway batched buyers" : ""}, or a settlement whose payer is not exposed.</p>` : ""}
     <p class="rv-prose">${ledgerAsOf ? `Payments are read from the chains ${revenueLedgerCadence()}, and rail status ${revenueSnapshotCadence()}.` : `Rails are read ${revenueSnapshotCadence()}.`} <a href="/transparency#revenue-figures">How each figure is derived</a> is published, so these rails can be checked against the chain.</p>
     <p class="rv-items rv-meta" id="rvAsOf">${ledgerAsOf ? `<span>payments read ${esc(ledgerAsOf)}</span><span>rail status ${esc(snap.asOf)}</span>` : `<span>rails read ${esc(snap.asOf)}</span>`}${revenueSnapshotFreshness(snap) === "stale" ? `<span class="rv-delayed">rail status delayed</span>` : ""}<span><a href="/api/revenue">/api/revenue</a></span><span><a href="/api/revenue/mpp">/api/revenue/mpp</a></span><span><a href="/api/revenue/daily">/api/revenue/daily</a></span></p>

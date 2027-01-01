@@ -25,7 +25,7 @@ const DEFINITION = "Agentic Finance (AIFI) is software agents paying and getting
 const CARD_ANSWER = "Not to buy here: most paid tools also take a prepaid credits key, bought by card. ";
 const FAQS = [
   { q: "Do agents need crypto to take part?", a: "{{card}}To pay over x402 or MPP, an agent needs a wallet holding a stablecoin (USDC, or USDG on Robinhood Chain, or a dollar token on Tempo) on a supported chain; on EVM chains the network fee is covered, so no other token is needed. Most pure-CPU tools are also payable with a proof-of-work solve instead of money." },
-  { q: "Is it live today?", a: isHostedService() ? "Yes. Agent402 settles on {{railCount}} x402 chains plus Tempo over MPP, and every day we buy real tools ourselves over both protocols. Every figure on the revenue page links to its on-chain proof." : "Yes. The networks this server accepts are listed in /.well-known/x402, and its settled payments are on the revenue page." },
+  { q: "Is it live today?", a: isHostedService() ? "Yes. Agent402 settles on {{railCount}} x402 chains plus Tempo over MPP, and every day we buy real tools ourselves over both protocols. The revenue page says where each figure comes from and links each chain to its public record." : "Yes. The networks this server accepts are listed in /.well-known/x402, and its settled payments are on the revenue page." },
 ];
 
 // Where Agent402 sits: one row per thing a reader can do, each with its page.
@@ -34,7 +34,7 @@ const ROLES = [
   ["Buy reports", "Research, due-diligence and filing reports built from live data and cited to their sources.", [["/reports", "see the reports"]]],
   ["Route", `An open cross-seller index and a Smart Order Router that buys the result from the best seller and sells it to the agent. ${"{{routingProof}}"}`, [["/marketplace", "open the index"], ["/guides/smart-order-router", "how routing works"]]],
   ["Sell", "Put a price on your API or site with the open-source tollbooth; agents pay per request over both wires while people browse free.", [["/sell", "sell your API"]]],
-  ["Prove", "Settlements by rail and wire, the on-chain seller leaderboard and uptime measured from outside, each figure linked to its proof.", [["/revenue", "revenue"], ["/status", "status"]]],
+  ["Prove", "Settlements by rail and wire, the on-chain seller leaderboard and uptime measured from outside, each page saying where its figures come from.", [["/revenue", "revenue"], ["/status", "status"]]],
 ];
 
 export function agenticFinancePage(baseUrl) {

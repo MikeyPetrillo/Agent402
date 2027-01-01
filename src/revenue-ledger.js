@@ -9,10 +9,10 @@
 // (external = not our burner + per-call-sized). A background loop backfills
 // from the wallet's first funding (LEDGER_EPOCH) in polite chunked
 // eth_getLogs sweeps, persisting a per-chain cursor as it goes — restarts
-// resume, they never rescan — then keeps tailing the head. Solana pages
-// getSignaturesForAddress back to the account's genesis once, then follows
-// new signatures. Stellar forward-pages Horizon /payments with one ascending
-// cursor. SUM(external) is the all-time revenue figure; every row
+// resume, they never rescan, then keeps tailing the head. Solana walks
+// getSignaturesForAddress from the newest back to the last one handled and
+// saves its place, so a tick cut short resumes where it stopped. Stellar
+// forward-pages Horizon /payments with one ascending cursor. SUM(external) is the all-time revenue figure; every row
 // keeps its tx id, so the number stays independently verifiable.
 //
 // Zero config: runs whenever /data exists (i.e., prod) or when
@@ -38,14 +38,17 @@ import {
 } from "./revenue-live.js";
 import { isRetiredNetwork } from "./rails.js";
 import { usdcDeltaForOwner, payerFromMeta, isExternalPayment } from "../scripts/revenue-scan-solana.js";
+import { isOverCapPurchase, setOutsideSaleLookup } from "./inbound-external.js";
 import { solanaHistoryRead } from "./solana-history-rpc.js";
 import { evmLogsRead } from "./evm-logs-rpc.js";
-import { awsMarketplaceSales, externalTempoPaymentsSteps, gatewayBatchedPayments, lightningSales, privateRailBuyersByTx } from "./sales-ledger.js";
+import { awsMarketplaceSales, cardSales, externalTempoPaymentsSteps, gatewayBatchedPayments, lightningSales, mppCardPayments, outsideSaleUsdByTx, privateRailBuyersByTx } from "./sales-ledger.js";
 import { createBlockClock, rpcHeaderReader, dateFromAnchors } from "./block-clock.js";
 import { NOMINAL_BLOCK_MS, blockMs, blocksForSeconds, refreshBlockMs, blockTimeChanges } from "./chain-block-time.js";
 import { registerMemoryStore, registerSqliteStore } from "./memory-stores.js";
 import { enableWal } from "./sqlite-wal.js";
-import { tokenAccountsByOwner } from "./solana-token-accounts.js";
+import { associatedTokenAccount } from "./solana-token-accounts.js";
+
+setOutsideSaleLookup(outsideSaleUsdByTx);
 
 // The `from` of a mint; such a transfer settled no call (syncEvmChain).
 const ZERO_EVM_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -269,17 +272,26 @@ function stageTransfer(row) {
 /** Write a cursor; with a database, the transfers staged for it land in the
  *  same transaction, so the cursor can never say "scanned" about rows that
  *  are not stored. On a failure nothing is kept: the scan replays from the
- *  stored cursor on the next tick and the primary key dedupes the replay. */
-async function writeCursor(cur) {
+ *  stored cursor on the next tick and the primary key dedupes the replay.
+ *  `rowsOf` names the wallet whose staged rows the cursor covers, when the
+ *  cursor is filed under another key (the Solana reader's state). That reader
+ *  writes again in the same tick, so its rows go back on a failure: a retry
+ *  stores them with the position, never the position alone. */
+async function writeCursor(cur, { rowsOf = cur.wallet } = {}) {
   if (!USE_PG) { putCursor.run(cur); return; }
-  const k = stageKey(cur.chain, cur.wallet);
+  const k = stageKey(cur.chain, rowsOf);
   const rows = staged.get(k) || [];
   staged.delete(k);
-  await pgTables();
-  await withStateTx(async (client) => {
-    await pgInsertTransfers(client, rows);
-    await pgPutCursor(client, cur);
-  });
+  try {
+    await pgTables();
+    await withStateTx(async (client) => {
+      await pgInsertTransfers(client, rows);
+      await pgPutCursor(client, cur);
+    });
+  } catch (e) {
+    if (rowsOf !== cur.wallet) staged.set(k, [...rows, ...(staged.get(k) || [])]);
+    throw e;
+  }
   mirror(() => { for (const r of rows) upsertTransfer.run(r); putCursor.run(cur); });
 }
 /** The cursor a scan resumes from: the tables with a database, the file without. */
@@ -432,6 +444,15 @@ function datedAnchors(chain, wallet, pts = datedPoints(chain)) {
   return pts;
 }
 
+const OURS_BY_CHAIN = { solana: OUR_SOLANA_WALLETS, stellar: OUR_STELLAR_WALLETS, algorand: OUR_ALGORAND_WALLETS };
+/** Is this stored transfer a payment from an outside buyer? Every reader asks
+ *  this, never the `external` column alone: the column holds the scan's
+ *  verdict under the per-call ceiling, and a larger transfer is a purchase
+ *  only once its sale is on the books (src/inbound-external.js). */
+function rowIsExternal(chain, t) {
+  return Boolean(t.external) || isOverCapPurchase({ payer: t.payer, usd: t.usd, tx: t.tx_hash }, { ourWallets: OURS_BY_CHAIN[chain] || OUR_EVM_WALLETS, maxUsd: MAX_CALL_USD });
+}
+
 /** Record one transfer (idempotent: the PK dedupes replays/rescans).
  *  Synchronous on the file. With a database it returns a promise that
  *  resolves once the row is stored in the tables (and mirrored); a caller
@@ -444,7 +465,7 @@ export function recordTransfer(row) {
     .then(() => { mirror(() => upsertTransfer.run(r)); });
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 /** Where a NEW cursor starts: the first block at or after the ledger epoch,
  *  found by block timestamp (src/block-clock.js). A block count at an assumed
  *  rate starts too late once a chain's blocks get faster (Base Denim: 2 s to
@@ -670,7 +691,6 @@ export async function syncEvmChain(chain, wallet, { maxChunks = 20 } = {}) {
   return { caughtUp: next > head, next, head };
 }
 
-/** Solana: one-time page-to-genesis backfill, then follow new signatures. */
 // An EMPTY page ends a scan, and that end has to be written: every scanner used
 // to `break` before its putCursor, so a wallet whose last non-empty page was a
 // FULL page kept caught_up=0 and a stale updated_ts for as long as nothing new
@@ -686,72 +706,343 @@ async function markCaughtUp(chain, wallet) {
   });
 }
 
-export async function syncSolana(wallet, { maxPages = 5 } = {}) {
-  const chain = "solana";
+/** Which of `ids` are already stored for this wallet (the tables with a database, the file without). */
+async function storedTxids(chain, wallet, ids) {
+  if (!ids.length) return new Set();
+  if (!USE_PG) return new Set(qStoredTxids.all(chain, wallet, JSON.stringify(ids)));
+  await pgTables();
+  const r = await stateQuery(`SELECT txid FROM ${T("revenue_transfers")} WHERE chain = $1 AND wallet = $2 AND txid = ANY($3::text[])`, [chain, wallet, ids]);
+  return new Set(r.rows.map((x) => x.txid));
+}
+const qStoredTxids = db.prepare("SELECT txid FROM transfers WHERE chain = ? AND wallet = ? AND txid IN (SELECT value FROM json_each(?))").pluck();
+const qStoredSpan = db.prepare("SELECT MIN(block) AS lo, MAX(block) AS hi FROM transfers WHERE chain = ? AND wallet = ?");
+/** The lowest and highest block stored for this wallet, nulls when it holds no row. */
+async function storedSpan(chain, wallet) {
+  if (!USE_PG) return qStoredSpan.get(chain, wallet);
+  await pgTables();
+  const r = (await stateQuery(`SELECT MIN(block) AS lo, MAX(block) AS hi FROM ${T("revenue_transfers")} WHERE chain = $1 AND wallet = $2`, [chain, wallet])).rows[0];
+  return { lo: intOrNull(r?.lo), hi: intOrNull(r?.hi) };
+}
+
+// ---- Solana -------------------------------------------------------------------
+// One tick reads at most this many transactions and starts nothing past this
+// long, listing included, so a backlog (or a flood of transactions naming our
+// account) never holds the other chains' ticks for more than about a minute.
+// It always moves by at least one page or one read, and the next tick resumes.
+const SOLANA_TICK_MAX_TX = 150;
+const SOLANA_TICK_MAX_MS = 45_000;
+const SOLANA_LIST_PAGE = 1000; // the method's own maximum
+const SOLANA_CHECKPOINT_TX = 25;
+const SOLANA_NOT_HELD_RE = /-32020\b/;
+// The walk over older transactions stays open, and the chain reads as still
+// syncing, when a list ends above our oldest stored row (a node without the
+// full history) or a read fails. After this many such ticks in a row with no
+// progress it asks once an hour, so a missing node never keeps the whole loop
+// on fast ticks. One transaction whose read fails this many ticks in a row
+// goes to the unread list, so it never holds up the payments around it.
+const SOLANA_PAST_TRIES = 10;
+const SOLANA_READ_TRIES = 10;
+const SOLANA_RETRY_WAIT_MS = 3_600_000;
+// The walk over older transactions ends only on two ticks in a row in which
+// every node answered, at the same place: one that failed may hold what the
+// others lack, and one wrong empty list is not the end. Only when every tick
+// for this long ends with a node failing does the others' word stand, so a
+// node that is down for good never holds the end open while another has it.
+const SOLANA_END_WAIT_MS = 24 * 3_600_000;
+// Transactions a node listed and could not answer: asked again each tick
+// (hourly after this many tries), never dropped. Past the maximum the reader
+// stops rather than pass over more.
+const SOLANA_UNREAD_MAX = 200, SOLANA_UNREAD_PER_TICK = 10, SOLANA_UNREAD_TRIES = 20;
+
+// THE READER'S STATE is one cursor row of its own beside the live one, as JSON
+// in newest_sig, so the live row keeps its shape and an earlier build reads it
+// unchanged:
+//   anchor   the signature everything newer is measured from (the live row's
+//            newest_sig; `prev` the one before it, for a stop between the two writes)
+//   live     a walk in progress from `top` down to the anchor, at `at`
+//   past     the walk over everything older, down to the account's first
+//            transaction, reading only what is not stored; `done` once finished
+//   unread   listed transactions no node has answered yet
+// caught_up on the row: the past walk is finished and nothing is unread.
+// A live row that holds neither `anchor` nor `prev` was moved by another build
+// (a rollback, a container still draining), which reads at most 100 signatures
+// a tick and leaves the rest: the past walk then runs again. Until 2027-01
+// every build did that, so the first run walks the whole account once.
+const SOLANA_STATE = "solana-walk-1";
+const solanaStateKey = (wallet) => `${SOLANA_STATE}:${wallet}`;
+const isSolanaStateKey = (wallet) => String(wallet || "").startsWith("solana-walk-");
+function solanaStateOf(row) {
+  try { const s = JSON.parse(row?.newest_sig || "null"); return s && typeof s === "object" && s.past && Array.isArray(s.unread) ? s : null; }
+  catch { return null; }
+}
+let solanaPastMisses = 0, solanaPastUntil = 0;
+// Signatures of an unfinished slot already handled by this process, per walk:
+// a position is saved only between slots (signatures of one slot carry no
+// order of their own across nodes), so a tick cut inside one starts that slot
+// over and skips these. An unread one is never in here (the unread list holds
+// it), and the sets are dropped when the stored state is not the one this
+// process wrote last: another process's state may not list what this one left.
+const solanaHandled = new Map();
+const solanaWritten = new Map(); // state key -> the text this process last stored
+let solanaFailing = { s: null, n: 0 }; // the signature whose read failed last, and how many ticks in a row
+
+const solanaSignatures = (account, opts, lanes = SOLANA_RPCS) => rpcCall(lanes, "getSignaturesForAddress", [account, { limit: SOLANA_LIST_PAGE, ...opts }], 8000)
+  .then((r) => { if (!Array.isArray(r)) throw new Error("getSignaturesForAddress answered no list"); return r; });
+
+/** Read one listed signature and stage its transfer, if it paid `wallet`.
+ *  False when no node holds the transaction or its token balances: that is
+ *  not "no transfer". */
+async function stageSolanaTransfer(wallet, s, pauseMs) {
+  // A read that throws means the RPC lanes themselves failed (429/timeout):
+  // the caller keeps its position before it, and the next tick starts there.
+  // Public RPC first, keyed lane behind it (src/solana-history-rpc.js);
+  // a public null falls through, and the transaction's time lets an old one
+  // skip a lane that no longer keeps it.
+  const txn = await solanaHistoryRead("getTransaction", [s.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0 }], { timeoutMs: 8000, caller: "revenue-ledger", ...(Number(s.blockTime) > 0 ? { blockTime: Number(s.blockTime) } : {}) });
+  await sleep(pauseMs);
+  if (!txn?.meta) return false;
+  const usd = Number(usdcDeltaForOwner(txn.meta, wallet).toFixed(6));
+  if (usd > 0) {
+    const payer = payerFromMeta(txn.meta, wallet);
+    stageTransfer({
+      chain: "solana", wallet, txid: s.signature, tx_hash: s.signature,
+      block: s.slot ?? null, when_ts: s.blockTime ?? null,
+      payer, usd, asset: "USDC",
+      external: isExternalPayment({ payer, usd }, { ourWallets: OUR_SOLANA_WALLETS, maxUsd: MAX_CALL_USD }),
+    });
+  }
+  return true;
+}
+
+/** Walk the account's signatures from `pos` (null: the newest) toward older
+ *  ones, reading what is not stored, until `stop` or a limit. `pos` moves, and
+ *  `save` runs, only between slots. Answers "stop", "cut" (a limit: resume
+ *  from `pos`) or "end" (the list ended first; `pos.seen` is the lowest slot
+ *  listed). Nodes may order one slot's signatures differently, so a list that
+ *  stops inside a slot is never continued on another node: the next page lists
+ *  that slot again, and a slot longer than a page stays on the node that began
+ *  it. */
+async function walkSolana(name, { wallet, account, pos, stop = null, state, tick, pauseMs, save, onTop = () => {} }) {
+  const key = `${name}:${wallet}`;
+  const handled = solanaHandled.get(key) || new Set();
+  solanaHandled.set(key, handled);
+  const late = () => Date.now() >= tick.until;
+  let listFrom = pos.at, last = null, sinceSave = 0, lane = 0;
+  let emptied = false, lowest = null; // a node listed nothing further, and the lowest slot reached by then
+  const failed = [];
+  const nextPage = async () => {
+    for (;;) {
+      try { return await solanaSignatures(account, listFrom ? { before: listFrom } : {}, [SOLANA_RPCS[lane]]); }
+      catch (e) {
+        // "Transaction not found" for the signature to go on from: this node's
+        // history does not reach it. No failure, and no word on the end either.
+        if (listFrom && SOLANA_NOT_HELD_RE.test(String(e?.message || e))) return null;
+        failed.push(String(e?.message || e).slice(0, 80));
+        if (++lane >= SOLANA_RPCS.length && emptied) return null;
+        if (lane >= SOLANA_RPCS.length) throw new Error(`solana: no node listed the account's transactions - ${failed.join(" | ")}`);
+        listFrom = pos.at; last = null; // another node starts at the last whole slot
+      }
+    }
+  };
+  // A node that has not reached the position yet answers an empty list too, or refuses it.
+  const behind = async (slot) => {
+    if (!listFrom) return state.anchor != null; // it lists nothing of an account known to have transactions
+    if (slot == null) return false;
+    try { const [top] = await solanaSignatures(account, { limit: 1 }, [SOLANA_RPCS[lane]]); return !(top?.slot >= slot); }
+    catch { return true; }
+  };
+  for (;;) {
+    if (tick.pages > 0 && late()) { await save(); return "cut"; }
+    const page = await nextPage();
+    tick.pages++;
+    let wholeSlot = false;
+    // An empty list is the end only when no node has more: one that keeps a
+    // short history may answer the same.
+    if (!page?.length) {
+      const slot = last?.slot ?? pos.atSlot ?? null;
+      if (await behind(slot)) failed.push("a node is behind the last signature handled");
+      else if (page) { emptied = true; if (slot != null && (lowest == null || slot < lowest)) lowest = slot; }
+      if (lane + 1 < SOLANA_RPCS.length) { lane++; listFrom = pos.at; last = null; continue; }
+      if (!emptied) throw new Error("solana: no node holds the last signature handled");
+      pos.seen = lowest; pos.unasked = failed.length > 0;
+      return "end";
+    }
+    emptied = false; lowest = null;
+    if (!listFrom) onTop(page[0]);
+    const stored = await storedTxids("solana", wallet, page.filter((s) => !s.err).map((s) => s.signature));
+    for (const s of page) {
+      if (stop && (s.signature === stop.signature || (stop.slot != null && s.slot < stop.slot))) { handled.clear(); return "stop"; }
+      if (last && s.slot !== last.slot) {
+        pos.at = last.signature; pos.atSlot = last.slot; handled.clear(); wholeSlot = true;
+        if (sinceSave >= SOLANA_CHECKPOINT_TX) { await save(); sinceSave = 0; }
+      }
+      if (!s.err && !stored.has(s.signature) && !handled.has(s.signature) && !state.unread.some((u) => u.s === s.signature)) {
+        if (tick.reads > 0 && (tick.reads >= tick.maxTx || late())) { await save(); return "cut"; }
+        tick.reads++; sinceSave++;
+        let answered = false;
+        try { answered = await stageSolanaTransfer(wallet, s, pauseMs); }
+        catch (e) {
+          solanaFailing = { s: s.signature, n: solanaFailing.s === s.signature ? solanaFailing.n + 1 : 1 };
+          if (solanaFailing.n < SOLANA_READ_TRIES) throw e;
+          console.warn(`revenue-ledger: solana: one transaction's read failed ${solanaFailing.n} ticks in a row; going on, and asking for it again later`);
+        }
+        if (!answered) {
+          if (state.unread.length >= SOLANA_UNREAD_MAX) throw Object.assign(new Error(`solana: ${SOLANA_UNREAD_MAX} listed transactions have no answer from any node`), { unreadFull: true });
+          state.unread.push({ s: s.signature, slot: s.slot ?? null, t: s.blockTime ?? null, n: 1, at: tick.now });
+        }
+        if (answered) handled.add(s.signature);
+      }
+      last = s;
+    }
+    listFrom = wholeSlot ? pos.at : last.signature;
+    await sleep(pauseMs);
+  }
+}
+
+/** Ask again for the transactions no node has answered yet. A full list is
+ *  asked for without the hourly wait: it holds the reader up until it drains. */
+async function retryUnreadSolana(wallet, state, tick, pauseMs) {
+  const full = state.unread.length >= SOLANA_UNREAD_MAX;
+  const due = state.unread.filter((u) => full || u.n < SOLANA_UNREAD_TRIES || tick.now - u.at >= SOLANA_RETRY_WAIT_MS)
+    .sort((a, b) => a.at - b.at || a.n - b.n).slice(0, SOLANA_UNREAD_PER_TICK); // longest waiting first
+  for (const u of due) {
+    if (Date.now() >= tick.until) return;
+    tick.reads++;
+    let answered = false, failed = false;
+    try { answered = await stageSolanaTransfer(wallet, { signature: u.s, slot: u.slot, blockTime: u.t }, pauseMs); }
+    catch { failed = true; } // the lanes failed, not the transaction: the rest wait for the next tick
+    if (answered) state.unread = state.unread.filter((x) => x !== u);
+    else { u.n++; u.at = tick.now; if (u.n === SOLANA_UNREAD_TRIES) console.warn(`revenue-ledger: solana: no node answers a listed transaction after ${u.n} tries; asking hourly`); }
+    if (failed) return;
+  }
+}
+
+/** One Solana tick. A tick that fails keeps what it read: the staged transfers
+ *  are stored with the position reached. When even that fails they are read
+ *  again, so nothing counts as handled. */
+export async function syncSolana(wallet, opts = {}) {
+  const keep = {};
+  try { return await solanaTick(wallet, opts, keep); }
+  catch (e) {
+    try { await keep.save?.(); } catch { solanaHandled.clear(); staged.delete(stageKey("solana", wallet)); }
+    // A full unread list waits on the nodes, not on us: the loop keeps its slow pace, and the chain reads as still syncing.
+    if (e?.unreadFull) { console.warn(`revenue-ledger: ${e.message}`); return { caughtUp: true }; }
+    throw e;
+  }
+}
+/** Solana: read what is new since the anchor, then ask again for anything
+ *  unanswered, then go on with the walk over older transactions. */
+async function solanaTick(wallet, { maxTx = SOLANA_TICK_MAX_TX, maxMs = SOLANA_TICK_MAX_MS, pauseMs = 200, now = Date.now() }, keep) {
+  const chain = "solana", key = solanaStateKey(wallet);
   // Signatures MUST be read from the USDC associated token account, not the
   // owner: an inbound SPL transfer references only the token accounts, so
   // the owner's signature list never shows incoming settles (it only carried
-  // ATA-creation/funding txs — the ledger recorded those, marked itself
-  // caught up, and froze). Same resolution as the live card's solanaRail.
-  const accts = await tokenAccountsByOwner((m, p) => rpcCall(SOLANA_RPCS, m, p, 8000), wallet, { mint: USDC_SOL_MINT });
-  const tokenAccount = accts?.value?.[0]?.pubkey;
-  if (!tokenAccount) throw new Error("no USDC token account found for the wallet");
+  // ATA-creation/funding txs; the ledger recorded those, marked itself
+  // caught up, and froze).
+  // The address is derived: anyone may open another USDC account in our name,
+  // and a node may list that one first.
+  const account = await associatedTokenAccount(wallet, USDC_SOL_MINT);
+  const tick = { reads: 0, pages: 0, maxTx, until: Date.now() + maxMs, now };
   const cur = await readCursor(chain, wallet);
-  // next_block (unused on Solana) doubles as a mode sentinel: cursors written
-  // before the token-account fix lack it, and their backfilled flag and
-  // newest anchor describe the owner's history — discard both so the first
-  // tick re-pages the token account's full history (the transfers PK dedupes
-  // anything already recorded).
-  const tokenMode = cur?.next_block === 1;
-  const backfilled = tokenMode && Boolean(cur?.backfilled);
-  let newest = tokenMode ? (cur?.newest_sig || null) : null;
-  let before = null; // backfill pagination anchor (restarts refetch dup pages; PK dedupes)
-  let pages = 0;
-  let sawEnd = backfilled;
-  while (pages < maxPages) {
-    const opts = { limit: 100 };
-    if (backfilled && newest) opts.until = newest;
-    if (!backfilled && before) opts.before = before;
-    const sigs = await rpcCall(SOLANA_RPCS, "getSignaturesForAddress", [tokenAccount, opts], 8000);
-    if (!Array.isArray(sigs) || !sigs.length) { sawEnd = true; await markCaughtUp(chain, wallet); break; }
-    if (!newest) newest = sigs[0].signature;
-    if (backfilled) newest = sigs[0].signature; // follow mode: advance the anchor
-    for (const s of sigs) {
-      if (s.err) continue;
-      // No try/catch here: the read only throws when the RPC lanes themselves fail
-      // (429/timeout — a genuinely undecodable tx returns a null result, and
-      // usdcDeltaForOwner(null) is just 0). Swallowing that error silently
-      // dropped the settle from all-time forever, because the cursor advanced
-      // past it and no full re-pass ever happens. Let it propagate instead:
-      // putCursor never runs, the tick retries in 20s, and the PK dedupes the
-      // replayed page.
-      // Public RPC first, keyed lane behind it (src/solana-history-rpc.js);
-      // a public null falls through, so a pruned or unindexed answer never
-      // reads as "no transfer" here.
-      const txn = await solanaHistoryRead("getTransaction", [s.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0 }], { timeoutMs: 8000, caller: "revenue-ledger" });
-      const usd = Number(usdcDeltaForOwner(txn?.meta, wallet).toFixed(6));
-      if (usd > 0) {
-        const payer = payerFromMeta(txn?.meta, wallet);
-        stageTransfer({
-          chain, wallet, txid: s.signature, tx_hash: s.signature,
-          block: s.slot ?? null, when_ts: s.blockTime ?? null,
-          payer, usd, asset: "USDC",
-          external: isExternalPayment({ payer, usd }, { ourWallets: OUR_SOLANA_WALLETS, maxUsd: MAX_CALL_USD }),
-        });
-      }
-      await sleep(200);
-    }
-    pages++;
-    if (backfilled) break; // follow mode needs one page per tick
-    before = sigs[sigs.length - 1].signature;
-    if (sigs.length < 100) { sawEnd = true; break; }
+  const held = cur?.next_block === 1 ? (cur.newest_sig || null) : null;
+  const row = await readCursor(chain, key);
+  if ((row?.newest_sig ?? null) !== (solanaWritten.get(key) ?? null)) solanaHandled.clear();
+  let state = solanaStateOf(row), written = JSON.stringify(state);
+  const save = async () => {
+    const text = JSON.stringify(state);
+    // With a database, the transfers staged so far land in the same transaction as the position.
+    if (text === written && !staged.get(stageKey(chain, wallet))?.length) return;
+    await writeCursor({ chain, wallet: key, next_block: null, newest_sig: text, backfilled: 1, caught_up: state.past.done && !state.unread.length ? 1 : 0, updated_ts: Math.floor(Date.now() / 1000) }, { rowsOf: wallet });
+    written = text;
+    solanaWritten.set(key, text);
+  };
+  keep.save = async () => { if (state) await save(); };
+  const saveLive = (caughtUp) => writeCursor({ chain, wallet, next_block: 1, newest_sig: state.anchor, backfilled: 1, caught_up: caughtUp ? 1 : 0, updated_ts: Math.floor(Date.now() / 1000) });
+  const span = await storedSpan(chain, wallet);
+
+  if (!state || (held !== state.anchor && held !== state.prev)) {
+    const [top] = await solanaSignatures(account, { limit: 1 });
+    if (!top && span?.hi != null) throw new Error("solana: a node listed no transaction for an account we hold payments of");
+    tick.pages++;
+    state = { anchor: top?.signature ?? null, anchorSlot: top?.slot ?? null, prev: held, live: null, past: { at: null, atSlot: null, done: false }, unread: state?.unread || [] };
+    solanaHandled.clear();
+    solanaPastMisses = 0; solanaPastUntil = 0;
+    await save();
   }
-  await writeCursor({
-    chain, wallet, next_block: 1, newest_sig: newest,
-    backfilled: sawEnd ? 1 : 0, caught_up: sawEnd ? 1 : 0,
-    updated_ts: Math.floor(Date.now() / 1000),
+
+  // A full unread list stops the walk below, so it is asked for first.
+  if (state.unread.length >= SOLANA_UNREAD_MAX) { await retryUnreadSolana(wallet, state, tick, pauseMs); await save(); }
+
+  const live = (state.live ||= { top: null, topSlot: null, at: null, atSlot: null });
+  const outcome = await walkSolana("live", {
+    wallet, account, pos: live, state, tick, pauseMs, save,
+    stop: state.anchor ? { signature: state.anchor, slot: state.anchorSlot } : null,
+    // A node behind the anchor has nothing new, and a top an earlier tick
+    // noted was never read down from: neither may move the anchor.
+    onTop: (s) => {
+      const ahead = state.anchorSlot == null || s.slot >= state.anchorSlot;
+      live.top = ahead ? s.signature : null; live.topSlot = ahead ? s.slot : null;
+    },
   });
-  return { caughtUp: sawEnd };
+  if (outcome === "cut") { await save(); await saveLive(false); return { caughtUp: false }; }
+  // The anchor is on the chain, so a list that ends before it came from a node
+  // that lacks part of the history: nothing newer is claimed over that part.
+  if (outcome === "end" && state.anchor) throw new Error("solana: the signature list ended before the last one handled");
+  // The first transactions of an account that had none: one answer said where
+  // they begin, so the older walk checks it.
+  if (live.top && !state.anchor) state.past = { at: null, atSlot: null, done: false };
+  if (live.top && live.top !== state.anchor) { state.prev = state.anchor; state.anchor = live.top; state.anchorSlot = live.topSlot; }
+  state.live = null;
+  await save();
+  await saveLive(true);
+
+  await retryUnreadSolana(wallet, state, tick, pauseMs);
+  await save();
+  if (state.past.done || now < solanaPastUntil) return { caughtUp: true };
+  const miss = async (why) => {
+    const wait = ++solanaPastMisses >= SOLANA_PAST_TRIES;
+    if (wait) solanaPastUntil = now + SOLANA_RETRY_WAIT_MS;
+    console.warn(`revenue-ledger: solana: older transactions: ${why}; asking again ${wait ? "in an hour" : "next tick"}`);
+    await save();
+    return { caughtUp: wait };
+  };
+  const from = state.past.at;
+  let past;
+  try { past = await walkSolana("past", {
+    wallet, account, pos: state.past, state, tick, pauseMs, save,
+    // It must begin at the anchor or above, or what lies between is never read.
+    onTop: (s) => { if (state.anchorSlot != null && s.slot < state.anchorSlot) throw new Error("the first list began below the newest transaction handled"); },
+  }); }
+  catch (e) {
+    delete state.past.endSince; delete state.past.endOnce;
+    if (state.past.at !== from) solanaPastMisses = 0; // it moved: not the same obstacle as before
+    return miss(String(e?.message || e).slice(0, 100));
+  }
+  if (past === "cut") {
+    solanaPastMisses = 0;
+    if (state.past.endSince || state.past.endOnce) { delete state.past.endSince; delete state.past.endOnce; await save(); }
+    return { caughtUp: false };
+  }
+  const { seen, unasked } = state.past;
+  delete state.past.seen; delete state.past.unasked;
+  if (span?.lo != null && (seen == null || seen > span.lo)) {
+    delete state.past.endSince; delete state.past.endOnce;
+    return miss("the signature list ended above our oldest row");
+  }
+  if (unasked) {
+    // Hours in which the end was not asked about prove nothing: start again.
+    if (!(now - state.past.endLast <= 3 * SOLANA_RETRY_WAIT_MS)) state.past.endSince = now;
+    state.past.endLast = now;
+    delete state.past.endOnce;
+    if (now - (state.past.endSince ||= now) < SOLANA_END_WAIT_MS) return miss("a node that may hold more did not answer");
+  }
+  solanaPastMisses = 0; solanaPastUntil = 0;
+  const here = state.past.atSlot ?? "top"; // the slot: nodes order one slot's signatures differently
+  if (!unasked && state.past.endOnce !== here) { state.past.endOnce = here; await save(); return { caughtUp: false }; }
+  state.past = { at: null, atSlot: null, done: true };
+  await save();
+  console.log("revenue-ledger: solana: every older transaction has been read");
+  return { caughtUp: true };
 }
 
 /** Stellar: forward-page Horizon /payments from account genesis, then keep
@@ -979,7 +1270,7 @@ export function ledgerRecent(chain, wallets, { limit = 8 } = {}) {
       block: r.block ?? null,
       // when_ts is unix SECONDS; the card renders an ISO string.
       when: r.when_ts ? new Date(r.when_ts * 1000).toISOString() : null,
-      external: Boolean(r.external),
+      external: rowIsExternal(chain, r),
       // Ours means our own wallet paid. A large inbound transfer from anyone
       // else is neither ours nor a per-call settle, so it must not read internal.
       internal: r.payer != null && OUR_EVM_WALLETS.has(r.payer),
@@ -1045,7 +1336,8 @@ export function ledgerTrackedChains() {
 }
 
 export function ledgerSyncState() {
-  const rows = db.prepare("SELECT chain, wallet, next_block, caught_up, updated_ts FROM cursors").all();
+  // The Solana reader's own state row is not a chain position.
+  const rows = db.prepare("SELECT chain, wallet, next_block, caught_up, updated_ts FROM cursors").all().filter((r) => !isSolanaStateKey(r.wallet));
   const now = Math.floor(Date.now() / 1000);
   return rows
     .map((r) => ({
@@ -1127,25 +1419,39 @@ async function summaryAggSliced(chain, wallet, tick) {
   const rows = await pairRowsSliced(chain, wallet, tick);
   const usd = kbnSum(), extUsd = kbnSum();
   let n = 0, extN = 0;
+  const bought = [];
   for (const t of rows) {
     n++; usd.add(t.usd);
+    if (t.external !== 1 && t.usd > MAX_CALL_USD && rowIsExternal(chain, t)) bought.push(t.usd);
     if (t.external === 1 && t.usd + DUST_EPSILON >= payerDustFloorUsd) { extUsd.add(t.usd); extN++; }
     if (n % ROW_YIELD_EVERY === 0) await tick();
   }
-  return { n, usd: usd.value(), extUsd: extUsd.value(), extN };
+  return withOverCapPurchases({ n, usd: usd.value(), extUsd: extUsd.value(), extN }, bought);
 }
 const qSummaryAgg = () => db.prepare(`SELECT
       COUNT(*) AS n, COALESCE(SUM(usd), 0) AS usd,
       COALESCE(SUM(CASE WHEN external = 1 AND usd + ${DUST_EPSILON} >= ? THEN usd END), 0) AS extUsd,
       COALESCE(SUM(CASE WHEN external = 1 AND usd + ${DUST_EPSILON} >= ? THEN 1 ELSE 0 END), 0) AS extN
     FROM transfers WHERE chain = ? AND wallet = ?`);
+const qOverCap = db.prepare("SELECT tx_hash, payer, usd, external FROM transfers WHERE chain = ? AND wallet = ? AND external = 0 AND usd > ?");
+/** The summary sums with the wallet's larger transfers that were purchases
+ *  (rowIsExternal) added to the external pair. */
+function withOverCapPurchases(sums, bought) {
+  bought.sort((a, b) => a - b); // one order, so both readers sum to the same bit
+  return bought.length ? { ...sums, extUsd: sums.extUsd + bought.reduce((a, b) => a + b, 0), extN: sums.extN + bought.length } : sums;
+}
+/** One wallet's summary sums, in one call. */
+function summaryAgg(q, chain, wallet) {
+  const bought = qOverCap.all(chain, wallet, MAX_CALL_USD).filter((t) => rowIsExternal(chain, t)).map((t) => t.usd);
+  return withOverCapPurchases(q.get(payerDustFloorUsd, payerDustFloorUsd, chain, wallet), bought);
+}
 function runLedgerSteps(gen) {
   let q = null;
   let r = gen.next();
   while (!r.done) {
     const v = r.value;
     let answer;
-    if (v?.pairRead && v.agg) answer = (q || (q = qSummaryAgg())).get(payerDustFloorUsd, payerDustFloorUsd, v.chain, v.wallet);
+    if (v?.pairRead && v.agg) answer = summaryAgg(q || (q = qSummaryAgg()), v.chain, v.wallet);
     else if (v?.pairRead) answer = qPairRows.all(v.chain, v.wallet);
     r = gen.next(answer);
   }
@@ -1188,7 +1494,7 @@ export function _longestLedgerStepForTests(kind, wallets, { clock } = {}) {
     if (r.done) return { longestMs: longest, steps, windows };
     const v = r.value;
     answer = undefined;
-    if (v?.pairRead && v.agg) answer = (q || (q = qSummaryAgg())).get(payerDustFloorUsd, payerDustFloorUsd, v.chain, v.wallet);
+    if (v?.pairRead && v.agg) answer = summaryAgg(q || (q = qSummaryAgg()), v.chain, v.wallet);
     else if (v?.pairRead) answer = qPairRows.all(v.chain, v.wallet);
   }
 }
@@ -1215,7 +1521,10 @@ function* ledgerSummarySteps(wallets) {
     p.externalCount += t.extN;
     p.inboundUsd = Number((p.inboundUsd + t.usd).toFixed(6));
     p.inboundCount += t.n;
-    p.caughtUp = p.caughtUp && Boolean(cur?.caught_up);
+    // Until every older Solana transaction has been read (no row: that has not
+    // begun), payments are still being added.
+    const historyDone = chain !== "solana" || Boolean(getCursor.get(chain, solanaStateKey(wallet))?.caught_up);
+    p.caughtUp = p.caughtUp && Boolean(cur?.caught_up) && historyDone;
     p.syncedAt = Math.max(p.syncedAt ?? 0, cur?.updated_ts ?? 0) || null;
     // The chain's figures are only as fresh as its least recently read wallet.
     p.oldestSyncedAt = cur?.updated_ts ? Math.min(p.oldestSyncedAt ?? Infinity, cur.updated_ts) : p.oldestSyncedAt;
@@ -1248,6 +1557,14 @@ function* ledgerSummarySteps(wallets) {
   // only once an outside sale exists.
   yield;
   const aws = awsMarketplaceSales();
+  // Card payments (reports, monitor invoices, credit packs, seller ads, and
+  // tool calls paid by card over MPP), net of refunds and disputes, from the
+  // sales ledger: no chain carries them. A call paid from credits spends a
+  // pack already counted, so it is never added. Present only once a card
+  // payment exists.
+  yield;
+  const direct = cardSales(), overMpp = mppCardPayments();
+  const cards = { allTimeCount: direct.allTimeCount + overMpp.externalCount, allTimeUsd: +(direct.allTimeUsd + overMpp.externalUsd).toFixed(2) };
   return {
     allTimeExternalUsd: Number(allTimeExternalUsd.toFixed(6)),
     allTimeExternalCount,
@@ -1276,10 +1593,17 @@ function* ledgerSummarySteps(wallets) {
         source: "sales ledger, AWS Marketplace sales (rail aws): paid on the buyer's AWS bill over no chain the scan reads, each counted once at the price it was sold for; outside sales only",
       },
     } : {}),
-    ...(gw.count || ln.count || aws.externalCount ? {
-      // Every external figure: the on-chain transfers, Tempo, Gateway batched, Lightning and AWS Marketplace.
-      allTimeExternalAllCount: allTimeExternalCount + tempoCount + gw.externalCount + ln.externalCount + aws.externalCount,
-      allTimeExternalAllUsd: Number((allTimeExternalUsd + tempoUsd + gw.externalUsd + ln.externalUsd + aws.externalUsd).toFixed(6)),
+    ...(cards.allTimeCount ? {
+      card: {
+        count: cards.allTimeCount, usd: cards.allTimeUsd,
+        settledOffChain: true,
+        source: "sales ledger, card payments from outside buyers (reports, monitor invoices, credit packs, seller ads and tool calls paid by card over MPP), each counted once and net of refunds and disputes; a call paid from credits is not counted again. Included in allTimeExternalAllCount and allTimeExternalAllUsd",
+      },
+    } : {}),
+    ...(gw.count || ln.count || aws.externalCount || cards.allTimeCount ? {
+      // Every external figure: the on-chain transfers, Tempo, Gateway batched, Lightning, AWS Marketplace and card.
+      allTimeExternalAllCount: allTimeExternalCount + tempoCount + gw.externalCount + ln.externalCount + aws.externalCount + cards.allTimeCount,
+      allTimeExternalAllUsd: Number((allTimeExternalUsd + tempoUsd + gw.externalUsd + ln.externalUsd + aws.externalUsd + cards.allTimeUsd).toFixed(6)),
     } : {}),
     // ALL settled inbound transfers, our own canary/volume/test wallets
     // included — the /revenue throughput band's number. Never presented as
@@ -1367,12 +1691,13 @@ function* ledgerDailySteps(wallets, mppTx = null, { withScope = false } = {}) {
       };
       const mpp = isMpp(t.tx_hash);
       const sor = sorWallets.has(wallet);
-      if (t.external && belowDust(t.usd)) {
+      const external = rowIsExternal(chain, t);
+      if (external && belowDust(t.usd)) {
         // Under the cheapest catalog price: paid for no call. Out of the
         // external series exactly as ledgerSummary leaves it out of the
         // external totals (the payer dust floor), and NAMED in the scope.
         droppedDust.transactions += 1; droppedDust.usd += t.usd;
-      } else if (t.external) {
+      } else if (external) {
         b.extUsd += t.usd; b.extTx += 1;
         if (mpp) { b.extMppUsd += t.usd; b.extMppTx += 1; }
         if (sor) { b.extSorUsd += t.usd; b.extSorTx += 1; }
@@ -1381,8 +1706,8 @@ function* ledgerDailySteps(wallets, mppTx = null, { withScope = false } = {}) {
         if (mpp) { b.intMppUsd += t.usd; b.intMppTx += 1; }
         if (sor) { b.intSorUsd += t.usd; b.intSorTx += 1; }
       } else {
-        // An internal transfer larger than a call: treasury funding, not
-        // traffic. Correctly excluded from a per-call series, and correctly
+        // A transfer larger than a call that no sale explains: treasury
+        // funding, not traffic. Correctly excluded from a per-call series, and correctly
         // NAMED rather than silently missing from the totals.
         droppedOverCap.transactions += 1; droppedOverCap.usd += t.usd;
       }
@@ -1436,7 +1761,7 @@ function* ledgerDailySteps(wallets, mppTx = null, { withScope = false } = {}) {
       excluded,
       note: complete
         ? `This series covers every dated transfer in the ledger from ${start}.`
-        : `This series starts ${start} and is NOT the whole ledger: ${excluded.beforeSeriesStart.transactions} transactions ($${excluded.beforeSeriesStart.usd}) settled before it, ${excluded.internalOverMaxCallUsd.transactions} internal transfers over $${MAX_CALL_USD} are excluded as treasury funding rather than calls, ${excluded.externalUnderDustFloor.transactions} outside transfers ($${excluded.externalUnderDustFloor.usd}) under the $${payerDustFloorUsd} dust floor are excluded because they cannot have paid for a call, and ${excluded.undateable.transactions} rows carry no usable date. /api/revenue allTime is the unfiltered total; the two will not reconcile without this object.`,
+        : `This series starts ${start} and is NOT the whole ledger: ${excluded.beforeSeriesStart.transactions} transactions ($${excluded.beforeSeriesStart.usd}) settled before it, ${excluded.internalOverMaxCallUsd.transactions} transfers over $${MAX_CALL_USD} are excluded because no sale in our records matches them, ${excluded.externalUnderDustFloor.transactions} outside transfers ($${excluded.externalUnderDustFloor.usd}) under the $${payerDustFloorUsd} dust floor are excluded because they cannot have paid for a call, and ${excluded.undateable.transactions} rows carry no usable date. /api/revenue allTime is the unfiltered total, and its headline pair also counts card payments (allTime.card), which this series never holds; the two will not reconcile without this object.`,
     },
   };
 }
@@ -1613,7 +1938,7 @@ function* externalPaymentEventSteps(wallets) {
     let seen = 0;
     for (const t of yield pairRead(chain, wallet)) {
       if (++seen % ROW_YIELD_EVERY === 0) yield;
-      if (t.chain !== chain || !t.external) continue;
+      if (t.chain !== chain || !rowIsExternal(chain, t)) continue;
       // Under the cheapest catalog price: not a payment for a call (see the
       // dust floor above), so not a paying agent.
       if (belowDust(t.usd)) continue;

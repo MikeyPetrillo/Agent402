@@ -424,6 +424,23 @@ await new Promise((r) => setTimeout(r, 1500));
 // --- history older than a public node keeps ---------------------------------------
 // The public lane is null for it every time: learned from the first one the
 // keyed lane serves, then skipped without a request or a wait, and tried again later.
+// An answer without the balance lists is no answer: the next lane is asked and it is never cached.
+{
+  const H = await import("../src/solana-history-rpc.js");
+  const lanes = [{ url: "https://partial.example/", keyed: false }, { url: "https://keyed-partial.example/", keyed: true }];
+  const whole = { blockTime: 1, meta: { err: null, preTokenBalances: [], postTokenBalances: [] } };
+  let asked = [], keyedAnswer = { blockTime: 1, meta: { err: null } };
+  const fetchImpl = async (url) => {
+    const keyed = String(url).includes("keyed-partial"); asked.push(keyed ? "keyed" : "public");
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: keyed ? keyedAnswer : { blockTime: 1, meta: null } }));
+  };
+  const read = () => H.solanaHistoryRead("getTransaction", ["partial-sig", { encoding: "jsonParsed" }], { lanes, fetchImpl, caller: "test-partial", maxWaitMs: 5000 });
+  ok(await read() === null && asked.join() === "public,keyed", "an answer without balances from both lanes reads as no answer, never as a transaction that paid nothing");
+  keyedAnswer = whole; asked = [];
+  const got = await read();
+  ok(Array.isArray(got?.meta?.postTokenBalances) && asked.includes("keyed"), "it was not cached, and a later whole answer is used");
+}
+
 {
   reset();
   process.env.SOLANA_HISTORY_PUBLIC_RPS = "1000";
@@ -434,7 +451,7 @@ await new Promise((r) => setTimeout(r, 1500));
   const answer = (keeps) => async (url, init) => {
     const { params } = JSON.parse(init.body), keyedLane = String(url).includes("keyed");
     hits[keyedLane ? "keyed" : "pub"].push(params[0]);
-    const result = !keyedLane && ages[params[0]] > keeps ? null : { blockTime: old(ages[params[0]]), meta: null };
+    const result = !keyedLane && ages[params[0]] > keeps ? null : { blockTime: old(ages[params[0]]), meta: { err: null, preTokenBalances: [], postTokenBalances: [] } };
     return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }));
   };
   const lanes = [{ url: "http://pub.example/", keyed: false }, { url: "http://keyed.example/", keyed: true, cap: null }];
