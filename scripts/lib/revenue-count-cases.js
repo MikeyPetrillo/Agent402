@@ -356,22 +356,32 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
   await sync({ maxTx: 5000, now: t1 + day + 60_000 });
   ok(page() === true && (await state()).past.done === true, "after a whole day without an answer, the other node's end stands");
   reset();
-  // One timeout of the node that has it all, and the other reaches the bottom of its short history.
+  // One timeout of the node that has it all as the older walk begins (its third
+  // list without a position), and the other reaches the bottom of its short history.
   await drop(chain.sigs.map((x) => x.signature)); await setCursor({ wallet: STATE, clear: true }); await setCursor({ wallet: SOL_WALLET, clear: true });
   let once = 0;
-  Object.assign(chain, { refuses: (url, x) => other(url) && x.slot < recentOnly, hide: (x, url) => other(url) && x.slot < recentOnly, failPage: (url, { before: b }) => !other(url) && !!b && ++once === 1 });
+  Object.assign(chain, { refuses: (url, x) => other(url) && x.slot < recentOnly, hide: (x, url) => other(url) && x.slot < recentOnly, failPage: (url, { before: b }) => !other(url) && !b && ++once === 3 });
   const freshTick = await sync({ maxTx: 20_000, now: t1 + 2 * day });
-  ok(once >= 1 && freshTick.caughtUp === false && (await state()).past.done === false && page() === false, "one timeout of the node with the full history never ends the walk, on a ledger that held nothing");
+  ok(once >= 3 && freshTick.caughtUp === false && (await state()).past.done === false && page() === false, "one timeout of the node with the full history never ends the walk, on a ledger that held nothing");
   await until({ maxTx: 20_000, now: t1 + 2 * day + 60_000 });
   reset();
+  // Both nodes one slot behind the position for one tick, on a ledger that held nothing.
+  await drop(chain.sigs.map((x) => x.signature)); await setCursor({ wallet: STATE, clear: true }); await setCursor({ wallet: SOL_WALLET, clear: true });
+  await sync({ maxTx: 3, now: t1 + 2 * day + 120_000 });
+  const begun = (await state()).past;
+  chain.hide = (x) => x.slot >= begun.atSlot;
+  const lagged = await failing({ maxTx: 3, now: t1 + 2 * day + 180_000 });
+  ok(begun.atSlot > 0 && !begun.done && (await state()).past.done === false && page() === false, `nodes behind the position never end the walk (${lagged ? "it threw" : "no error"})`);
+  reset();
+  await until({ maxTx: 20_000, now: t1 + 2 * day + 240_000 });
   // Failures that are not in a row, or of the walk over new transactions, do not add up.
   await clear();
   const mostly = (url, { before: b }) => other(url) && !!b;
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 20; i++) {
     chain.failPage = i % 5 === 4 ? (_url, { before: b }) => !!b : mostly;
-    await failing({ maxTx: 5000, now: t1 + 3 * day + i * 20_000_000 });
+    await failing({ maxTx: 5000, now: t1 + 3 * day + i * 5_000_000 });
   }
-  ok((await state()).past.done === false && page() === false, "three days of failures broken up by other ones do not end the walk");
+  ok((await state()).past.done === false && page() === false, "more than a day of failures broken up by other ones does not end the walk");
   chain.failPage = null;
   await until({ now: t1 + 7 * day });
   const anchorSlot = chain.sigs.find((x) => x.signature === held0).slot;
@@ -387,6 +397,15 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
   ok(liveFails === 9 && (await state()).past.done === false, `nine failures of the walk over new transactions do not count for the older one (${liveFails})`);
   reset();
   await until({ now: t1 + 9 * day });
+  // Two failures a day apart, and nothing asked in between: a stopped server, not a dead node.
+  await drop(holes); await setCursor({ wallet: STATE, newest_sig: JSON.stringify({ ...(await state()), past: { at: null, atSlot: null, done: false } }) });
+  chain.failPage = mostly;
+  await failing({ maxTx: 5000, now: t1 + 10 * day });
+  ok(!!(await state()).past.endSince, "the first failure at the end starts the day");
+  await failing({ maxTx: 5000, now: t1 + 11 * day + 3_600_000 });
+  ok((await state()).past.done === false && page() === false, "a day in which nothing was asked does not end the walk");
+  reset();
+  await until({ now: t1 + 12 * day });
   await until({ now: at + 3_600_001 });
   await all(2342, "every payment is stored once after all of it");
   ok(page() === true, "and the chain reads as caught up");

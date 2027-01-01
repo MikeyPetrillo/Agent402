@@ -746,7 +746,7 @@ const SOLANA_RETRY_WAIT_MS = 3_600_000;
 // The walk over older transactions ends only on a tick in which every node
 // answered: one that failed may hold what the others lack. Only when every
 // tick for this long ends with a node failing does the others' word stand, so
-// a node that is down for good never keeps the chain reading as still syncing.
+// a node that is down for good never holds the end open while another has it.
 const SOLANA_END_WAIT_MS = 24 * 3_600_000;
 // Transactions a node listed and could not answer: asked again each tick
 // (hourly after this many tries), never dropped. Past the maximum the reader
@@ -843,6 +843,12 @@ async function walkSolana(name, { wallet, account, pos, stop = null, state, tick
       }
     }
   };
+  // A node that has not reached the position yet answers an empty list too.
+  const behind = async (slot) => {
+    if (!listFrom || slot == null) return false;
+    try { const [top] = await solanaSignatures(account, { limit: 1 }, [SOLANA_RPCS[lane]]); return !(top?.slot >= slot); }
+    catch { return true; }
+  };
   for (;;) {
     if (tick.pages > 0 && late()) { await save(); return "cut"; }
     const page = await nextPage();
@@ -852,7 +858,8 @@ async function walkSolana(name, { wallet, account, pos, stop = null, state, tick
     // short history may answer the same.
     if (!page?.length) {
       const slot = last?.slot ?? pos.atSlot ?? null;
-      if (page) { emptied = true; if (slot != null && (lowest == null || slot < lowest)) lowest = slot; }
+      if (page && await behind(slot)) failed.push("a node is behind the last signature handled");
+      else if (page) { emptied = true; if (slot != null && (lowest == null || slot < lowest)) lowest = slot; }
       if (lane + 1 < SOLANA_RPCS.length) { lane++; listFrom = pos.at; last = null; continue; }
       if (!emptied) throw new Error("solana: no node holds the last signature handled");
       pos.seen = lowest; pos.unasked = failed.length > 0;
@@ -1017,7 +1024,12 @@ async function solanaTick(wallet, { maxTx = SOLANA_TICK_MAX_TX, maxMs = SOLANA_T
     delete state.past.endSince;
     return miss("the signature list ended above our oldest row");
   }
-  if (unasked && now - (state.past.endSince ||= now) < SOLANA_END_WAIT_MS) return miss("a node that may hold more did not answer");
+  if (unasked) {
+    // Hours in which the end was not asked about prove nothing: start again.
+    if (!(now - state.past.endLast <= 3 * SOLANA_RETRY_WAIT_MS)) state.past.endSince = now;
+    state.past.endLast = now;
+    if (now - (state.past.endSince ||= now) < SOLANA_END_WAIT_MS) return miss("a node that may hold more did not answer");
+  }
   state.past = { at: null, atSlot: null, done: true };
   solanaPastMisses = 0; solanaPastUntil = 0;
   await save();
