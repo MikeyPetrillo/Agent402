@@ -44,7 +44,8 @@ const accept = (r, url) => ({
   scheme: "exact", network: r.network || (r.version === 1 ? "base" : "eip155:8453"), ...(r.version === 1 ? { maxAmountRequired: String(r.amount), resource: url, description: r.desc || "", mimeType: "application/json" } : { amount: String(r.amount) }),
   asset: r.asset || USDC, payTo: r.payTo || PAYTO, maxTimeoutSeconds: 60, extra: r.extra || { name: "USD Coin", version: "2" },
 });
-const settleHeader = () => Buffer.from(JSON.stringify({ success: true, transaction: "0xabc123", network: "eip155:8453" })).toString("base64");
+const TX = "0x" + "ab".repeat(32);
+const settleHeader = () => Buffer.from(JSON.stringify({ success: true, transaction: TX, network: "eip155:8453" })).toString("base64");
 const seller = createServer((req, res) => {
   const path = new URL(req.url, "http://x").pathname;
   const r = routes.get(path);
@@ -113,7 +114,7 @@ routes.set("/v1", { version: 1, amount: 10000 });
 {
   const p = payer();
   const a = await p.payFetch({ url: `${SELLER}/v2` });
-  ok(a.status === "paid" && a.paid && a.transaction === "0xabc123" && a.priceUsd === 0.01, `v2 known seller at $0.01 is paid without asking (${a.status}: ${a.message})`);
+  ok(a.status === "paid" && a.paid && a.transaction === TX && a.priceUsd === 0.01, `v2 known seller at $0.01 is paid without asking (${a.status}: ${a.message})`);
   ok(a.untrustedContent && /"ok":true/.test(a.untrustedContent.body), "the answer comes back under untrustedContent");
   const b = await p.payFetch({ url: `${SELLER}/v1?q=secret-term` });
   ok(b.status === "paid", `v1 offer (network "base") is priced from the table and paid (${b.status}: ${b.message})`);

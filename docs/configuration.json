@@ -74,6 +74,8 @@
     "AGENT402_BASE_URL": "another name the packages read for AGENT402_URL, named in the changelog (the server never reads it)",
     "AGENT402_BUDGET": "named in a code sample a page shows (the reader's own program)",
     "AGENT402_CALL": "a tool name in a code sample",
+    "AGENT402_HOME": "the agent402-model-provider package's own setting, named in a changelog line (the server never reads it)",
+    "AGENT402_OPENCLAW_HOME": "the agent402-model-provider package's own setting, named in a changelog line (the server never reads it)",
     "AGENT402_CONFIG_DIR": "the agent402-mcp package's own setting, named in a changelog line (the server never reads it)",
     "AGENT402_CREDITS_KEY": "named in a code sample a page shows (the reader's own program)",
     "AGENT402_DAILY_LIMIT_USD": "named in a code sample a page shows (the reader's own program)",

@@ -18632,6 +18632,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
   // ROUTE_ASK_NAMES_ROWS rows (the phrase's own credit puts it there); read
   // after the sort on every pass, never memoized.
   const askNames = gap ? null : boundedPhraseNames(q);
+  let wordless = false; // the one row matched no word: said in the answer's matchNote
   let ownRowsMoved = false; // said in the answer's neutrality.ownRows
   if (askNames !== null) {
     const end = Math.min(ranked.length, ROUTE_ASK_NAMES_ROWS);
@@ -18672,13 +18673,14 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
       }
       ranked = ranked.slice(0, first).concat(theirs, [ranked[at]], ours, ranked.slice(at + 1));
       ownRowsMoved = true;
-    } else if (!ranked.length) {
+    } else if (!ranked.length && !categoryExcluded) {
       // Found by meaning alone, it scored nothing: it is the answer only when
       // no row matched at all, ours or an outside seller's.
       const t = localPool.find((x) => x.slug === searchLead.slug && netOk(x));
       const st = t ? toolStatics(t) : null;
       if (st && !st.broken && !st.offSeller && !staticsInjected(st, t) && !staticsExcluded(st, t)) {
         ranked = [[0, t, { slug: 0, name: 0, text: 0 }, st.priceRank, true, selfQuality, selfCurated]];
+        wordless = true;
       }
     }
   }
@@ -18869,6 +18871,9 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     // `count` and `sellers` keep their exact meaning and their exact values -
     // renaming a live field is a second, worse break. These ride alongside.
     ...partialFields(ranked.length, results.length),
+    // `ranked` holds the scored rows in their final order and, when none
+    // scored, the one row found without a word: counted, and said to be that.
+    ...(wordless ? { matchNote: "no listed row matches the words of this task: the one row here is the tool /api/find answers it with, and it scored 0" } : {}),
     // Only on a query that asks for a capability in src/capability-gaps.js.
     ...(gap && scored.length ? { capabilityGap: gap.id, capabilityGapCovered: !gapMiss } : {}),
     ...(gapMiss ? { weakMatches: true, hint: `no row here is named for ${gap.label}, so none of these results does it` } : {}),
@@ -18891,12 +18896,11 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     // publish the parts that are literally true and the parts where the host
     // has an edge, so anyone can check both against the source.
     //
-    // Nobody can buy rank here: there is no paid placement, no sponsored slot,
-    // and no seller-keyed term anywhere in the scoring function - it is four
-    // text-match rules over the seller's own slug, name and description. That
-    // part needs no qualification.
+    // Nobody can buy rank here: there is no paid placement and no sponsored
+    // slot. One scoring term is keyed to the seller: the everyday phrases credit
+    // our own rows only. It and our other advantage are listed below.
     //
-    // The three advantages below are real, deliberate, and ours. Listing them
+    // They are real, deliberate, and ours. Listing them
     // costs less than having a seller find them in the open source and conclude
     // the rest was oversold too.
     neutrality: {

@@ -2396,7 +2396,7 @@ function withDispatchFields(row, { local = false, rowLevel = false, request = ""
 // The legend every surface that serves the label carries is the dispatch
 // module's own, with this reason beside its reasons (withPaywallReason).
 const PAYWALL_UNVERIFIED = "paywall_unverified";
-const PAYWALL_UNVERIFIED_LEGEND = "this route has a listed price, and no unpaid request of ours to it has answered HTTP 402 yet (and the row does not come from a payment settled at it), so it is not marked callable now; the crawl reads it on its own, and registering the origin again reads it at once";
+const PAYWALL_UNVERIFIED_LEGEND = "this route has a listed price, and no unpaid request of ours to it has answered HTTP 402 yet (and the row does not come from a payment settled at it), so it is not marked callable now; the crawl reads it on its own, and registering the origin again asks for a fresh read";
 function withPaywallReason(legend) {
   return { ...legend, routerDispatchReason: { ...legend.routerDispatchReason, [PAYWALL_UNVERIFIED]: PAYWALL_UNVERIFIED_LEGEND } };
 }
@@ -11278,6 +11278,9 @@ const computeRoute = async (q, k, include, net, scoredMemo = null, meter = null,
   // Every row says whether the router would pay it and why (the readout's
   // finding: executeVia with no networks in the row read as "dispatchable").
   out.results = (out.results || []).map((r) => withDispatchFields(r, { local: r.seller === "self", rowLevel: true, request: q }));
+  // A tool of ours this server cannot run (src/tool-requirements.js) is marked
+  // in its row, as /api/find marks it.
+  if (TOOLS_UNAVAILABLE.size) for (const row of out.results) if (row.seller === "self" && TOOLS_UNAVAILABLE.has(row.slug)) row.available = false;
   out.dispatchLegend = withPaywallReason(dispatchLegend({ spendChains: spendChainsConfigured() }));
   // "No seller offers this" is the strongest negative on the whole service, and
   // it is drawn from the same crawl cache that can be mid-load. The rows we CAN
@@ -11323,15 +11326,14 @@ async function computeRouteJudged(q, k, include, net, ip = null, meter = null) {
   // leads this host's rows here too (routeQuery's searchLead).
   const found = q && include !== "external" ? findTools(CATALOG, String(q), { k: SEARCH_NEAR_MAX, baseUrl: BASE_URL, powSlugs: POW_SLUGS }) : null;
   const lead = plan ? null : searchLeadOf(found);
-  const searchLead = lead && !TOOLS_UNAVAILABLE.has(lead.slug) ? lead : null;
-  const out = await computeRoute(q, k, include, net, scoredMemo, meter, searchLead);
+  const out = await computeRoute(q, k, include, net, scoredMemo, meter, lead);
   if (plan) out.plan = plan;
   const rows = Array.isArray(out.results) ? out.results : [];
   if (!String(q ?? "").trim()) return Object.assign(out, missingQuery("/api/route"));
   if (out.indexing || rows.length < 1 || !q) return out;
   // Shortlist: at most two rows per seller, plus the local catalog's best
   // matches, so listing count cannot crowd out a tool that does the job.
-  const wide = (await computeRoute(q, 50, include, net, scoredMemo, meter, searchLead)).results || [];
+  const wide = (await computeRoute(q, 50, include, net, scoredMemo, meter, lead)).results || [];
   const shortlist = [];
   const perSeller = new Map();
   for (const r of wide) {
@@ -11343,7 +11345,9 @@ async function computeRouteJudged(q, k, include, net, ip = null, meter = null) {
   }
   if (include !== "external") {
     const bySlug = new Map(wide.filter((r) => r.seller === "self").map((r) => [r.slug, r]));
-    const localRoute = (await computeRoute(q, 50, "local", net, null, meter, searchLead)).results || [];
+    // No lead here: a tool of ours found without a word answers only a task no
+    // row matched, and this pass cannot see that outside rows did.
+    const localRoute = (await computeRoute(q, 50, "local", net, null, meter)).results || [];
     for (const r of localRoute) if (!bySlug.has(r.slug)) bySlug.set(r.slug, r);
     for (const f of (found.results || []).slice(0, 3)) {
       const row = bySlug.get(f.slug);

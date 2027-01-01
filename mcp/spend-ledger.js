@@ -82,7 +82,7 @@ export function capOf(env, name, warn = () => {}) {
   if (!Object.prototype.hasOwnProperty.call(env, name)) return Infinity;
   const raw = String(env[name]).trim().toLowerCase();
   if (raw === "" || raw === "off") return Infinity;
-  const n = Number(raw);
+  const n = /^[+-]?0[xbo]/.test(raw) ? NaN : Number(raw); // "0x...": a key, not an amount
   if (Number.isFinite(n) && n >= 0) return n;
   warn(`${name} is not a USD amount or "off"; no paid call is made until it is fixed`);
   return 0;

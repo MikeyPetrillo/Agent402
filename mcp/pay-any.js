@@ -60,8 +60,8 @@ import { lockFile } from "./spend-ledger.js";
 import { ensureConfigDir } from "./config-dir.js";
 import { mintFundLink, FUND_NETWORKS } from "./fund-link.js";
 import { severalCoins, pickCovered, cheapestFirst, shortRows, shortText, coveredOption, coveredText, networkName, exactUsd, BASE_CAIP2 } from "./wallet-balance.js";
-import { shownScheme, withoutSellerText } from "./seller-words.js";
-import { parseNetworkPrefs, unknownNetworks, isUnknownNetwork, networkExcludedText } from "./networks.js";
+import { shownNetwork, shownScheme, shownPayee, shownTransaction, isOwnSolanaTransaction, isPayee, withoutSellerText } from "./seller-words.js";
+import { parseNetworkPrefs, unknownNetworks, isUnknownNetwork, networkExcludedText, shownPrefs } from "./networks.js";
 
 /**
  * pay.fetch's tool description: every way it pays, as this code pays it. x402
@@ -180,8 +180,6 @@ function offerText(pr) {
   for (const a of pr.accepts || []) { push(a?.description); push(a?.resource); push(a?.mimeType); }
   return parts.join("\n");
 }
-
-const ADDRESS_SHAPE = (caip, a) => (caip.startsWith("eip155:") ? /^0x[0-9a-fA-F]{40}$/.test(a) : caip.startsWith("solana:") ? /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a) : false);
 
 /** Whether a payment needs no ETH from the wallet: an exact offer on Base
  *  signed as a transfer authorization. A Permit2 payment (every upto offer,
@@ -366,7 +364,7 @@ export function createPayAny(d) {
       const usd = priceOf(a, version);
       if (usd == null || !(usd > 0)) continue;
       if (acceptValidityTooLong(a)) continue;
-      if (typeof a.payTo !== "string" || !ADDRESS_SHAPE(caip, a.payTo)) continue;
+      if (typeof a.payTo !== "string" || !isPayee(caip, a.payTo)) continue;
       out.push({ kind: "x402", accept: a, caip, usd, amount: acceptAmount(a, version), payTo: a.payTo });
     }
     return cheapestFirst(out, prefs);
@@ -510,9 +508,9 @@ export function createPayAny(d) {
     if (any.refusal) return any;
     const on = [...new Set([...(any.x402 || []), any.chosen].map((o) => o.caip))];
     const allowed = [...new Set(prefs.filter((id) => !isUnknownNetwork(id)).map(payNetworkName))];
-    return { refusal: refused("network-excluded", networkExcludedText({ unknown: unknownNets, allowed, offered: on.map(payNetworkName) }), { allowed: prefs, offered: on, ...(unknownNets.length ? { unknownNetworks: unknownNets } : {}) }) };
+    return { refusal: refused("network-excluded", networkExcludedText({ unknown: unknownNets, allowed, offered: on.map(payNetworkName) }), { allowed: shownPrefs(prefs), offered: on.map((n) => (n === CARD_NETWORK ? n : shownNetwork(n))), ...(unknownNets.length ? { unknownNetworks: unknownNets } : {}) }) };
   }
-  const payNetworkName = (caip) => (caip === TEMPO_CAIP2 ? "Tempo" : networkName(caip));
+  const payNetworkName = (caip) => (caip === TEMPO_CAIP2 ? "Tempo" : caip === CARD_NETWORK ? caip : networkName(caip));
   function chooseFrom(offer, mpp, origin, escrow, tempoBalances) {
     const mode = sessionMode(env);
     const sessions = d.sessions && d.wallets.evm && mode !== "off" && escrow ? mpp.map((c) => sessionOption(c, escrow)).filter(Boolean).sort((a, b) => a.usd - b.usd) : [];
@@ -661,7 +659,7 @@ export function createPayAny(d) {
     const chosen = coin.chosen;
     const seller = { payTo: chosen.payTo, host };
     const textFinding = (() => { const t = offer ? offerText(offer.paymentRequired) : mpp.map((c) => (typeof c?.description === "string" ? c.description : "")).join("\n"); return Boolean(t) && (Boolean(listingInjectionFinding(t)) || hasHiddenCharacters(t)); })();
-    const quoteView = { host, priceUsd: chosen.usd, network: chosen.caip, payTo: chosen.payTo, ...(chosen.kind !== "x402" ? { wire: "mpp" } : {}) };
+    const quoteView = { host, priceUsd: chosen.usd, network: chosen.caip, payTo: shownPayee(chosen.caip, chosen.payTo), ...(chosen.kind !== "x402" ? { wire: "mpp" } : {}) };
 
     if (chosen.kind === "card") return payByCard({ args, url, req, chosen, host, own, seller, quoteView });
     if (chosen.kind === "session") return withChannelLock(u.origin, () => paySession({ args, url, origin: u.origin, req, chosen, host, own, seller, textFinding, elicit, escrow }));
@@ -710,7 +708,7 @@ export function createPayAny(d) {
       } else signed = await sign(offer, chosen, Math.min(chosen.usd, general));
     } catch (e) {
       d.caps.finish(hold, { spent: false });
-      return refused("not-signed", `Nothing was signed: ${withoutSellerText(e?.message || e, chosen.kind === "x402" ? offer.paymentRequired : chosen.challenge).replace(/^Payment creation aborted: /, "").slice(0, 200)}.`, quoteView);
+      return refused("not-signed", `Nothing was signed: ${withoutSellerText(e, chosen.kind === "x402" ? offer.paymentRequired : chosen.challenge).replace(/^Payment creation aborted: /, "").slice(0, 200)}.`, quoteView);
     }
 
     // From here the payment is outstanding: kept on disk until its outcome is
@@ -726,12 +724,12 @@ export function createPayAny(d) {
     let settled = false, transaction = null, settledUsd = null;
     if (chosen.kind === "tempo") {
       const r = res ? await mppReceiptOf(res) : null;
-      settled = Boolean(r && r.success && r.reference);
+      settled = Boolean(r && r.success && r.named);
       transaction = settled ? r.reference : null;
     } else {
       const settle = res ? settleOf(res) : null;
       settled = Boolean(settle && settle.success === true && typeof settle.transaction === "string" && settle.transaction);
-      transaction = settled && /^[A-Za-z0-9_:.-]{1,200}$/.test(settle.transaction) ? settle.transaction : null; // an id, never the seller's prose
+      transaction = settled ? shownTransaction(chosen.caip, settle.transaction) : null; // an id in its network's own form, never the seller's prose
       // An upto payment is booked at the ceiling signed: a seller's own
       // PAYMENT-RESPONSE is its word, not proof of what it took. Only the
       // package's own host books less, from the price on its signed receipt.
@@ -751,14 +749,14 @@ export function createPayAny(d) {
     try { sentRow?.(); } catch { /* the row expires on its own */ }
     const receipt = appendReceipt(d.dir, {
       host, path: loggedPath(url), payTo: chosen.payTo, network: chosen.caip, amount: chosen.amount, usd: paidUsd,
-      transaction, status: res ? res.status : null,
+      transaction, transactionChecked: isOwnSolanaTransaction(transaction, signed.payload?.transaction ?? signed.payload?.payload?.transaction), status: res ? res.status : null,
       bodySha256: answer ? sha256(answer.buf) : null, verdict,
     });
     const out = {
       status: verdict, paid: settled, priceUsd: chosen.usd, network: chosen.caip, payTo: chosen.payTo, host,
       ...(chosen.kind === "tempo" ? { wire: "mpp" } : {}),
       ...(chosen.accept?.scheme === "upto" ? { scheme: "upto", ...(settled ? { settledUsd: paidUsd } : {}) } : {}),
-      transaction: receipt.transaction,
+      transaction: receipt.transaction, ...(receipt.transactionNote ? { transactionNote: receipt.transactionNote } : {}),
       message: verdict === "paid" ? `Paid ${money(paidUsd)} to ${host} directly from this computer's wallet${chosen.accept?.scheme === "upto" ? ` (an upto payment signed for at most ${money(chosen.usd)})` : ""}.`
         : verdict === "paid-no-answer" ? `The payment of ${money(chosen.usd)} settled, but the seller returned no usable answer. A settled payment is final on-chain; this is recorded in the local receipts log (pay.receipts). Calling pay.fetch again signs and sends a new payment: ask the seller for this answer first.`
         : `A payment of ${money(chosen.usd)} was sent and its settlement could not be confirmed (no ${chosen.kind === "tempo" ? "payment receipt" : "settlement header"} saying success). It may still settle, so it counts against the caps; it is recorded in the local receipts log. Calling pay.fetch again signs and sends a new payment, which can pay twice: check the seller or the wallet first.`,
@@ -847,7 +845,7 @@ export function createPayAny(d) {
     if (paidRes.error === "no-cli") { d.caps.finish(hold, { spent: false }); dropRow(); return noCli(); }
     let reference = null, success = false;
     if (paidRes.receipt) {
-      try { const { Receipt } = await import("mppx"); const r = Receipt.fromResponse(new Response(null, { headers: { "Payment-Receipt": String(paidRes.receipt).trim() } })); success = r?.status === "success"; reference = success && typeof r.reference === "string" && /^[A-Za-z0-9_:.-]{1,200}$/.test(r.reference) ? r.reference : null; } catch { /* unreadable */ }
+      try { const { Receipt } = await import("mppx"); const r = Receipt.fromResponse(new Response(null, { headers: { "Payment-Receipt": String(paidRes.receipt).trim() } })); success = r?.status === "success"; reference = success ? shownTransaction(CARD_NETWORK, r.reference) : null; } catch { /* unreadable */ }
     }
     const ok2xx = paidRes.status >= 200 && paidRes.status < 300;
     const bodyBuf = Buffer.from(String(paidRes.body ?? ""), "utf8");
@@ -902,7 +900,7 @@ export function createPayAny(d) {
   }
   const sameSessionTerms = (ch, o) => ch.recipient.toLowerCase() === String(o.payTo).toLowerCase() && BigInt(o.amount) === ch.priceRaw;
   const roomFor = (ch, priceRaw) => ch.depositRaw - ch.signedRaw >= priceRaw;
-  const sessionView = (ch) => ({ channelId: ch.channelId, depositUsd: toUsd(ch.depositRaw), perCallUsd: toUsd(ch.priceRaw), servedUsd: toUsd(ch.servedRaw), leftUsd: toUsd(ch.depositRaw - ch.signedRaw), calls: ch.calls });
+  const sessionView = (ch) => ({ channelId: shownTransaction(TEMPO_CAIP2, ch.channelId), depositUsd: toUsd(ch.depositRaw), perCallUsd: toUsd(ch.priceRaw), servedUsd: toUsd(ch.servedRaw), leftUsd: toUsd(ch.depositRaw - ch.signedRaw), calls: ch.calls });
   const sessionRefused = (reason, message, view) => refused(reason, message, { wire: "mpp", intent: "session", ...view });
 
   // Every channel is kept on disk (./mpp-session-pay.js, createSessionStore)
@@ -1175,7 +1173,7 @@ export function createPayAny(d) {
       } catch (e) {
         d.caps.finish(capsHold, { spent: false });
         general2.release();
-        return sessionRefused("not-signed", `No channel was opened and nothing was sent: ${withoutSellerText(e?.message || e, chosen.challenge).slice(0, 200)}.`, view);
+        return sessionRefused("not-signed", `No channel was opened and nothing was sent: ${withoutSellerText(e, chosen.challenge).slice(0, 200)}.`, view);
       }
       let payload = null;
       try { const { Credential } = await import("mppx"); payload = Credential.deserialize(String(credential)).payload; } catch { payload = null; }
@@ -1190,7 +1188,7 @@ export function createPayAny(d) {
         if (problem) throw new Error(`spending guard: ${problem}; nothing was sent`);
       } catch (e) {
         await closeChannel(ch, "voucher-refused");
-        return sessionRefused("not-signed", `The voucher was not sent: ${withoutSellerText(e?.message || e, chosen.challenge).slice(0, 200)}. The channel was closed.`, { ...baseView, session: sessionView(ch) });
+        return sessionRefused("not-signed", `The voucher was not sent: ${withoutSellerText(e, chosen.challenge).slice(0, 200)}. The channel was closed.`, { ...baseView, session: sessionView(ch) });
       }
     }
     // What the credential signs up to (a voucher's cumulative total).

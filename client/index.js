@@ -2488,14 +2488,47 @@ export const NETWORK_CAIP2 = {
 };
 
 // What a seller wrote in its 402, as this package's own errors may repeat it: a
-// network or an address is printed only when it has the shape of one, once
-// each, and the list is cut.
+// network only when it is in the table or is an EVM chain number, an address
+// only when it decodes as one, once each, and the list is cut. Never for its
+// shape: letters, hyphens and colons can spell a sentence.
 const MAX_LISTED = 12;
 const KNOWN_NETWORKS = new Set(Object.entries(NETWORK_NAMES).flatMap(([name, ids]) => [name, ...ids]));
-const shownNetwork = (n) => (typeof n === "string" && (KNOWN_NETWORKS.has(n) || /^[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}$/.test(n)) ? n : "an unrecognized network");
-// EVM, Solana, Stellar (an account or a contract) and Algorand.
-const ADDRESS = /^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44}|[GC][A-Z2-7]{55}|[A-Z2-7]{58})$/;
-const shownPayee = (a) => (typeof a === "string" && ADDRESS.test(a) ? a : "an unrecognized address");
+const shownNetwork = (n) => (typeof n === "string" && (KNOWN_NETWORKS.has(n) || /^eip155:\d{1,12}$/.test(n)) ? n : "an unrecognized network");
+const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+/** A Solana address: base58 of 32 bytes. */
+function isSolanaAddress(a) {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a)) return false;
+  const zeros = /^1*/.exec(a)[0].length;
+  let n = 0n;
+  for (const c of a) n = n * 58n + BigInt(BASE58.indexOf(c));
+  return zeros + (n === 0n ? 0 : Math.ceil(n.toString(16).length / 2)) === 32;
+}
+function base32Bytes(text) {
+  const out = [];
+  let bits = 0, acc = 0;
+  for (const c of text) {
+    acc = (acc << 5) | BASE32.indexOf(c); bits += 5;
+    if (bits >= 8) { bits -= 8; out.push((acc >> bits) & 255); acc &= (1 << bits) - 1; }
+  }
+  return Buffer.from(out);
+}
+/** A Stellar account (G) or contract (C): its own CRC16 checksum holds. */
+function isStellarAddress(a) {
+  if (!/^[GC][A-Z2-7]{55}$/.test(a)) return false;
+  const b = base32Bytes(a);
+  let crc = 0;
+  for (const x of b.subarray(0, 33)) { crc ^= x << 8; for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff; }
+  return b.length === 35 && b[33] === (crc & 255) && b[34] === crc >> 8;
+}
+/** An Algorand address: its own SHA-512/256 checksum holds. */
+function isAlgorandAddress(a) {
+  if (!/^[A-Z2-7]{58}$/.test(a)) return false;
+  const b = base32Bytes(a);
+  try { return createHash("sha512-256").update(b.subarray(0, 32)).digest().subarray(28).equals(b.subarray(32, 36)); } catch { return false; }
+}
+const isAddress = (a) => typeof a === "string" && (/^0x[0-9a-fA-F]{40}$/.test(a) || isSolanaAddress(a) || isStellarAddress(a) || isAlgorandAddress(a));
+const shownPayee = (a) => (isAddress(a) ? a : "an unrecognized address");
 const listed = (values, shown) => [...new Set(values.filter(Boolean).map(shown))].slice(0, MAX_LISTED).join(", ");
 
 export function withNetworkPreference(client, networks) {

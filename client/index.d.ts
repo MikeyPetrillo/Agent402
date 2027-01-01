@@ -654,9 +654,9 @@ export function quoted402Usd(res: Response): Promise<number | null>;
 export function signedValidUntilMs(paymentPayload: unknown, opts?: { maxSeconds?: number; nowMs?: number }): number | null;
 export function gatewayAcceptOf(accepts: PaymentAccept[], networks?: string[] | null, verifyingContracts?: Record<string, string>): PaymentAccept | null;
 export function signGatewayPayment(accept: PaymentAccept, opts: { signer: TypedDataSigner; resource?: Record<string, unknown>; now?: () => number; nonce?: string; verifyingContracts?: Record<string, string> }): Promise<{ payload: Record<string, unknown>; header: string }>;
-/** Keep only the offers on these networks, in this order. With none left it throws before signing; the error lists at most 12 of the seller's networks, and a name that is not a network reads "an unrecognized network". */
+/** Keep only the offers on these networks, in this order. With none left it throws before signing; the error lists at most 12 of the seller's networks, each one only when it is known or an EVM chain number; any other reads "an unrecognized network". */
 export function withNetworkPreference<C>(client: C, networks: string[]): C;
-/** Pay only these addresses. Any other quote throws before signing; the error lists at most 12 of the seller's addresses, and text that is not an address reads "an unrecognized address". */
+/** Pay only these addresses. Any other quote throws before signing; the error lists at most 12 of the seller's addresses, and text that does not decode as an address reads "an unrecognized address". */
 export function withPayeeAllowlist<C>(client: C, payees: string[]): C;
 export function distrustFetch(baseFetch?: FetchLike, opts?: { extraSpki?: string[] }): FetchLike;
 export function distrustDispatcher(opts?: { extraSpki?: string[] }): Promise<unknown>;

@@ -26,6 +26,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import * as tbSettings from "../tollbooth/settings.js";
+import { whoIsWho } from "../tollbooth/bots.js";
+import { createTollbooth } from "../tollbooth/index.js";
 import { fileURLToPath } from "node:url";
 import { buildInitConfig, parseConfig, discoveryDocument, runInit, robotsAllowedAgents, robotsConflicts, robotsAdvice, readRobots, LISTING_AGENT_TOKENS, DISCOVERY_PATH } from "../tollbooth/init.js";
 import { normaliseManifestTools } from "../src/x402-index.js";
@@ -72,6 +76,40 @@ const BROWSER = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Ap
   }
   if (leaks(cli(["payments", "--url", sol]).text)) shown.push("payments --url");
   ok(shown.length === 0, `a key typed where no key goes is refused and not printed (${shown.join("; ") || "none printed"})`);
+  // Every form a secret takes, in every option and setting that is read: the
+  // option or the setting is named, its value never.
+  const WORDS = "zebra quantum velvet oxygen jungle kitten walnut yogurt puzzle fabric lizard hockey";
+  const secrets = [key, key.slice(2), sol, randomBytes(64).toString("base64"), `sk_live_${randomBytes(12).toString("hex")}`, WORDS, WORDS.replace(/ /g, ","), `S${"ABCDEFGH234567".repeat(4)}`.slice(0, 56), "hunter2pw"];
+  const repeats = (text, v) => v.split(/[ ,]/).some((w) => text.includes(w.slice(0, 12)));
+  const printed = [], silent = [], refusing = new Set();
+  for (const v of secrets) {
+    for (const [flag, more] of [["upstream", {}], ["public-url", {}], ["price", {}], ["port", {}], ["network", { payto: PAYTO, facilitator: "https://f.example" }], ["payto", { facilitator: "https://f.example" }], ["preset", {}], ["mode", {}], ["facilitator", { payto: PAYTO }], ["list", { payto: PAYTO, facilitator: "https://f.example" }], ["free-paths", {}]]) {
+      let said = null;
+      try { buildInitConfig({ ...more, [flag]: v }); } catch (e) { said = e.message; }
+      if (said === null) silent.push(flag); else if (repeats(said, v)) printed.push(`--${flag}: ${said}`); else if (!said.includes(`--${flag}`)) printed.push(`--${flag} is not named: ${said}`);
+    }
+    for (const [fn, read] of Object.entries(tbSettings).filter(([n, f]) => /^read/.test(n) && n !== "readObserve" && typeof f === "function")) {
+      let said = "";
+      try { read(v, "TOLLBOOTH_X", fn === "readWhole" ? { min: 1, max: 9 } : undefined); } catch (e) { said = e.message; }
+      if (repeats(said, v) || (said && !said.includes("TOLLBOOTH_X"))) printed.push(`${fn}: ${said}`); else if (said) refusing.add(fn);
+    }
+    const env = (name) => ({ TOLLBOOTH_ALLOW_UNKNOWN: "true", TOLLBOOTH_UPSTREAM: "http://127.0.0.1:9", PORT: "0", [name]: v });
+    if (v === key || v === "hunter2pw") for (const name of ["TOLLBOOTH_UPSTREAM", "TOLLBOOTH_RESOURCE_BASE", "TOLLBOOTH_PRICE", "TOLLBOOTH_PRESET", "TOLLBOOTH_MODE", "PORT", "TOLLBOOTH_PAYTO", "TOLLBOOTH_TRUST_PROXY", "TOLLBOOTH_UPSTREAM_HOST", "TOLLBOOTH_FREE_PATHS", "TOLLBOOTH_POW_BITS", "TOLLBOOTH_CONFIG", ...(v === key ? ["TOLLBOOTH_STATS_FILE", "TOLLBOOTH_REPLAY_SQLITE"] : [])]) {
+      const r = cli([], env(name));
+      if (repeats(r.text, v) || r.status !== 1 || !r.text.includes(name)) printed.push(`${name} (exit ${r.status}): ${r.text.slice(0, 200)}`);
+    }
+    const o = tbSettings.readObserve(undefined, { TOLLBOOTH_OBSERVE: v });
+    if (!o.note || repeats(o.note, v)) printed.push(`TOLLBOOTH_OBSERVE: ${o.note}`);
+  }
+  // The start lines name the owner's own agents, but none that reads as a key.
+  const line = (agents) => JSON.stringify(whoIsWho({ agents: { charged: [], free: [], preset: "training", ...agents }, charges: () => true })) + JSON.stringify(whoIsWho({ agents: { charged: [], free: [], preset: "training", ...agents }, charges: (h) => !/text\/html/.test(h.accept) }));
+  for (const v of [...secrets.slice(0, -1), "https://rpc.example/v2/Ab12Cd34Ef56"]) { const list = v.split(/[ ,]/); for (const k of ["charged", "free"]) { const said = line({ [k]: list }); if (list.some((w) => said.includes(w))) printed.push(`${k}: ${said.slice(0, 300)}`); } }
+  ok(/the agents you added \(SomeNewBot, one not shown, in case it is a key\)/.test(line({ charged: ["SomeNewBot", key] })) && /SomeNewBot/.test(line({ free: ["SomeNewBot"] })), "an agent's own name is still shown");
+  const gateSaid = (() => { try { createTollbooth({ statsFile: key }); return ""; } catch (e) { return e.message; } })();
+  ok(/^statsFile \(TOLLBOOTH_STATS_FILE\): the value set is not a file path: it reads as a key or an address/.test(gateSaid) && !existsSync(key) && !readdirSync(home).some((n) => n.startsWith(key.slice(0, 20)) || n.startsWith(sol.slice(0, 20))), `no file is made under a key's name (${gateSaid})`);
+  const proxies = (() => { try { tbSettings.readTrustProxy(`loopback,${key}`, "TOLLBOOTH_TRUST_PROXY"); return ""; } catch (e) { return e.message; } })();
+  ok(/^TOLLBOOTH_TRUST_PROXY: entry 2 is not an address of a proxy\./.test(proxies), `a bad proxy is named by its place (${proxies})`);
+  ok(printed.length === 0 && silent.length === 0 && refusing.size >= 10, `no option and no setting repeats what it was given (${[...printed, ...silent].slice(0, 3).join("; ") || `none repeated, ${refusing.size} readers refuse`})`);
   const ignored = cli([key, "--payto=" + key, "--help-me"], { TOLLBOOTH_ALLOW_UNKNOWN: "true", PORT: "not-a-port" });
   ok(!leaks(ignored.text) && /\(not shown\) is not something this command reads \(ignored\)/.test(ignored.text) && /--payto is not something/.test(ignored.text), "with TOLLBOOTH_ALLOW_UNKNOWN the ignored argument is not printed either");
   ok(/unknown flag: --observ \(did you mean --observe\?\)/.test(cli(["--observ"]).text) && /unexpected argument: \(not shown\) \(did you mean init\?\)/.test(cli(["inti"]).text) && /unknown flag: --unknwon \(did you mean --unknown\?\)/.test(cli(["payments", "--unknwon"]).text), "an option of plain letters is named, with the nearest one the command has");

@@ -11,7 +11,7 @@
 import tls from "node:tls";
 import { createHash, X509Certificate } from "node:crypto";
 import { NETWORK_NAMES, networkIdsOf } from "./known-assets.js";
-import { shownNetworks } from "./seller-words.js";
+import { shownNetworks, EVM_NETWORK_ID } from "./seller-words.js";
 
 /** Chain name -> its CAIP-2 id (the first id the known-asset table lists for
  *  that name), derived so a chain added there is named here too. */
@@ -32,21 +32,29 @@ export function parseNetworkPrefs(raw) {
 
 const KNOWN_IDS = new Set(Object.values(NETWORK_NAMES).flat().map((id) => id.toLowerCase()));
 /** Whether an entry names no network: neither a chain name of the table (or
- *  "tempo", which pay.fetch reads) nor shaped like a CAIP-2 id. */
-export const isUnknownNetwork = (n) => n.toLowerCase() !== "tempo" && !/^[a-z0-9-]{3,8}:[\w+/=-]{1,64}$/i.test(n) && !networkIdsOf(n.toLowerCase()).some((id) => KNOWN_IDS.has(id.toLowerCase()));
+ *  "tempo", which pay.fetch reads) nor one of its ids nor an EVM chain number. */
+export const isUnknownNetwork = (n) => n.toLowerCase() !== "tempo" && !EVM_NETWORK_ID.test(n.toLowerCase()) && !networkIdsOf(n.toLowerCase()).some((id) => KNOWN_IDS.has(id.toLowerCase()));
+export const HIDDEN_ENTRY = "(not shown)";
+const shownEntry = (n) => (/^[A-Za-z-]{1,20}$/.test(n) ? n : HIDDEN_ENTRY);
 /** The AGENT402_NETWORKS entries that name no network (isUnknownNetwork).
  *  They stay in the preferences, where they match nothing, so a misspelled
- *  name allows no payment. Each is cut and cleaned for printing. */
+ *  name allows no payment. One is printed only when it is letters and hyphens,
+ *  up to 20 characters, and the only one (a recovery phrase is a list of
+ *  words, and a piece of one is too); any other reads HIDDEN_ENTRY, since a key may have been typed there. */
 export function unknownNetworks(raw) {
-  return [...new Set(String(raw || "").split(",").map((s) => s.trim()).filter(Boolean)
-    .filter(isUnknownNetwork)
-    .map((n) => n.replace(/[^\x20-\x7e]/g, "?").slice(0, 40)))];
+  const entries = [...new Set(String(raw || "").split(",").map((s) => s.trim()).filter(Boolean).filter(isUnknownNetwork))].filter((n, i, all) => all.findIndex((m) => m.toLowerCase() === n.toLowerCase()) === i);
+  return entries.map((n) => (entries.length === 1 ? shownEntry(n) : HIDDEN_ENTRY));
 }
-const quotedList = (names) => names.map((n) => `"${n}"`).join(", ");
+/** The AGENT402_NETWORKS preferences (parseNetworkPrefs) as an answer may list them. */
+export const shownPrefs = (prefs) => { const many = prefs.filter(isUnknownNetwork).length > 1; return prefs.map((p) => (!isUnknownNetwork(p) ? p : many ? HIDDEN_ENTRY : shownEntry(p))); };
 /** What is said of them, or "" when every entry is known. */
 export function unknownNetworksText(unknown) {
   if (!unknown.length) return "";
-  return `AGENT402_NETWORKS names ${quotedList(unknown)}, which ${unknown.length > 1 ? "are not networks" : "is not a network"} this package knows, so nothing is paid on ${unknown.length > 1 ? "them" : "it"}. Use a chain name (base, polygon, solana, tempo) or an id such as eip155:8453.`;
+  const hidden = unknown.filter((n) => n === HIDDEN_ENTRY).length, many = unknown.length > 1;
+  const notShown = `(not shown, in case ${hidden > 1 ? "one" : "it"} is a key)`, form = many ? "are not networks" : "is not a network";
+  const what = !hidden ? `names "${unknown[0]}", which ${form}`
+    : `has ${many ? `${hidden} entries` : "an entry"} ${notShown} that ${form}`;
+  return `AGENT402_NETWORKS ${what} this package knows, so nothing is paid on ${many ? "them" : "it"}. Use a chain name (base, polygon, solana, tempo) or an id such as eip155:8453.`;
 }
 /** Why a 402 is not paid under AGENT402_NETWORKS, the same words for a catalog
  *  call and pay.fetch. `allowed` and `offered` are network names for a person. */
@@ -66,7 +74,7 @@ export function filterAcceptsByNetworks(accepts, prefs) {
   if (!picked.length) {
     const offered = shownNetworks(list.map((a) => a?.network).filter(Boolean));
     throw Object.assign(new Error(
-      `AGENT402_NETWORKS matched none of the seller's payment options: wanted [${prefs.join(", ")}], offered [${offered.join(", ")}]. ` +
+      `AGENT402_NETWORKS matched none of the seller's payment options: wanted [${shownPrefs(prefs).join(", ")}], offered [${offered.join(", ")}]. ` +
         "Remove the restriction or add one of the offered networks."
     ), { offeredNetworks: offered });
   }
@@ -79,13 +87,13 @@ export const NETWORK_HINT_HEADER = "X-Agent402-Network";
 
 /** The network hint this buyer sends, or null: the first AGENT402_NETWORKS
  *  entry (a known chain name lowercase, a CAIP-2 id as given), else "solana"
- *  when the only wallet is a Solana one. A value outside letters, digits,
- *  `:`, `-` and `_`, or past 80 characters, is never sent. A preference
- *  only: it names no wallet and changes no price. */
+ *  when the only wallet is a Solana one. An entry that names no network we
+ *  know (isUnknownNetwork) is never sent: a key may have been typed there.
+ *  A preference only: it names no wallet and changes no price. */
 export function networkHintOf(raw, { evm = false, solana = false } = {}) {
   const first = String(raw || "").split(",").map((s) => s.trim()).find(Boolean) || "";
   if (first) {
-    if (first.length > 80 || !/^[A-Za-z0-9:_-]+$/.test(first)) return null;
+    if (isUnknownNetwork(first) || !/^[A-Za-z0-9:_-]{1,80}$/.test(first)) return null;
     return Object.prototype.hasOwnProperty.call(NETWORK_NAMES, first.toLowerCase()) ? first.toLowerCase() : first;
   }
   return !evm && solana ? "solana" : null;

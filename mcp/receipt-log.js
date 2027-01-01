@@ -22,6 +22,7 @@ import { createHash } from "node:crypto";
 import { ensureConfigDir } from "./config-dir.js";
 import { unknownOptionText } from "./settings.js";
 import { appendOwnFile, readOwnFile } from "./staged-write.js";
+import { shownNetwork, shownPayee, shownTransaction, REPORTED_BY_SELLER } from "./seller-words.js";
 
 export const RECEIPTS_FILE = "receipts.jsonl";
 export const VERDICTS = Object.freeze(["paid", "paid-no-answer", "unconfirmed", "channel-opened", "channel-closed", "channel-close-pending", "channel-close-unconfirmed"]);
@@ -33,25 +34,37 @@ export function loggedPath(url) {
   return u.search ? `${u.pathname}?sha256:${sha256(u.search.slice(1)).slice(0, 16)}` : u.pathname;
 }
 
+/** One line's fields, each a value of its own kind and nothing a seller could
+ *  word: written this way, and read back this way (an older package kept any
+ *  text a seller gave as its transaction). */
+function receiptLine(r) {
+  const network = r.network === "stripe" ? "stripe" : r.network ? shownNetwork(r.network) : "";
+  const time = new Date(r.time);
+  const transaction = shownTransaction(network, r.transaction);
+  // A Solana id is the seller's word unless it was checked against the transaction signed here.
+  const solana = transaction && network.startsWith("solana") ? (r.transactionChecked === true ? { transactionChecked: true } : { transactionNote: REPORTED_BY_SELLER }) : {};
+  return {
+    time: Number.isFinite(time.getTime()) ? time.toISOString() : null,
+    host: String(r.host || ""),
+    path: String(r.path || ""),
+    payTo: r.payTo ? shownPayee(network, r.payTo) : "",
+    network,
+    amount: /^\d{1,78}$/.test(String(r.amount ?? "")) ? String(r.amount) : "",
+    usd: Number(r.usd) || 0,
+    transaction, ...solana,
+    status: Number.isInteger(r.status) ? r.status : null,
+    bodySha256: /^[0-9a-f]{64}$/.test(String(r.bodySha256 || "")) ? r.bodySha256 : null,
+    verdict: VERDICTS.includes(r.verdict) ? r.verdict : "unconfirmed",
+  };
+}
+
 /** Append one receipt line; returns the line's object. A line that cannot be
  *  written (the file is refused or the folder cannot be written) is named on
  *  `warn` and the line is still returned: the payment it records has been
  *  made, so the call's answer still comes back. */
 export function appendReceipt(dir, r, { warn = (m) => console.error(`[agent402-mcp] ${m}`) } = {}) {
   const file = join(dir, RECEIPTS_FILE);
-  const line = {
-    time: new Date(r.time ?? Date.now()).toISOString(),
-    host: String(r.host || ""),
-    path: String(r.path || ""),
-    payTo: String(r.payTo || ""),
-    network: String(r.network || ""),
-    amount: String(r.amount || ""),
-    usd: Number(r.usd) || 0,
-    transaction: r.transaction ? String(r.transaction) : null,
-    status: Number.isInteger(r.status) ? r.status : null,
-    bodySha256: r.bodySha256 ? String(r.bodySha256) : null,
-    verdict: VERDICTS.includes(r.verdict) ? r.verdict : "unconfirmed",
-  };
+  const line = receiptLine({ ...r, time: new Date(r.time ?? Date.now()).toISOString() });
   try {
     ensureConfigDir(dir);
     appendOwnFile(file, JSON.stringify(line) + "\n", { mode: 0o600 });
@@ -64,7 +77,7 @@ export function readReceipts(dir, { limit = 50 } = {}) {
   let text = "";
   try { text = readOwnFile(join(dir, RECEIPTS_FILE)); } catch (e) { if (e?.code === "ENOENT") return []; throw e; }
   const out = [];
-  for (const l of text.split("\n")) { if (!l.trim()) continue; try { out.push(JSON.parse(l)); } catch { /* skipped */ } }
+  for (const l of text.split("\n")) { if (!l.trim()) continue; try { const r = JSON.parse(l); if (r && typeof r === "object") out.push(receiptLine(r)); } catch { /* skipped */ } }
   const n = Math.max(1, Math.min(500, Number(limit) || 50));
   return out.slice(-n).reverse();
 }

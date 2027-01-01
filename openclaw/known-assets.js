@@ -262,7 +262,7 @@ export function guardSigning(client, { allowance, onSign = null, onRefuse = null
       return { abort: true, reason: `spending guard: the selected payment option asks $${usd}, above the $${cap} this buyer may sign; nothing was signed` };
     }
     if (acceptValidityTooLong(r)) {
-      const d = refuse({ reason: "validity", priceUsd: usd, allowanceUsd: cap, detail: `the selected payment option asks to stay valid for ${r.maxTimeoutSeconds} seconds, past the ${MAX_VALIDITY_SECONDS}-second ceiling` });
+      const d = refuse({ reason: "validity", priceUsd: usd, allowanceUsd: cap, detail: `the selected payment option asks to stay valid past the ${MAX_VALIDITY_SECONDS}-second ceiling` });
       return { abort: true, reason: `spending guard: ${d.detail}; nothing was signed` };
     }
     onSign?.(usd, r);

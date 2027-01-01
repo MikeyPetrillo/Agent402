@@ -43,7 +43,7 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
     const r = unpayableSchemes(accepts, both, { version: "9.9.9" });
     ok(r && !/SYSTEM|approved/.test(JSON.stringify(r)) && /an unrecognized (network|scheme)/.test(r.text) && r.text.length < 900, `unrecognized names are not repeated (${r?.text.slice(0, 200)})`);
   }
-  const lots = unpayableSchemes(many((i) => ({ scheme: `scheme-${i}`, network: `stellar:net${i}` })), both);
+  const lots = unpayableSchemes(many((i) => ({ scheme: ["batch-settlement", "auth-capture", "deferred", "charge", "session", "card", "stripe", "subscription"][i % 8], network: `eip155:${900000 + i}` })), both);
   ok(lots.offered.length === 12 && lots.unknownSchemes.length === 6 && lots.text.length < 1200, `the lists are cut (${lots.offered.length}, ${lots.unknownSchemes.length}, ${lots.text.length})`);
   ok(/does not sign the batch-settlement scheme or an unrecognized scheme: /.test(unpayableSchemes([{ scheme: "batch-settlement", network: "eip155:8453" }, { scheme: "Odd One", network: "eip155:8453" }], both).text), "a known shape is still named beside one that is not");
   const none = unpayableSchemes([{ scheme: "exact", network: "stellar:pubnet" }], { evm: false, solana: false });

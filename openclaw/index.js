@@ -2,15 +2,63 @@
 // register() is what OpenClaw's loader calls - several times per gateway start
 // (discovery, activation, per session), so registration is idempotent and the
 // proxy is started once as a plugin service.
-import { mkdirSync, openSync, writeSync, fchmodSync, closeSync, constants as fsConstants } from "node:fs";
+import { mkdirSync, openSync, writeSync, fchmodSync, closeSync, statSync, constants as fsConstants } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import { buildProvider, setActiveProxy, setCachedRoutes, DEFAULT_PORT, PLUGIN_ID } from "./provider.js";
 import { startProxy, loadRoutes, resolveUpstream, envKeysGoTo, cleanCreditsKey, isCreditsKeyForm, keySpaceNote } from "./proxy.js";
 export { cleanCreditsKey, isCreditsKeyForm };
 import { readOwnFile } from "./staged-write.js";
 import { acceptUsd, acceptAmount, guardSignedAmount, acceptValidityTooLong, MAX_VALIDITY_SECONDS } from "./known-assets.js";
 export { acceptUsd, acceptAmount, signedPaymentProblem, signedValidityProblem, KNOWN_ASSETS, MAX_VALIDITY_SECONDS } from "./known-assets.js";
+
+/** Whether a value reads as a key or a recovery phrase, whatever it was set
+ *  as: a secret's usual prefix, 11 or more words of a phrase, or one long run
+ *  of a key's letters and digits (base64 writes a slash now and then, so a few
+ *  are allowed). So does an address (https://...), which can carry one. Such a
+ *  value is never printed. An absolute path is none. */
+export function readsAsKey(value) {
+  const v = String(value ?? "").trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return true;
+  if (/^([A-Za-z0-9+/]{43}=|[A-Za-z0-9+/]{86}==)$/.test(v)) return true; // 32 or 64 bytes in base64, whatever its slashes
+  const words = v.split(/[\s,]+/);
+  if (words.length >= 11 && words.every((w) => /^[A-Za-z]{3,8}$/.test(w))) return true;
+  if (/^(sk|pk|rk|whsec|ghp|a402)_[^\s/]{12,}$/.test(v)) return true;
+  if (!/^[A-Za-z0-9+=_-][A-Za-z0-9+/=_-]{31,}$/.test(v)) return false;
+  if (/^(0x)?[0-9a-f]+$/i.test(v) || (/\d/.test(v) && /^([A-Z0-9]+|[a-z0-9]+)$/.test(v))) return true;
+  return /[A-Z]/.test(v) && /[a-z]/.test(v) && /\d/.test(v) && v.split("/").length - 1 <= v.length / 16;
+}
+/** Whether the value of a setting that names a folder reads as a key or a
+ *  recovery phrase typed in the wrong place: no folder that exists, no path's
+ *  own start or separator, and long with no space, or many words. */
+export function looksMisplaced(value) {
+  const v = String(value ?? "").trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return true; // an address, not a folder
+  if (!v || /[\\/]/.test(v) || /^[.~]/.test(v)) return false;
+  try { if (statSync(v).isDirectory()) return false; } catch { /* not there */ }
+  return v.split(/[\s,]+/).length >= 11 || /^\S{32,}$/.test(v);
+}
+/** Why a folder setting cannot be used, said without its value, or "". */
+export function folderSettingProblem(name, value) {
+  const v = String(value ?? "").trim();
+  if (/^(\$\{?[A-Za-z_]\w*\}?|%[A-Za-z_]\w*%)([\\/]|$)/.test(v)) {
+    try { if (statSync(v).isDirectory()) return ""; } catch { /* not there */ }
+    return `${name} begins with a variable that was not expanded (such as $HOME), so it names no folder. Write the full path in its place.`;
+  }
+  return looksMisplaced(v) ? `${name} does not read as a folder (its value is not shown, in case it is a key). Set it to a full path, or remove it to use the default folder.` : "";
+}
+/** Keep these settings' values out of everything this process prints, when
+ *  they read as a key though they can be a folder (base64 can hold a slash). */
+export function hideKeyLikePaths(values, streams = [process.stdout, process.stderr]) {
+  const forms = [...new Set(values.map((v) => String(v ?? "").trim()).filter(readsAsKey).flatMap((v) => [v, normalize(v)]))].sort((a, b) => b.length - a.length);
+  if (!forms.length) return;
+  for (const s of streams) {
+    const write = s.write.bind(s);
+    s.write = (chunk, ...rest) => write(typeof chunk === "string" ? forms.reduce((t, f) => t.split(f).join("(folder name not shown)"), chunk) : chunk, ...rest);
+  }
+}
+/** What is wrong with the two folder settings, or "". */
+export const homeProblem = (env = process.env) => ["AGENT402_HOME", "AGENT402_OPENCLAW_HOME"].map((n) => folderSettingProblem(n, env[n])).find(Boolean) || "";
 
 export const STATE_DIR = () => join(process.env.AGENT402_OPENCLAW_HOME || join(homedir(), ".openclaw"), "agent402");
 export const CREDITS_KEY_FILE = () => join(STATE_DIR(), "credits.key");
@@ -116,6 +164,12 @@ export function heldKeysNotice(pluginConfig = {}, from = "upstream in the plugin
 export const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const BASE_CAIP2 = "eip155:8453";
 export const DEFAULT_BASE_RPC = "https://mainnet.base.org";
+/** An RPC error in one line, without the RPC's address: it can hold an API
+ *  key, or a key typed in its place. */
+export const rpcErrorText = (e, rpc = "") => {
+  const line = String(e?.shortMessage || e?.message || e).split("\n")[0];
+  return (rpc ? line.replaceAll(rpc, "the RPC set") : line).slice(0, 200);
+};
 // Permit2 approvals are max-uint by convention; anything this large is "approved".
 export const PERMIT2_READY_MIN = 10n ** 12n; // 1,000,000 USDC (6 decimals): a real approval, not dust
 
@@ -188,8 +242,7 @@ export function dailyLimitUsd(pluginConfig = {}, fallback = Infinity) {
 export function dailyLimitProblem(pluginConfig = {}) {
   const set = dailySetting(pluginConfig);
   if (!set || readCap(set.raw) != null) return null;
-  const shown = String(set.raw).length <= 16 ? JSON.stringify(String(set.raw)) : "(a long value, not shown)";
-  return `[agent402-model-provider] ${set.name}=${shown} is not a USD amount, 0 or "off"; keeping a daily cap`;
+  return `[agent402-model-provider] ${set.name} is not a USD amount, 0 or "off"; keeping a daily cap`;
 }
 export function maxPerCallUsd(pluginConfig = {}) {
   const set = capSetting(pluginConfig);
@@ -197,12 +250,11 @@ export function maxPerCallUsd(pluginConfig = {}) {
   return readCap(set.raw) ?? DEFAULT_MAX_PER_CALL_USD;
 }
 /** A one-line warning when the configured ceiling does not parse (the default
- *  then applies), else null. The value is quoted only when short. */
+ *  then applies), else null. The value is never quoted. */
 export function maxPerCallProblem(pluginConfig = {}) {
   const set = capSetting(pluginConfig);
   if (!set || readCap(set.raw) != null) return null;
-  const shown = String(set.raw).length <= 16 ? JSON.stringify(String(set.raw)) : "(a long value, not shown)";
-  return `[agent402-model-provider] ${set.name}=${shown} is not a USD amount, 0 or "off"; keeping the default $${DEFAULT_MAX_PER_CALL_USD} per-call ceiling`;
+  return `[agent402-model-provider] ${set.name} is not a USD amount, 0 or "off"; keeping the default $${DEFAULT_MAX_PER_CALL_USD} per-call ceiling`;
 }
 // The dollar value of an accept's quote is acceptUsd (./known-assets.js):
 // the field the challenge's version signs (`amount` in v2, `maxAmountRequired`
@@ -250,9 +302,10 @@ export async function resolvePayFetch(pluginConfig = {}, log = () => {}) {
     const signer = toClientEvmSigner(account);
     // Upto needs a Permit2 allowance on USDC (one approval transaction, ever).
     let upto = false;
+    const baseRpc = String(pluginConfig.baseRpc || process.env.AGENT402_BASE_RPC || DEFAULT_BASE_RPC).trim();
     try {
       const [{ UptoEvmScheme, getPermit2AllowanceReadParams }, { createPublicClient, http }, { base }] = await Promise.all([import("@x402/evm/upto/client"), import("viem"), import("viem/chains")]);
-      const pub = createPublicClient({ chain: base, transport: http((pluginConfig.baseRpc || process.env.AGENT402_BASE_RPC || DEFAULT_BASE_RPC).trim()) });
+      const pub = createPublicClient({ chain: base, transport: http(baseRpc) });
       const allowance = await pub.readContract(getPermit2AllowanceReadParams({ tokenAddress: USDC_BASE, ownerAddress: account.address }));
       upto = uptoReady(allowance);
       const client = new x402Client((v, accepts) => selectAccept(accepts, { preferUpto: upto, maxUsd, x402Version: v }));
@@ -266,7 +319,7 @@ export async function resolvePayFetch(pluginConfig = {}, log = () => {}) {
       return Object.assign(wrapFetchWithPayment(fetch, client), { x402Client: client, walletAddress: account.address });
     } catch (e) {
       // The allowance read or the upto scheme failed: exact still works.
-      log(`[agent402-model-provider] upto unavailable (${String(e?.message || e).slice(0, 120)}) - paying exact`);
+      log(`[agent402-model-provider] upto unavailable (${rpcErrorText(e, baseRpc)}) - paying exact`);
       const client = new x402Client((v, accepts) => selectAccept(accepts, { preferUpto: false, maxUsd, x402Version: v }));
       client.setSpendControls?.(false); // the vendor default ($1, its own default assets only) would refuse USDG and any quote over $1; selectAccept holds the accept that is signed to our own maxPerCallUsd instead
       guardSignedAmount(client, { allowance: () => maxUsd });
@@ -299,6 +352,8 @@ const plugin = {
         id: "agent402-proxy",
         start: async () => {
           if (started) return;
+          const badHome = homeProblem();
+          if (badHome) throw new Error(`agent402-model-provider: ${badHome}`);
           if (conflict) log(`[agent402-model-provider] ${conflict}`);
           const held = heldKeysNotice(cfg);
           if (held) log(`[agent402-model-provider] ${held}`);

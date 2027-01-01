@@ -156,7 +156,7 @@ const formHtml = `
       <button class="btn btn-primary btn-sm" id="reg-go">Submit</button>
     </div>
     <details class="sl-move"><summary>Moving hosts?</summary>
-      <label for="reg-replaces">The old host this one replaces. First <a href="#move">prove the move</a>.</label>
+      <label for="reg-replaces">The old host this one replaces. First <a href="#move" style="display:inline-block;min-height:24px;line-height:24px">prove the move</a>.</label>
       <input id="reg-replaces" type="url" placeholder="https://old.example.com" autocapitalize="none" autocorrect="off" spellcheck="false">
     </details>
     <div id="reg-out" role="status" aria-live="polite" style="font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin-top:var(--sp-2);"></div>

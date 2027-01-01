@@ -4,8 +4,8 @@
 // here, every setting here is in the README and in `--help`, and the hosts
 // the README says `init` sets up are the hosts named here. It imports only
 // node:fs and node:path, so the start-up path stays as light as it was.
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { resolve, normalize, delimiter } from "node:path";
 
 /** This package's version, from its own package.json: beside this file in the
  *  npm package, one folder up in the desktop bundle (which keeps the package's
@@ -115,6 +115,54 @@ export function walletKeyAlias(env = process.env) {
   return null;
 }
 
+/** Whether a value reads as a key or a recovery phrase, whatever it was set
+ *  as: a secret's usual prefix, 11 or more words of a phrase, or one long run
+ *  of a key's letters and digits (base64 writes a slash now and then, so a few
+ *  are allowed). So does an address (https://...), which can carry one. Such a
+ *  value is never printed. An absolute path is none. */
+export function readsAsKey(value) {
+  const v = String(value ?? "").trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return true;
+  if (/^([A-Za-z0-9+/]{43}=|[A-Za-z0-9+/]{86}==)$/.test(v)) return true; // 32 or 64 bytes in base64, whatever its slashes
+  const words = v.split(/[\s,]+/);
+  if (words.length >= 11 && words.every((w) => /^[A-Za-z]{3,8}$/.test(w))) return true;
+  if (/^(sk|pk|rk|whsec|ghp|a402)_[^\s/]{12,}$/.test(v)) return true;
+  if (!/^[A-Za-z0-9+=_-][A-Za-z0-9+/=_-]{31,}$/.test(v)) return false;
+  if (/^(0x)?[0-9a-f]+$/i.test(v) || (/\d/.test(v) && /^([A-Z0-9]+|[a-z0-9]+)$/.test(v))) return true;
+  return /[A-Z]/.test(v) && /[a-z]/.test(v) && /\d/.test(v) && v.split("/").length - 1 <= v.length / 16;
+}
+/** Whether the value of a setting that names a folder reads as a key or a
+ *  recovery phrase typed in the wrong place: no folder that exists, no path's
+ *  own start or separator, and long with no space, or many words. */
+export function looksMisplaced(value) {
+  const v = String(value ?? "").trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return true; // an address, not a folder
+  if (!v || /[\\/]/.test(v) || /^[.~]/.test(v)) return false;
+  try { if (statSync(v).isDirectory()) return false; } catch { /* not there */ }
+  return v.split(/[\s,]+/).length >= 11 || /^\S{32,}$/.test(v);
+}
+/** Why a folder setting cannot be used, said without its value, or "". */
+export function folderSettingProblem(name, value) {
+  const v = String(value ?? "").trim();
+  if (/^(\$\{?[A-Za-z_]\w*\}?|%[A-Za-z_]\w*%)([\\/]|$)/.test(v)) {
+    try { if (statSync(v).isDirectory()) return ""; } catch { /* not there */ }
+    return `${name} begins with a variable that was not expanded (such as $HOME), so it names no folder. Write the full path in its place.`;
+  }
+  return looksMisplaced(v) ? `${name} does not read as a folder (its value is not shown, in case it is a key). Set it to a full path, or remove it to use the default folder.` : "";
+}
+/** Keep these settings' values out of everything this process prints, when
+ *  they read as a key though they can be a folder (base64 can hold a slash). */
+export function hideKeyLikePaths(values, streams = [process.stdout, process.stderr]) {
+  const forms = [...new Set(values.map((v) => String(v ?? "").trim()).filter(readsAsKey).flatMap((v) => [v, normalize(v)]))].sort((a, b) => b.length - a.length);
+  if (!forms.length) return;
+  for (const s of streams) {
+    const write = s.write.bind(s);
+    s.write = (chunk, ...rest) => write(typeof chunk === "string" ? forms.reduce((t, f) => t.split(f).join("(folder name not shown)"), chunk) : chunk, ...rest);
+  }
+}
+/** The values of the folder settings that read as a key, kept out of everything printed. */
+export const misplacedValues = (env = process.env) => [env.AGENT402_CONFIG_DIR, env.AGENT402_OUTPUT_DIR, ...String(env.AGENT402_INPUT_DIRS || "").split(delimiter)].filter((v) => readsAsKey(v) || looksMisplaced(v));
+
 /** The names the service address is set under, in the order they are read:
  *  the same in every Agent402 package. */
 export const URL_NAMES = Object.freeze(["AGENT402_URL", "AGENT402_BASE_URL", "AGENT402_UPSTREAM"]);
@@ -125,7 +173,7 @@ export function serviceUrlSetting(env = process.env) {
   const set = URL_NAMES.map((name) => ({ name, value: bare(env[name]) })).filter((s) => s.value);
   if (!set.length) return null;
   const others = set.slice(1).filter((s) => s.value !== set[0].value).map((s) => s.name);
-  return { ...set[0], conflict: others.length ? `${set[0].name} and ${others.join(" and ")} name different addresses; using ${set[0].name} (${set[0].value.replace(/[^\x21-\x7e]/g, "?").slice(0, 200)})` : "" };
+  return { ...set[0], conflict: others.length ? `${set[0].name} and ${others.join(" and ")} name different addresses; using ${set[0].name}` : "" };
 }
 /** The server AGENT402_URL (or its other names) gives when it is not the default (a self-hosted
  *  one), else "" (the default needs no line). */

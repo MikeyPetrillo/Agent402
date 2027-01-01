@@ -11,7 +11,7 @@
 // service, and no money moves.
 import { existsSync } from "node:fs";
 import { explorerLink } from "./payments.js";
-import { argumentProblem, shownValue } from "./settings.js";
+import { argumentProblem } from "./settings.js";
 
 export const PAYMENTS_PATH = "/__tollbooth/payments";
 export const PAYMENTS_USAGE = `Usage: agent402-tollbooth payments [--unknown] [--config <file>] [--url <http://localhost:4021>]
@@ -68,7 +68,7 @@ export function paymentLines(p, payTo = "") {
 /** Run it. `openFile(path)` gives a gate on the stats file, for a gate that is stopped. */
 export async function runPayments(args, { env = process.env, fetchImpl = globalThis.fetch, openFile } = {}) {
   const base = (args.url || `http://127.0.0.1:${String(env.PORT || "").trim() || 4021}`).replace(/\/+$/, "");
-  if (!/^https?:\/\/[^/]+/i.test(base)) throw fail(`--url: ${shownValue(base)} is not an address. Use the gate's own, for example http://localhost:4021`, 2);
+  if (!/^https?:\/\/[^/]+/i.test(base)) throw fail(`--url is not an address. Use the gate's own, for example http://localhost:4021`, 2);
   const token = String(env.TOLLBOOTH_ADMIN_TOKEN || "");
   const file = String(env.TOLLBOOTH_STATS_FILE || "").trim();
   const said = [];

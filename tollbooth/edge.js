@@ -461,6 +461,7 @@ export function createEdgeTollbooth(given = {}) {
       ac.abort();
     } catch (e) {
       ac.abort();
+      if (entry?.landed) return paid(); // an earlier check settled it meanwhile
       // Fail CLOSED: a verifier that throws must not open the gate.
       // It was sent before and that answer was lost: it is what used it.
       if (entry?.lost && readsAsAlreadyUsed(e?.message)) return paid();
@@ -471,13 +472,14 @@ export function createEdgeTollbooth(given = {}) {
       if (who) alerts.fail("refused", e?.message);
       return { took: "refused", usedBefore: said === "used", why: `The payment was not accepted: ${plainRefusal(e?.message)}. It may have been charged before: check the wallet's transfers before signing a new one.` };
     }
+    if (!r.value && entry?.landed) return paid(); // an earlier check settled it while this one waited
     if (r.timedOut) {
       const out = leftUnknown("pending");
       const { turn } = entry;
       work.then((ok) => {
         // Asked again since: only the news that it was taken still matters.
         if (ok && !outcomes.take(entry)) return void second();
-        if (ok) { if (entry.state === "pending" || entry.state === "unknown") { settledOnce(); entry.end("settled"); } return; }
+        if (ok) { if (entry.state === "pending" || entry.state === "unknown") { settledOnce(); entry.end("settled"); } else if (entry.state === "checking") entry.landed = true; return; }
         if (entry.turn === turn) entry.end("unknown");
       }, () => { if (entry.turn === turn) entry.end("unknown"); });
       return out;

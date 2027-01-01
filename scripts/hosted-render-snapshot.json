@@ -36,8 +36,8 @@
   },
   "/changelog": {
     "status": 200,
-    "bytes": 194378,
-    "sha256": "0c867b7efa5935b6bf89344101fc72faac18e2a3ec8f73d2923d006102e95a8e"
+    "bytes": 196676,
+    "sha256": "31ca32e2505f5fe41761c3e3689addf7b0d6aa8d64a17baaebfa6aeb51b7a9fe"
   },
   "/blog": {
     "status": 200,
@@ -136,8 +136,8 @@
   },
   "/llms-full.txt": {
     "status": 200,
-    "bytes": 381154,
-    "sha256": "85b694e361830408672accc5c91553145d81da2246375b07be41d380e557ee21"
+    "bytes": 381113,
+    "sha256": "86208f91f3fccd4280bac562bebd8c9bb1ad0ee0de5ce2f6697f93bea81c18bf"
   },
   "/SKILL.md": {
     "status": 200,

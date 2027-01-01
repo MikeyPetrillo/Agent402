@@ -86,9 +86,9 @@ const authParam = (name, value) => {
 /** "$0.001" | 0.001 | "0.001" -> base-units BigInt at `decimals`. */
 export function toBaseUnits(price, decimals = 6) {
   const s = String(price).trim().replace(/^\$/, "");
-  if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(`tempo: price "${price}" is not a decimal amount`);
+  if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(`tempo: the price is not a decimal amount`);
   const [int, frac = ""] = s.split(".");
-  if (frac.length > decimals) throw new Error(`tempo: price "${price}" has more than ${decimals} decimals`);
+  if (frac.length > decimals) throw new Error(`tempo: the price has more than ${decimals} decimals`);
   return BigInt(int + frac.padEnd(decimals, "0"));
 }
 

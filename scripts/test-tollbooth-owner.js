@@ -108,7 +108,7 @@ for (const value of ["", "   "]) {
   process.env.TOLLBOOTH_OBSERVE = "ture";
   const { value: gate, said } = await listenTo(() => createTollbooth());
   delete process.env.TOLLBOOTH_OBSERVE;
-  ok(gate.observe === true && /TOLLBOOTH_OBSERVE: "ture" is not true or false/.test(said), "so is the variable, when the library reads it");
+  ok(gate.observe === true && /TOLLBOOTH_OBSERVE: the value set is not true or false/.test(said), "so is the variable, when the library reads it");
   const { value: blank, said: named } = await listenTo(() => createTollbooth({ mode: "", healthPaths: "", freePaths: "", powSecret: " ", price: "" }));
   ok(blank.mode === "bots" && blank.freePaths.includes("/robots.txt") && /mode, healthPaths, freePaths, powSecret, price: set to nothing/.test(named), "an option set to nothing in code is read as not given, and named");
 }
@@ -215,7 +215,7 @@ for (const value of ["", "   "]) {
 // ---- 12. Values that are none are named ----------------------------------------------------------
 for (const [name, value] of [["TOLLBOOTH_REPLAY_STORE", "redis"], ["TOLLBOOTH_AGENT_TOP_N", "x"], ["TOLLBOOTH_AGENT_TOP_N", "-1"], ["TOLLBOOTH_ADAPTIVE_PER_BIT", "x"], ["TOLLBOOTH_ADAPTIVE_PER_BIT", "0"], ["TOLLBOOTH_ALLOW_UNKNOWN", "maybe"], ["TOLLBOOTH_MPP_NETWORKS", "base"], ["TOLLBOOTH_ERROR_PAGE", "https://a.example/x.html"], ["TOLLBOOTH_ERROR_PAGE", "/nowhere/sorry.html"]]) {
   const g = await cli({ TOLLBOOTH_UPSTREAM: SITE, [name]: value });
-  ok(g.code === 1 && new RegExp(`${name}.*${value.split("/").pop()}`).test(g.out()) && /Refusing to start/.test(g.out()), `${name}=${value}: ${g.out().trim().split("\n")[0].slice(0, 150)}`);
+  ok(g.code === 1 && g.out().includes(name) && (value.length < 5 || value === "redis" || !g.out().includes(value)) && !new RegExp(`${name}[=:] ?"?${value.split("/").pop()}`).test(g.out()) && /Refusing to start/.test(g.out()), `${name}=${value}: ${g.out().trim().split("\n")[0].slice(0, 150)}`);
 }
 {
   const { createTollbooth } = await import("../tollbooth/index.js");

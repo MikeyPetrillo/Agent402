@@ -136,15 +136,15 @@ const upstream = `http://127.0.0.1:${stub.address().port}`;
     ok(["off", " OFF ", 0, "0"].every((v) => maxPerCallUsd({ maxPerCallUsd: v }) === Infinity && maxPerCallProblem({ maxPerCallUsd: v }) === null) && !uncappedRefused({ maxPerCallUsd: "off" }), "off or 0 is no ceiling, with no acknowledgment needed");
     const bad = ["abc", -3, "-1", "NaN", "", " ", "1e999", {}];
     ok(bad.every((v) => maxPerCallUsd({ maxPerCallUsd: v }) === DEFAULT_MAX_PER_CALL_USD), "malformed, negative, NaN or empty keeps the default ceiling, never none");
-    ok(bad.every((v) => /maxPerCallUsd=.* is not a USD amount, 0 or "off"; keeping the default \$5 per-call ceiling/.test(maxPerCallProblem({ maxPerCallUsd: v }) || "")), "each malformed value gets a warning naming the setting");
+    ok(bad.every((v) => /maxPerCallUsd is not a USD amount, 0 or "off"; keeping the default \$5 per-call ceiling/.test(maxPerCallProblem({ maxPerCallUsd: v }) || "")), "each malformed value gets a warning naming the setting");
     process.env.AGENT402_MAX_PER_CALL_USD = "3";
     ok(maxPerCallUsd({}) === 3 && maxPerCallUsd({ maxPerCallUsd: "1" }) === 1, "AGENT402_MAX_PER_CALL_USD sets it; the plugin config wins");
     process.env.AGENT402_MAX_PER_CALL_USD = "off";
     ok(maxPerCallUsd({}) === Infinity, "AGENT402_MAX_PER_CALL_USD=off turns it off");
     process.env.AGENT402_MAX_PER_CALL_USD = "";
-    ok(maxPerCallUsd({}) === 5 && /AGENT402_MAX_PER_CALL_USD="" is not a USD amount/.test(maxPerCallProblem({}) || ""), "AGENT402_MAX_PER_CALL_USD set empty keeps the default and is named");
+    ok(maxPerCallUsd({}) === 5 && /AGENT402_MAX_PER_CALL_USD is not a USD amount/.test(maxPerCallProblem({}) || ""), "AGENT402_MAX_PER_CALL_USD set empty keeps the default and is named");
     process.env.AGENT402_MAX_PER_CALL_USD = "two dollars";
-    ok(maxPerCallUsd({}) === 5 && /AGENT402_MAX_PER_CALL_USD=/.test(maxPerCallProblem({}) || ""), "a malformed AGENT402_MAX_PER_CALL_USD keeps the default and is named");
+    ok(maxPerCallUsd({}) === 5 && /AGENT402_MAX_PER_CALL_USD is not/.test(maxPerCallProblem({}) || ""), "a malformed AGENT402_MAX_PER_CALL_USD keeps the default and is named");
     // The names every Agent402 package shares: the lower of two caps applies.
     {
       const names = ["AGENT402_MAX_PER_CALL_USD", "AGENT402_MAX_PER_CALL", "AGENT402_DAILY_LIMIT_USD", "AGENT402_MAX_USD_PER_DAY", "AGENT402_WALLET_KEY", "AGENT_KEY", "EVM_PRIVATE_KEY", "AGENT402_CREDITS_KEY", "AGENT402_OPENCLAW_HOME", "AGENT402_HOME"];
@@ -268,7 +268,7 @@ const upstream = `http://127.0.0.1:${stub.address().port}`;
     console.error = (...a) => warned.push(a.join(" "));
     let malformed;
     try { malformed = await pay({ maxPerCallUsd: "abc" }); } finally { console.error = origErr; }
-    ok(/exceeds the per-call ceiling \$5/.test(malformed || "") && warned.filter((m) => /maxPerCallUsd="abc" is not a USD amount/.test(m)).length === 1, `a malformed ceiling keeps the $5 default and warns once on stderr (${malformed}; ${warned.join(" | ")})`);
+    ok(/exceeds the per-call ceiling \$5/.test(malformed || "") && warned.filter((m) => /maxPerCallUsd is not a USD amount/.test(m)).length === 1, `a malformed ceiling keeps the $5 default and warns once on stderr (${malformed}; ${warned.join(" | ")})`);
     quoteAmount = "5000000";
     const capped = await pay({ maxPerCallUsd: 4 });
     ok(/exceeds the per-call ceiling \$4/.test(capped || "") && values.at(-1) === "6000000" && /AGENT402_MAX_PER_CALL_USD/.test(capped || ""), `a $4 ceiling the operator sets refuses a $5 quote and names the setting (${capped})`);
@@ -605,7 +605,17 @@ await p.close();
       if (r.status !== 2 || `${r.stdout}${r.stderr}`.includes("a7c3")) said.push(`${args[0].slice(0, 10)} ${args[1] || ""} (exit ${r.status})`);
     }
     ok(said.length === 0, `a key typed as a command or an amount exits 2 and is not printed (${said.join("; ") || "none printed"})`);
-    ok([maxPerCallUsd({ maxPerCallUsd: typed }), maxPerCallUsd({ maxPerCallUsd: "0x10" })].every((n) => n === maxPerCallUsd({})) && /not shown/.test(maxPerCallProblem({ maxPerCallUsd: typed }) || ""), `a key set as the per-call cap is no cap of its own: the default stays (${maxPerCallUsd({ maxPerCallUsd: typed })})`);
+    ok([maxPerCallUsd({ maxPerCallUsd: typed }), maxPerCallUsd({ maxPerCallUsd: "0x10" })].every((n) => n === maxPerCallUsd({})) && maxPerCallProblem({ maxPerCallUsd: typed }) && !/a7c3/.test(maxPerCallProblem({ maxPerCallUsd: typed })) && !/hunter2/.test(maxPerCallProblem({ maxPerCallUsd: "hunter2" })), `a key set as the per-call cap is no cap of its own: the default stays (${maxPerCallUsd({ maxPerCallUsd: typed })})`);
+    for (const typedRpc of [typed, "hunter2-rpc", "http://127.0.0.1:9/v2/hunter2-api-key"]) for (const args of [["wallet"], ["permit2-approve"], ["doctor"]]) {
+      const r = await run(["cli.js", ...args], { ...env, AGENT402_WALLET_KEY: `0x${"4c".repeat(32)}`, AGENT402_BASE_RPC: typedRpc });
+      ok(!/a7c3|hunter2/.test(`${r.stdout}${r.stderr}`) && /wallet|permit2-approve/.test(`${r.stdout}${r.stderr}`), `${args[0]}: an RPC setting that does not answer is not printed (${`${r.stdout}${r.stderr}`.slice(0, 160)})`);
+    }
+    const folder = await run(["cli.js", "start"], { ...env, AGENT402_HOME: typed });
+    for (const [name, value] of [["AGENT402_OPENCLAW_HOME", typed], ["AGENT402_HOME", "$HOME/agent402"]]) for (const args of [["setup"], ["start"]]) {
+      const r = await run(["cli.js", ...args], { ...env, [name]: value });
+      ok(r.status === 2 && r.stderr.startsWith(`${name} ${value === typed ? "does not read as a folder" : "begins with a variable that was not expanded"}`) && !/a7c3/.test(`${r.stdout}${r.stderr}`) && !existsSync(new URL(`./${value}`, import.meta.url)) && !existsSync(value), `${args[0]} with ${name} set to ${value === typed ? "a key" : value}: refused, nothing made (${r.stderr.slice(0, 120)})`);
+    }
+    ok(folder.status === 2 && /^AGENT402_HOME does not read as a folder \(its value is not shown/.test(folder.stderr) && !/a7c3/.test(`${folder.stdout}${folder.stderr}`), "a key set as the folder is refused and not printed");
     const word = await run(["cli.js", "stup"], env), option = await run(["cli.js", "--verison"], env), noAmount = await run(["cli.js", "start", "--daily-limit"], env);
     ok(/^unknown command \(not shown\)\. Run agent402-model-provider help/.test(word.stderr) && /^unknown option --verison\./.test(option.stderr) && /--daily-limit needs a value: a USD amount/.test(noAmount.stderr), "the error names an option of plain letters and points to help");
   }

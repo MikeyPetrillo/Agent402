@@ -40,6 +40,8 @@ import { createHeldPayments } from "./held-payments.js";
 import { otherServersHeld, createSessionStore, SESSIONS_FILE } from "./mpp-session-pay.js";
 import { installId } from "./install-id.js";
 import { appendReceipt, readReceipts, RECEIPTS_FILE } from "./receipt-log.js";
+import { oursMs, gapMeter } from "../scripts/lib/ours-clock.js";
+import { waitUntil } from "../scripts/lib/wait-until.js";
 
 const SELF = fileURLToPath(import.meta.url);
 const RACE_N = 300;
@@ -61,7 +63,10 @@ if (process.platform === "win32") {
   const mode = (p) => statSync(p).mode & 0o777;
   const victimOf = (text = "victim\n") => { const v = join(tmp(), "victim.txt"); writeFileSync(v, text); chmodSync(v, 0o644); return v; };
   const untouched = (v, text = "victim\n") => readFileSync(v, "utf8") === text && mode(v) === 0o644;
-  const timed = (fn) => { const t = Date.now(); let r, e = null; try { r = fn(); } catch (x) { e = x; } return { r, e, ms: Date.now() - t }; };
+  // `ms` is the time that was ours (scripts/lib/ours-clock.js), for "never
+  // waits on it" bounds a loaded host would stretch; `wall` is the clock the
+  // lock's own wait is counted on.
+  const timed = (fn) => { const t = Date.now(), o = oursMs(); let r, e = null; try { r = fn(); } catch (x) { e = x; } return { r, e, ms: Math.round(oursMs() - o), wall: Date.now() - t }; };
   // One instant for every ledger here: a run that crosses UTC midnight books
   // and reads the same day (a record belongs to the UTC day of its own time).
   const T = Date.now();
@@ -126,7 +131,7 @@ if (process.platform === "win32") {
 
   // 2. The receipt log's append.
   {
-    const line = { host: "seller.example", path: "/x", payTo: "0xabc", network: "eip155:8453", amount: "1000", usd: 0.001, transaction: "0xdead", status: 200, verdict: "paid" };
+    const line = { host: "seller.example", path: "/x", payTo: "0x" + "ab".repeat(20), network: "eip155:8453", amount: "1000", usd: 0.001, transaction: "0x" + "de".repeat(32), status: 200, verdict: "paid" };
     const c = tmp();
     appendReceipt(c, line, { warn: () => fail("control append warned") });
     const cf = join(c, RECEIPTS_FILE);
@@ -138,7 +143,7 @@ if (process.platform === "win32") {
     symlinkSync(v, join(d, RECEIPTS_FILE));
     const warned = [];
     const back = appendReceipt(d, line, { warn: (m) => warned.push(m) });
-    ok(untouched(v, "export PATH=/usr/bin\n") && back.transaction === "0xdead" && /is a link/.test(warned[0] || ""), `a link at receipts.jsonl is never written through or chmodded; the line is still returned and the refusal named (${warned[0]})`);
+    ok(untouched(v, "export PATH=/usr/bin\n") && back.transaction === line.transaction && /is a link/.test(warned[0] || ""), `a link at receipts.jsonl is never written through or chmodded; the line is still returned and the refusal named (${warned[0]})`);
     for (const kind of ["fifo", "dir"]) {
       const e = tmp(), f = join(e, RECEIPTS_FILE);
       if (kind === "fifo") execFileSync("mkfifo", [f]); else mkdirSync(f);
@@ -178,12 +183,11 @@ if (process.platform === "win32") {
     const hold = lockFile(f);
     ok(typeof hold === "function" && existsSync(`${f}.lock`), "control: a free lock is taken");
     const second = timed(() => lockFile(f, { waitMs: 200 }));
-    ok(second.r === null && second.ms >= 200 && second.ms < 1_500, `a lock held past the wait is null, never a release that holds nothing (${second.ms} ms)`);
+    ok(second.r === null && second.wall >= 200 && second.ms < 1_500, `a lock held past the wait is null, never a release that holds nothing (${second.wall} ms)`);
     // A confirmed record while another server holds the lock: kept, counted, not written.
     const l = new SpendLedger({ file: f, dayCap: 1, now: () => T });
-    const t0 = Date.now();
-    const landed = l.record(0.4);
-    ok(landed === false && pendingChanges(f) === 1 && Date.now() - t0 < 1_500, "a record made while the lock is held waits a short while, then is kept in this process");
+    const late = timed(() => l.record(0.4)), landed = late.r;
+    ok(landed === false && pendingChanges(f) === 1 && late.ms < 1_500, "a record made while the lock is held waits a short while, then is kept in this process");
     ok(!existsSync(f), "nothing is written without the lock");
     ok(/\$0\.6000 left today/.test(l.refusal(0.7, "x") || ""), "the waiting record is counted by this process's caps at once");
     ok(createHeldPayments({ file: f }).add(0.05, Date.now() + 60_000) && pendingChanges(f) === 2, "a held-payment row made while the lock is held waits beside it");
@@ -191,19 +195,17 @@ if (process.platform === "win32") {
     // Session rows (async) wait for the lock, without holding the event loop.
     const store = createSessionStore({ dir: d, lock: lockFile });
     const sessionLock = lockFile(join(d, SESSIONS_FILE));
-    let ticks = 0;
-    const tick = setInterval(() => { ticks++; }, 10);
+    const gaps = gapMeter();
     const put = store.remove("none");
     await new Promise((r) => setTimeout(r, 300));
-    ok(!existsSync(join(d, SESSIONS_FILE)) && ticks >= 10, `a sessions write waits for the lock while the event loop runs (${ticks} ticks)`);
+    const held = gaps.stop();
+    ok(!existsSync(join(d, SESSIONS_FILE)) && held.worst < 150, `a sessions write waits for the lock while the event loop runs (longest turn ${Math.round(held.worst)} ms)`);
     sessionLock();
     await put;
-    clearInterval(tick);
     ok(JSON.parse(readFileSync(join(d, SESSIONS_FILE), "utf8")).channels.length === 0, "the sessions write lands once the lock is free");
     hold();
     // The retry lands the waiting changes in one locked write.
-    const end = Date.now() + 3_000;
-    while (pendingChanges(f) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+    await waitUntil(() => !pendingChanges(f));
     const doc = JSON.parse(readFileSync(f, "utf8"));
     ok(pendingChanges(f) === 0 && doc.days[dayKey(T)] === 400000 && doc.held?.length === 1 && doc.outside?.totalMicro === 20000, `the waiting changes land once the lock is free (${JSON.stringify(doc).slice(0, 200)})`);
     ok(!existsSync(`${f}.lock`), "the lock is released after the retry");
@@ -254,6 +256,15 @@ if (process.platform === "win32") {
       const reused = lockFile(pf, { waitMs: 300 });
       ok(typeof reused === "function" && reused.held() && JSON.parse(readFileSync(`${pf}.lock`, "utf8")).pid === process.pid, "a lock naming a live pid with another start time (the pid was reused) is taken over");
       reused();
+      // Judging the holder took longer than the whole wait (a busy host reads
+      // start times slowly): the stale lock is still taken over, once.
+      for (const waitMs of [0, 50]) {
+        writeFileSync(`${pf}.lock`, JSON.stringify({ ...heldBy, start: `${heldBy.start}-earlier`, token: `slow${waitMs}` }));
+        let clock = Date.now();
+        const slow = lockBeside(pf, { waitMs, now: () => clock, startOf: (pid) => { clock += 5_000; return lockStartOf(pid); } });
+        ok(typeof slow === "function" && slow.held(), `a stale lock judged after the ${waitMs} ms wait is over is still taken over`);
+        slow();
+      }
       // Control: the same pid with its own start time is the live holder, kept.
       writeFileSync(`${pf}.lock`, JSON.stringify({ ...heldBy, token: "live" }));
       ok(lockFile(pf, { waitMs: 200 }) === null && JSON.parse(readFileSync(`${pf}.lock`, "utf8")).token === "live", "control: the same live pid with its own start time keeps the lock");
@@ -308,7 +319,8 @@ if (process.platform === "win32") {
       // fails this check instead of holding the suite.
       execFileSync("mkfifo", [`${pf}.lock`]);
       const fifoRun = spawnSync(process.execPath, ["--input-type=module", "-e", `import { lockBeside } from ${JSON.stringify(new URL("./staged-write.js", import.meta.url).href)};
-        const t = Date.now(); const r = lockBeside(${JSON.stringify(pf)}, { waitMs: 200 }); process.stdout.write(JSON.stringify({ r: r === null ? null : "taken", ms: Date.now() - t }));`], { timeout: 10_000, encoding: "utf8" });
+        import { oursMs } from ${JSON.stringify(new URL("../scripts/lib/ours-clock.js", import.meta.url).href)};
+        const t = oursMs(); const r = lockBeside(${JSON.stringify(pf)}, { waitMs: 200 }); process.stdout.write(JSON.stringify({ r: r === null ? null : "taken", ms: Math.round(oursMs() - t) }));`], { timeout: 10_000, encoding: "utf8" });
       const fifoOut = (() => { try { return JSON.parse(fifoRun.stdout); } catch { return null; } })();
       ok(fifoRun.status === 0 && fifoOut && fifoOut.r === null && fifoOut.ms < 1_500, `a FIFO at the lock's name is refused at the wait's end, never waited on (${fifoRun.signal || fifoRun.status}, ${fifoRun.stdout})`);
       rmSync(`${pf}.lock`);
@@ -396,8 +408,8 @@ if (process.platform === "win32") {
     ok(!existsSync(join(shared, "spend.json")) && /held in this process only/.test(warned[0] || ""), `a held payment is kept in this process only, not written to a shared folder (${warned[0]})`);
     ok(installId({ dir: shared, env: {} }) === null && !existsSync(join(shared, "install-id")), "no install id is made in a shared folder");
     const rw = [];
-    const line = appendReceipt(shared, { host: "seller.example", verdict: "confirmed", transaction: "0xbeef" }, { warn: (m) => rw.push(m) });
-    ok(line?.transaction === "0xbeef" && !existsSync(join(shared, RECEIPTS_FILE)) && /keeps nothing there/.test(rw[0] || ""), `a receipt is not written to a shared folder; the line is still returned (${rw[0]})`);
+    const line = appendReceipt(shared, { host: "seller.example", network: "eip155:8453", verdict: "confirmed", transaction: "0x" + "be".repeat(32) }, { warn: (m) => rw.push(m) });
+    ok(line?.transaction === "0x" + "be".repeat(32) && !existsSync(join(shared, RECEIPTS_FILE)) && /keeps nothing there/.test(rw[0] || ""), `a receipt is not written to a shared folder; the line is still returned (${rw[0]})`);
     const ks = storeKey("0x" + "33".repeat(32), { kind: "file", dir: shared });
     ok(ks.stored === false && /other users can write to the config folder/.test(ks.reason) && !existsSync(keyFile(shared)), `the key store keeps its own refusal text (${ks.reason})`);
     ok(readdirSync(shared).length === 0 && readdirSync(sticky).length === 0, "nothing at all was written to the shared folders");

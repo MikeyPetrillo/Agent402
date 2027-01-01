@@ -90,7 +90,7 @@ import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, served
 import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.js";
 import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, FOLDER_CHANGED, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 import { mintFundLink, FUND_CAIP_BY_NETWORK } from "./fund-link.js";
-import { serviceUrlSetting, usageText, unknownCommandText, powSetting, pasteCommand, creditsKeyText, walletKeyAlias, packageVersion, COMMAND_NAMES, FIRST_FLAGS } from "./settings.js";
+import { serviceUrlSetting, usageText, unknownCommandText, powSetting, pasteCommand, creditsKeyText, walletKeyAlias, packageVersion, COMMAND_NAMES, FIRST_FLAGS, folderSettingProblem, hideKeyLikePaths, misplacedValues } from "./settings.js";
 import { shownNetwork, withoutSellerText } from "./seller-words.js";
 import { createBalanceReader, balanceLine, knownShort, usdLabel, BASE_CAIP2, SOLANA_CAIP2, createCoinReader, withCoveredNetwork, shortText, coveredOption, coveredText, networkName } from "./wallet-balance.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
@@ -161,6 +161,13 @@ if (Object.hasOwn(COMMAND_USAGE, process.argv[2]) && process.argv.slice(3).some(
   process.stdout.write(`${await COMMAND_USAGE[process.argv[2]]()}\n`);
   process.exit(0);
 }
+// A config folder that reads as a key is refused before anything is made or
+// printed with it.
+{
+  const problem = folderSettingProblem("AGENT402_CONFIG_DIR", process.env.AGENT402_CONFIG_DIR);
+  if (problem) { process.stderr.write(`[agent402-mcp] ${problem}\n`); process.exit(1); }
+  hideKeyLikePaths(misplacedValues());
+}
 // `npx agent402-mcp setup` stores the wallet key and prints the client config
 // (./setup.js); the server below never starts.
 if (process.argv[2] === "setup") {
@@ -218,6 +225,10 @@ if (process.argv[2] !== undefined && !COMMAND_NAMES.includes(process.argv[2]) &&
 
 const DEFAULT_URL = "https://agent402.tools";
 const SERVICE_URL = serviceUrlSetting();
+if (SERVICE_URL && !/^https?:$/.test((() => { try { return new URL(SERVICE_URL.value).protocol; } catch { return ""; } })())) {
+  process.stderr.write(`[agent402-mcp] ${SERVICE_URL.name} is not an http or https address (its value is not shown, in case it is a key). Set it to the service's address, or remove it to use ${DEFAULT_URL}.\n`);
+  process.exit(1);
+}
 const BASE = SERVICE_URL?.value || DEFAULT_URL;
 if (SERVICE_URL?.conflict) process.stderr.write(`[agent402-mcp] ${SERVICE_URL.conflict}\n`);
 // Catalog and seller requests (the 402 and the paid retry included) go through
@@ -301,7 +312,7 @@ const CREDITS_ONLY = HAS_CREDITS && !HAS_WALLET;
 // input.
 const SECRET_FORMS = (() => {
   const out = new Set();
-  for (const raw of [AGENT_KEY, SOLANA_AGENT_KEY, CREDITS_KEY, process.env.AGENT402_CREDITS_KEY, SOLANA_RPC_URL, BASE_RPC_URL]) {
+  for (const raw of [AGENT_KEY, SOLANA_AGENT_KEY, CREDITS_KEY, process.env.AGENT402_CREDITS_KEY, SOLANA_RPC_URL, BASE_RPC_URL, process.env.AGENT402_TEMPO_RPC_URL, ...misplacedValues()]) {
     const v = String(raw || "").trim();
     if (v.length < 8) continue;
     out.add(v);
@@ -379,14 +390,13 @@ const DEFAULT_BUDGET_USD = Infinity;
 const capFromEnv = (name, def, { zeroIsOff = false } = {}) => {
   const fromDefault = (why = "") => ({ usd: def, source: `package default${why}`, setting: name });
   if (!Object.prototype.hasOwnProperty.call(process.env, name)) return fromDefault();
-  const original = String(process.env[name]);
-  const raw = original.trim().toLowerCase();
+  const raw = String(process.env[name]).trim().toLowerCase();
   if (raw === "" && !zeroIsOff) return fromDefault(` (${name} is set but empty)`);
   const fromEnv = (usd) => ({ usd, source: `environment variable ${name}`, setting: name });
   if (raw === "off") return fromEnv(Infinity);
-  const n = raw === "" ? NaN : Number(raw);
+  const n = raw === "" || /^[+-]?0[xbo]/.test(raw) ? NaN : Number(raw); // "0x...": a key, not an amount
   if (Number.isFinite(n) && n >= 0) return fromEnv(n === 0 && zeroIsOff ? Infinity : n);
-  console.error(`[agent402-mcp] ${name}=${original.length <= 16 ? JSON.stringify(original) : "(a long value, not shown)"} is not a USD amount${zeroIsOff ? ", 0" : ""} or "off"; keeping the default (${def === Infinity ? "no cap" : `$${def} per call`})`);
+  console.error(`[agent402-mcp] ${name} is not a USD amount${zeroIsOff ? ", 0" : ""} or "off"; keeping the default (${def === Infinity ? "no cap" : `$${def} per call`})`);
   return fromDefault(` (${name} is set but is not a USD amount)`);
 };
 // The per-call cap has a second accepted name; with both set the lower applies.
@@ -767,7 +777,7 @@ function getPayFetch() {
       const why = unpayableSchemes(paymentRequired?.accepts, WALLETS, { version: AGENT402_MCP_VERSION });
       if (why) { const e = signCtx.getStore(); if (e) e.unpayable = why; throw new Error(why.text); }
       // An error that quotes the offer's own text is not repeated as ours.
-      try { return await create(paymentRequired); } catch (e) { if (e instanceof Error) e.message = withoutSellerText(e.message, paymentRequired); throw e; }
+      try { return await create(paymentRequired); } catch (e) { if (e instanceof Error) e.message = withoutSellerText(e, paymentRequired); throw e; }
     };
     // AGENT402_NETWORKS limits which chains this buyer pays on; its order breaks price ties.
     withNetworkPreference(client, parseNetworkPrefs(process.env.AGENT402_NETWORKS));
@@ -2076,7 +2086,7 @@ async function noteRefusedBalance(refusal) {
 async function fundingRefusalResult(tool, refusal, { fund = null, heldNote = "", paymentSent = false, origin = null, accept = null } = {}) {
   await noteRefusedBalance(refusal);
   const w = await walletAddresses().catch(() => ({ evm: null, solana: null }));
-  // The network the refusal names, printed only in the shape of one.
+  // The network the refusal names, printed only when it is one we know.
   const net = refusal?.needs?.network ? shownNetwork(refusal.needs.network) : "";
   const onSolana = net.startsWith("solana:");
   const address = onSolana ? w.solana : w.evm;

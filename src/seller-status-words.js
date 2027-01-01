@@ -100,7 +100,7 @@ const ROUTER_DO = {
 };
 // A priced route we hold no 402 from (src/server.js PAYWALL_UNVERIFIED, whose
 // legend is longer): the routes table of a status page links here.
-const PAYWALL_UNVERIFIED_ENTRY = ["this route has a listed price, and none of our unpaid requests to it has been answered with a 402 yet", "Check that the route answers an unpaid request with its 402. The crawl reads it on its own; registering the origin again at /sell reads it at once."];
+const PAYWALL_UNVERIFIED_ENTRY = ["this route has a listed price, and none of our unpaid requests to it has been answered with a 402 yet", "Check that the route answers an unpaid request with its 402. The crawl reads it on its own; registering the origin again at /sell asks for a fresh read."];
 // The detail a settlement_required verdict may carry (routerDispatchByChain.<chain>.detail).
 const ROUTER_DETAIL_DO = {
   licensed_market_data: `Nothing to fix on the listing, and nothing here changes it: the route stays in the index and buyers can pay you directly. ${LICENSED_MARKET_DATA_NEEDS} Write to ${COMPANY_MAILBOXES.operator} with both, from an address at the listed domain. What your own documents state about a route, such as a documentation link, is shown on your status page as ${SELLER_STATED_LABEL}; it does not change this verdict.`,

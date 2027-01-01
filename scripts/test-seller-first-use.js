@@ -25,6 +25,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmdirSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-seller-first-use-"));
 process.env.REMOVED_ORIGINS_FILE = join(dir, "removed-origins.json");
@@ -177,8 +178,9 @@ ok(/placeholder host \(\.example is reserved/.test(reservedHostError("https://se
     const v1 = JSON.stringify({ x402Version: 1, accepts: JSON.parse(Buffer.from(b64, "base64").toString("utf8")).accepts });
     const bodyOnly = `* Trying\n> GET /x HTTP/1.1\n>\n< HTTP/1.1 402 Payment Required\n< content-type: application/json\n<\n${v1}`;
     ok(["", "\n* Connection #0 to host api.acme.dev left intact", "* Connection #0 to host api.acme.dev left intact\n"].every((end) => parseRawAnswer(bodyOnly + end).body.trim() === v1) && parseRawAnswer("> GET /x HTTP/1.1\n> Host: a.example") === null, "curl's own lines around a 402's body are not read as the body, and a request alone is no answer");
-    const t0 = performance.now(); check("* Connection #0 to host a left intact ".repeat(13_000)); check(`< HTTP/1.1 402 x\n< \n${"* Connection #0 to host a left intact ".repeat(13_000)}`); check("> a\n".repeat(130_000)); check(`HTTP/1.1 402 x\n${"a:b\n".repeat(120_000)}`); check("HTTP/1.1 402 x\n\n".repeat(30_000)); check("x".repeat(512 * 1024));
-    ok(performance.now() - t0 < 1000, `a paste at the size limit is read quickly (${Math.round(performance.now() - t0)} ms)`);
+    const t0 = oursMs(); check("* Connection #0 to host a left intact ".repeat(13_000)); check(`< HTTP/1.1 402 x\n< \n${"* Connection #0 to host a left intact ".repeat(13_000)}`); check("> a\n".repeat(130_000)); check(`HTTP/1.1 402 x\n${"a:b\n".repeat(120_000)}`); check("HTTP/1.1 402 x\n\n".repeat(30_000)); check("x".repeat(512 * 1024));
+    const readMs = oursMs() - t0;
+    ok(readMs < 1000, `a paste at the size limit is read quickly (${Math.round(readMs)} ms)`);
     // The paste box sends such a paste whole, and only the body of an answer that is no 402.
     const { runInNewContext } = await import("node:vm");
     const js = (await import("node:fs")).readFileSync(new URL("../assets/js/seller-check.js", import.meta.url), "utf8");

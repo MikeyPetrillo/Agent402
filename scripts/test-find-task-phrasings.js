@@ -155,5 +155,25 @@ try {
 } finally {
   await srv.stop();
 }
+// A server that cannot run the tool (here no Chromium, as on a host that never
+// installed it): both searches still name it, and both mark it unavailable.
+{
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const empty = mkdtempSync(join(tmpdir(), "no-browsers-"));
+  const bare = await bootServer({
+    stores: "find-task-phrasings-bare",
+    env: { FREE_MODE: "true", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", X402_SYNC_ON_START: "false", PLAYWRIGHT_BROWSERS_PATH: empty, RENDER_WORKER_URL: "", RENDER_WORKER_TOKEN: "" },
+  });
+  try {
+    for (const q of ["screnshot a webpage", "screenshot of a web page"]) for (const path of ["find", "route"]) {
+      const r = (await (await fetch(`${bare.url}/api/${path}?q=${encodeURIComponent(q)}`)).json()).results?.[0];
+      ok(r?.slug === "screenshot" && r.available === false, `with no browser installed, /api/${path} "${q}" names screenshot and marks it unavailable (got ${r?.slug || "none"}, ${r?.available})`);
+    }
+    const plain = (await (await fetch(`${bare.url}/api/route?q=convert%20png%20to%20jpg`)).json()).results?.[0];
+    ok(plain && !("available" in plain), "CONTROL a tool this server can run carries no such mark");
+  } finally { await bare.stop(); rmSync(empty, { recursive: true, force: true }); }
+}
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

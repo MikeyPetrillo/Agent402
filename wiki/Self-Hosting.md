@@ -93,7 +93,7 @@ Set these on your host. None are committed to the repo. The common set, one row 
 Most of the catalog runs with nothing but the server. The rest needs a key for its upstream or a program installed beside the server. This section is generated from the server's own tables (`node scripts/gen-self-host-docs.js --write`).
 
 <!-- self-host:tools -->
-**Listed, and need something of yours to run.** These stay in the catalog. Without what they need, the boot log names them, `/api/find` marks them `available: false`, and the search and browser tools answer a free 503 ahead of every payment gate (no 402 is sent for them).
+**Listed, and need something of yours to run.** These stay in the catalog. Without what they need, the boot log names them, `/api/find` and `/api/route` mark them `available: false`, and the search and browser tools answer a free 503 ahead of every payment gate (no 402 is sent for them).
 
 | Tools | Need | How |
 |---|---|---|

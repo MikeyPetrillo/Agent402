@@ -120,6 +120,27 @@ const withDeadline = (promise, ms) => {
   return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(`no answer within ${ms} ms`), { deadline: true })), ms); })]).finally(() => clearTimeout(timer));
 };
 
+// Where a page that stopped answering is: each measured page keeps a debugger
+// session, opened before it can hang, and a pause reaches a script that never
+// returns. No pause within the wait means the thread is held outside script
+// (style, layout, paint) or its process is gone.
+const watchPage = async (page) => {
+  const cdp = await page.context().newCDPSession(page);
+  let crashed = false;
+  page.on("crash", () => { crashed = true; });
+  await cdp.send("Debugger.enable");
+  page.heldAt = async (ms = 5000) => {
+    if (crashed) return "its process crashed";
+    const paused = new Promise((res) => cdp.once("Debugger.paused", res));
+    cdp.send("Debugger.pause").catch(() => {});
+    try {
+      const { callFrames } = await withDeadline(paused, ms);
+      return `in script: ${callFrames.slice(0, 6).map((f) => `${f.functionName || "(anonymous)"} ${(f.url || "the audit").replace(/^https?:\/\/[^/]+/, "")}:${f.location.lineNumber + 1}:${(f.location.columnNumber || 0) + 1}`).join(" < ")}`;
+    } catch { return crashed ? "its process crashed" : "held outside script"; }
+  };
+  return page;
+};
+
 // Generated families: one template, many pages. Anything else is hand-written ("pages").
 const FAMILIES = [
   ["tool-categories", /^\/tools\/category\/[^/]+$/],
@@ -945,6 +966,18 @@ try {
         if (!pass) failures++;
       }
     }
+    // Self-test, a page that stops answering is failed with the place it is in.
+    {
+      const page = await watchPage(await browser.newPage());
+      await page.setContent("<!doctype html><p>x</p>");
+      page.evaluate(() => { const spinHere = () => { for (;;) { /* never returns */ } }; spinHere(); }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 200));
+      const at = await page.heldAt();
+      const pass = /^in script: spinHere /.test(at);
+      console.log(`${pass ? "ok" : "FAIL"} - self-test held page: the script it is in is named (${at.slice(0, 80)})`);
+      if (!pass) failures++;
+      await withDeadline(page.close(), 10_000).catch(() => {});
+    }
     // Self-test, the card-row rules (read at 1000 px and up): each bad row is
     // flagged under its own rule and its good twin is not.
     {
@@ -1008,7 +1041,7 @@ try {
         console.log(`${drawn === SCHEME ? "ok" : "FAIL"} - pages draw in the ${SCHEME} scheme asked for @${width} (home reads ${drawn})`);
         if (drawn !== SCHEME) failures++;
       }
-      const pool = await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, () => ctx.newPage()));
+      const pool = await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, async () => watchPage(await ctx.newPage())));
       const free = pool.slice();
       const lines = await mapLimit(jobs, pool.length, async ({ path, base, name }) => {
         let page = free.pop();
@@ -1025,12 +1058,12 @@ try {
             found = await withDeadline((async () => { if (!(await settle(page))) return null; return page.evaluate(audit, { exclude: EXCLUDE, width, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK, narrowOk: NARROW_OK }); })(), PAGE_DEADLINE_MS);
           } catch (e) {
             if (!e.deadline) throw e;
-            const phase = await withDeadline(page.evaluate(() => `${window.__wrapPhase || "not started"}; fonts ${document.fonts.status}; pending ${[...document.fonts].filter((f) => f.status === "loading").map((f) => `${f.family} ${f.weight}`).join(", ") || "none"}`), 5000).catch(() => "the page did not answer");
+            const phase = await withDeadline(page.evaluate(() => `${window.__wrapPhase || "not started"}; fonts ${document.fonts.status}; pending ${[...document.fonts].filter((f) => f.status === "loading").map((f) => `${f.family} ${f.weight}`).join(", ") || "none"}`), 5000).catch(async () => `the page did not answer; ${await page.heldAt()}`);
             const msg = `FAIL - ${key} did not settle and audit within ${PAGE_DEADLINE_MS} ms (stopped in: ${phase})`;
             console.log(msg);
             log.push(msg); failures++;
             try { await page.close(); } catch {}
-            page = await ctx.newPage();
+            page = await watchPage(await ctx.newPage());
             return log;
           }
           if (found === null) {

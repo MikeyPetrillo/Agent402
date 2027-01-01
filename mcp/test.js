@@ -1949,7 +1949,7 @@ globalThis.fetch = async (input, init) => {
           const before = seen.signed;
           const r = await pay(c, "big");
           if (!r.isError || seen.signed !== before || !/AGENT402_MAX_PER_CALL \$5/.test(text(r))) fail(`AGENT402_MAX_PER_CALL=${JSON.stringify(v)} keeps the $5 ceiling: ${text(r).slice(0, 300)}`);
-          const warnings = err.split("\n").filter((l) => /AGENT402_MAX_PER_CALL=.* is not a USD amount, 0 or "off"; keeping the default \(\$5 per call\)/.test(l));
+          const warnings = err.split("\n").filter((l) => /AGENT402_MAX_PER_CALL is not a USD amount, 0 or "off"; keeping the default \(\$5 per call\)/.test(l));
           if (warnings.length !== 1) fail(`AGENT402_MAX_PER_CALL=${JSON.stringify(v)} is named once on stderr: ${err.slice(0, 400)}`);
         } finally { await c.close().catch(() => {}); }
       }

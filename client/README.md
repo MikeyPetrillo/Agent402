@@ -847,9 +847,9 @@ payment options it throws **before** any payment is signed. Since 0.8.19 a
 name resolves through the known-asset table (`NETWORK_NAMES`) to every id the
 chain is spelled with on the wire, and an id to the ids of its chain, so
 `["algorand"]`, or either spelling of Algorand mainnet, matches a seller that
-uses the other. The error lists up to 12 of the networks the seller offers; a
-name that is not a network reads "an unrecognized network", never the seller's
-own words.
+uses the other. The error lists up to 12 of the networks the seller offers. A
+network is printed only when it is one this package knows or an EVM chain number
+(`eip155:` and digits); any other reads "an unrecognized network".
 
 
 ## Only pay who you meant to (`withPayeeAllowlist`)
@@ -865,9 +865,9 @@ withPayeeAllowlist(client, ["0xYourSellerPayTo", "0xAnother"]);   // 0x addresse
 const payFetch = wrapFetchWithPayment(fetch, client);
 ```
 
-The error lists up to 12 of the addresses the seller asked to be paid at (EVM,
-Solana, Stellar or Algorand); any other text there reads "an unrecognized
-address".
+The error lists up to 12 of the addresses the seller asked to be paid at. One is
+printed only when it decodes as an EVM, Solana, Stellar or Algorand address; any
+other text reads "an unrecognized address".
 
 Pairs with `maxPerCallUsd` / `dailyLimitUsd` (how much) and
 `withNetworkPreference` (which chain).

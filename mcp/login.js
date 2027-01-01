@@ -191,7 +191,7 @@ export async function runLogin({ argv = [], input = process.stdin, output = proc
   let chosen = null;
   if (f.balance) {
     chosen = funded.find((b) => b.keyId === f.balance) || null;
-    if (!chosen) { say(`No open balance with credits has the id given on this email. Balances: ${funded.map((b) => `${b.keyId} (${usd(b.balanceUsd)})`).join(", ")}. Nothing was stored.`); await signOut(); return 1; }
+    if (!chosen) { say(`No open balance with credits on this email has the id given. Balances: ${funded.map((b) => `${b.keyId} (${usd(b.balanceUsd)})`).join(", ")}. Nothing was stored.`); await signOut(); return 1; }
   } else if (funded.length === 1) chosen = funded[0];
   else {
     say("");

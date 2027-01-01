@@ -8,6 +8,7 @@
 // can quote a keyed URL) leaves this module.
 import { KNOWN_ASSETS, NETWORK_NAMES, knownAsset, acceptUsd, acceptAmount, acceptValidityTooLong } from "./known-assets.js";
 import { acceptSignable, exactBeforeUpto } from "./x402-schemes.js";
+import { shownNetwork } from "./seller-words.js";
 
 export const BASE_CAIP2 = "eip155:8453";
 export const SOLANA_CAIP2 = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
@@ -151,7 +152,7 @@ export function cheapestFirst(options, prefs = []) {
 /** A network's name for a person ("Base", "BNB Chain"), or its id when the table has none. */
 export function networkName(caip) {
   const name = Object.keys(NETWORK_NAMES).find((n) => NETWORK_NAMES[n].includes(caip));
-  if (!name) return String(caip);
+  if (!name) return shownNetwork(caip);
   if (name === "bnb") return "BNB Chain";
   if (name === "robinhood") return "Robinhood Chain";
   return name.split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
@@ -177,7 +178,7 @@ export function shortText(rows) {
 }
 
 /** The option a balance read showed as covered, for a result's fields. */
-export const coveredOption = (o) => ({ network: o.caip, asset: knownAsset(o.caip, o.asset)?.symbol || String(o.asset), priceUsd: o.usd });
+export const coveredOption = (o) => ({ network: o.caip, asset: knownAsset(o.caip, o.asset)?.symbol || "a token it names", priceUsd: o.usd });
 /** What is said of it when the cheaper option taken is refused for funds. */
 export function coveredText(o) {
   const c = coveredOption(o);

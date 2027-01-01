@@ -64,7 +64,7 @@ const seller = createServer((req, res) => {
   if (pay) {
     signedFor.push(JSON.parse(Buffer.from(pay, "base64").toString("utf8")).accepted);
     if (refuseFunds) { res.writeHead(402, { "content-type": "application/json" }); return res.end('{"error":"insufficient_funds"}'); }
-    res.writeHead(200, { "content-type": "application/json", "payment-response": b64({ success: true, transaction: "0xabc", network: BASE }) });
+    res.writeHead(200, { "content-type": "application/json", "payment-response": b64({ success: true, transaction: "0x" + "ab".repeat(32), network: BASE }) });
     return res.end('{"ok":true}');
   }
   res.writeHead(402, { "content-type": "application/json", ...(tempoOffers.has(path) ? { "www-authenticate": tempoOffers.get(path) } : {}), "payment-required": b64({ x402Version: 2, resource: { url: `http://x${path}`, description: "", mimeType: "application/json" }, accepts: offers.get(path) || [] }) });

@@ -114,10 +114,10 @@ try {
         const p = await get();
         if (name === "/sell") await p.evaluate(() => document.querySelectorAll("details").forEach((d) => { d.open = true; }));
         const t = await p.evaluate(tablesOf), side = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-        ok(t.length > 0 && t.every((x) => x.crossed === 0 && x.wide <= 0 && x.rules <= x.rows * 2) && side <= 0, `${name} at ${width}: every table stacks with a rule between rows only, none through its text, and nothing scrolls sideways (${t.length} tables, ${t.reduce((n, x) => n + x.crossed, 0)} lines crossed, ${Math.max(...t.map((x) => x.wide))}px over)`);
+        ok(t.length > 0 && t.every((x) => x.crossed === 0 && x.wide <= 0 && x.rules <= x.rows * 2) && side <= 0, `${name} at ${width}: every table stacks with a rule between rows only, none through its text, and nothing scrolls sideways (${t.length} tables, ${t.reduce((n, x) => n + x.crossed, 0)} lines crossed, ${t.reduce((n, x) => x.wide > n ? x.wide : n, -Infinity)}px over)`);
         if (name.startsWith("/guides") || name.startsWith("a seller")) ok(t.some((x) => /[a-z]/i.test(x.label) && x.label !== "none"), `${name} at ${width}: a stacked value carries its column's label`);
         if (name.startsWith("a seller")) {
-          const f = await p.evaluate(() => { const e = document.querySelector(".ml-foot-legal"), r = document.createRange(); r.selectNodeContents(e); return { text: e.textContent, right: Math.max(...[...r.getClientRects()].map((x) => x.right)) }; });
+          const f = await p.evaluate(() => { const e = document.querySelector(".ml-foot-legal"), r = document.createRange(); r.selectNodeContents(e); return { text: e.textContent, right: [...r.getClientRects()].reduce((n, x) => x.right > n ? x.right : n, 0) }; });
           ok(/is not the hosted service at/.test(f.text) && f.right <= width, `a self-hosted copy's footer line wraps inside the page at ${width} (ends at ${Math.round(f.right)})`);
         }
         await p.close();

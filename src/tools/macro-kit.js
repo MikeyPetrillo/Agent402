@@ -976,9 +976,12 @@ MACRO_TOOLS.push(
     route: "GET /api/us-macro-series", name: "US economic time series by series ID", slug: "us-macro-series", category: "data", attribution: "us-agencies", price: "$0.001",
     upstreamHosts: ["api.bls.gov", "markets.newyorkfed.org", "api.fiscaldata.treasury.gov", "home.treasury.gov", "www.federalreserve.gov", "apps.bea.gov"],
     description:
-      `US economic series by series ID, from the agency that publishes each; accepts the common series IDs: GDP and PCE (GDPC1, PCEPI), jobs and prices (UNRATE, CPIAUCSL), Treasury yields (DGS10, T10YIE), money (M2SL), FX (DEXUSEU), rates (FEDFUNDS). Units and frequencies; rows oldest first (order=desc for newest); other IDs answer 404 listing those served. ${US_AGENCIES_ATTRIBUTION}`,
+      `US economic series by series ID from each publisher; common IDs: GDP and PCE (GDPC1, PCEPI), jobs and prices (UNRATE, CPIAUCSL), Treasury yields (DGS10, T10YIE), money (M2SL), FX (DEXUSEU), rates (FEDFUNDS). Units and frequencies; rows oldest first (order=desc for newest); other IDs answer 404 listing those served. ${US_AGENCIES_ATTRIBUTION}`,
     tags: ["series", "time-series", "gdp", "cpi", "inflation", "unemployment", "fed-funds", "sofr", "treasury-yields", "money-supply", "bls", "bea", "macro", "economic-data", "treasury"],
     discovery: {
+      // The 402 listing has no room for a seventh input beside the full
+      // description, which names it (order=desc); every other surface lists it.
+      listingOmitsInputs: ["order"],
       input: { seriesId: "GDPC1", startDate: "2024-01-01", endDate: "2024-12-31" },
       inputSchema: {
         properties: {

@@ -19,7 +19,7 @@
 // is asked to pay.
 import { randomBytes } from "node:crypto";
 import { parseAgentList, parseChargeList, presetAgents, DEFAULT_PRESET, resolveAgentLists, makeBotMatcher, parseFreePaths } from "./bots.js";
-import { KNOWN_ENV, allowUnknownEnv, looksLikeOurs, nearestName, argumentProblem, readPayTo, shownValue } from "./settings.js";
+import { KNOWN_ENV, allowUnknownEnv, looksLikeOurs, nearestName, argumentProblem, readPayTo, readsAsKey } from "./settings.js";
 
 // The preset `init` writes for a new site when none is given, and the one
 // every build uses when none is set: training crawlers and AI search indexers
@@ -89,14 +89,14 @@ export function buildInitConfig(opts = {}, { secret = randomBytes(32).toString("
   const upstream = opts.upstream ? trimTrailingSlashes(String(opts.upstream).trim()) : "";
   if (upstream) {
     let u;
-    try { u = new URL(upstream); } catch { throw fail(`--upstream is not a URL: ${shownValue(upstream)}`); }
+    try { u = new URL(upstream); } catch { throw fail(`--upstream is not a URL. Write it in full, for example https://your-site.example`); }
     if (u.protocol !== "https:" && u.protocol !== "http:") throw fail("--upstream must be an http or https URL");
     entries.push(["TOLLBOOTH_UPSTREAM", upstream]);
   }
   if (opts["public-url"]) {
     const pub = trimTrailingSlashes(String(opts["public-url"]).trim());
     let u;
-    try { u = new URL(pub); } catch { throw fail(`--public-url is not a URL: ${shownValue(pub)}`); }
+    try { u = new URL(pub); } catch { throw fail(`--public-url is not a URL. Write it in full, for example https://gate.example`); }
     if (u.protocol !== "https:" && u.protocol !== "http:") throw fail("--public-url must be an http or https URL");
     entries.push(["TOLLBOOTH_RESOURCE_BASE", pub]);
   }
@@ -135,11 +135,11 @@ export function buildInitConfig(opts = {}, { secret = randomBytes(32).toString("
   // The counts and the record of payments outlive a restart, unless told not to.
   if (String(opts["stats-file"] ?? "").trim().toLowerCase() !== "off") {
     const f = String(opts["stats-file"] ?? DEFAULT_STATS_FILE).trim();
-    if (!f || /[\u0000-\u001f]/.test(f)) throw fail("--stats-file takes a file path, e.g. /var/lib/tollbooth/stats.json, or off");
+    if (!f || /[\u0000-\u001f]/.test(f) || readsAsKey(f)) throw fail("--stats-file takes a file path, e.g. /var/lib/tollbooth/stats.json, or off");
     entries.push(["TOLLBOOTH_STATS_FILE", f]);
   }
   const price = String(opts.price || "$0.001").trim();
-  if (!/^\$?(0|[1-9]\d*)(\.\d{1,6})?$/.test(price) || Number(price.replace("$", "")) <= 0) throw fail(`--price is a dollar amount above zero, e.g. $0.001 (got ${shownValue(price)})`);
+  if (!/^\$?(0|[1-9]\d*)(\.\d{1,6})?$/.test(price) || Number(price.replace("$", "")) <= 0) throw fail(`--price is a dollar amount above zero, e.g. $0.001`);
   const priceText = price.startsWith("$") ? price : `$${price}`;
   entries.push(["TOLLBOOTH_PRICE", priceText]);
   if (opts.port !== undefined) {
@@ -156,12 +156,12 @@ export function buildInitConfig(opts = {}, { secret = randomBytes(32).toString("
     if (!networkId(rawNet)) throw fail(`--network is one of ${Object.keys(NETWORKS).join(", ")} or eip155:<chainId>`);
     const facilitator = opts.facilitator ? String(opts.facilitator).trim() : (rawNet === "base-sepolia" ? TESTNET_FACILITATOR : "");
     if (!facilitator) throw fail("--payto needs --facilitator: a facilitator that settles payments on your network (base-sepolia defaults to the x402.org test facilitator). Without one the gate can only advertise a price nobody can pay.");
-    try { const f = new URL(facilitator); if (f.protocol !== "https:" && f.protocol !== "http:") throw new Error(); } catch { throw fail(`--facilitator is not an http or https URL: ${shownValue(facilitator)}`); }
+    try { const f = new URL(facilitator); if (f.protocol !== "https:" && f.protocol !== "http:") throw new Error(); } catch { throw fail(`--facilitator is not an http or https URL`); }
     entries.push(["TOLLBOOTH_PAYTO", payTo], ["TOLLBOOTH_NETWORK", rawNet], ["TOLLBOOTH_FACILITATOR_URL", facilitator]);
     if (opts.list) {
       listPaths = String(opts.list).split(",").map((s) => s.trim()).filter(Boolean);
       for (const p of listPaths) {
-        if (!/^\/[A-Za-z0-9._~\-/%]*$/.test(p) || p === "/" || p.startsWith(DISCOVERY_PATH)) throw fail(`--list takes paths on your site other than "/", e.g. /articles,/docs (got ${shownValue(p)})`);
+        if (!/^\/[A-Za-z0-9._~\-/%]*$/.test(p) || p === "/" || p.startsWith(DISCOVERY_PATH)) throw fail(`--list takes paths on your site other than "/", e.g. /articles,/docs`);
       }
       entries.push(["TOLLBOOTH_LIST_PATHS", listPaths.join(",")]);
     }

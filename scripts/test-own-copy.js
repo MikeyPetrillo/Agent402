@@ -15,6 +15,7 @@ import { createServer } from "node:net";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { oursMs } from "./lib/ours-clock.js";
 import { ownSamples } from "../src/own-samples.js";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
@@ -47,7 +48,7 @@ const OWN = {
   ok(tried > 50_000 && apart.length === 0, `${tried} openings read as before (${apart.slice(0, 5).join(" ")})`);
   for (const [name, run] of [["line breaks", "\n"], ["spaced line breaks", " \n"], ["Windows line breaks", "\r\n"]]) {
     const text = `${run.repeat(Math.floor(690 / run.length))}x Agent402 is `.repeat(40);
-    const t0 = performance.now(); ownNames(text, env); const ms = performance.now() - t0;
+    const t0 = oursMs(); ownNames(text, env); const ms = oursMs() - t0;
     ok(ms < 1000, `a long run of ${name} is read once (${ms.toFixed(0)} ms for 40)`);
   }
 }

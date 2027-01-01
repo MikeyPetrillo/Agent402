@@ -26,7 +26,7 @@ import { makeBotMatcher, makeBotFinder, makeKnownFreeFinder, AI_BOTS, isHealthPa
 import { memorySink, withUncounted, AGENT_PART } from "./sinks.js";
 import { createPaymentLog, amountText, dollarsOf, PAYMENT_LOG_DEFAULT } from "./payments.js";
 import { createAgentTally, agentField, agentLabel, NO_USER_AGENT, agentTopN, isNonBrowserAgent, limitAgents, loadAgents, publicStats } from "./agents.js";
-import { NODE_OPTIONS, KNOWN_ENV, unknownOptions, unknownEnv, describeUnknown, isNearMiss, shownArgument, argumentProblem, allowUnknownEnv, readBool, settingsHelp, valueProblems, isBlank, withoutBlanks, readObserve, readHealthPaths, blankNote, readPrice, readPayTo, readMode, readPowBits, readTimeLimit, readHttpUrl, readTrustProxy, readPaymentLog, readAgentTopN, readPerBit, readReplayStore, readChainIds, priceNote, observeUnclear } from "./settings.js";
+import { NODE_OPTIONS, KNOWN_ENV, unknownOptions, unknownEnv, describeUnknown, isNearMiss, shownArgument, argumentProblem, allowUnknownEnv, readBool, settingsHelp, valueProblems, isBlank, withoutBlanks, readObserve, readHealthPaths, blankNote, readPrice, readPayTo, readFilePath, readMode, readPowBits, readTimeLimit, readHttpUrl, readTrustProxy, readPaymentLog, readAgentTopN, readPerBit, readReplayStore, readChainIds, priceNote, observeUnclear } from "./settings.js";
 import { createOutcomes, withTimeLimit, readsAsNoAnswer, readsAsAlreadyUsed, readRefusal, VERIFY_TIMEOUT_DEFAULT_MS, SETTLE_TIMEOUT_DEFAULT_MS } from "./payment-outcomes.js";
 import { paymentOfHeaders, notTakenUp, plainRefusal, rememberUntil, signedBytesId, hashText } from "./payment-id.js";
 import { createPaymentAlert } from "./alerts.js";
@@ -617,7 +617,7 @@ export function createTollbooth(given = {}) {
   // through alongside and is the source of truth for `.snapshot()`.
   // With statsFile the counts held in that file are read first, so they go
   // on from where the last process stopped (file-stats.js).
-  const statsStore = statsFile ? createStatsFile(String(statsFile)) : null;
+  const statsStore = statsFile ? createStatsFile(readFilePath(statsFile, "statsFile (TOLLBOOTH_STATS_FILE)")) : null;
   const saved = statsStore ? statsStore.load() : null;
   const mem = memorySink(saved?.counters);
   const sink = statsSink || mem;
@@ -1009,6 +1009,8 @@ export function createTollbooth(given = {}) {
     };
     // Content already paid for, still owed: serve it with the receipt the
     // settlement gave. An answer that fails leaves it owed.
+    // What an MPP client reads, made from what the settlement said.
+    const mppReceipt = (receipt, paidBy) => { const made = paidBy === "mpp" && receipt?.["PAYMENT-RESPONSE"] ? receiptFromPaymentResponse(String(receipt["PAYMENT-RESPONSE"])) : null; return made ? { "Payment-Receipt": made } : {}; };
     const serveOwed = async (entry, key, paidBy) => {
       entry.serve(); // taken up at once: a copy that comes now waits
       if (!(await firstToSettle(entry, key))) { entry.end("used"); writeDown(); return send402(turnedDown(ALREADY_USED_NOTE, "earlier"), {}, "paymentReused"); }
@@ -1018,7 +1020,7 @@ export function createTollbooth(given = {}) {
       part("paidServed");
       deliver(entry, key, Boolean(entry.proof));
       res.setHeader("X-Tollbooth-Paid", paidBy);
-      for (const [k, v] of Object.entries(receipt)) res.setHeader(k, v);
+      for (const [k, v] of Object.entries({ ...mppReceipt(receipt, paidBy), ...receipt })) res.setHeader(k, v);
       return next();
     };
     // The payment service says it was used before, and this gate never sent it.
@@ -1252,6 +1254,8 @@ export function createTollbooth(given = {}) {
           b = { ok: true, receipt: { method: "tempo", reference: landed.txId } };
         }
       }
+      // An earlier broadcast of this payment landed while this one waited.
+      if (!b.ok && entry.receipt?.["Payment-Receipt"]) b = { ok: true, receipt: { method: "tempo", reference: tempoReference(entry.receipt["Payment-Receipt"]) } };
       // A refusal that was given before the broadcast is one. Any other may
       // follow a transaction that landed (measured, see above).
       const said = b.ok ? "" : first.timedOut ? "none" : readRefusal(b.error);
@@ -1342,7 +1346,9 @@ export function createTollbooth(given = {}) {
         } catch { /* marks are additive - never break the response */ }
         return origWriteHead.apply(this, args);
       };
+      let gateAnswers = false; // the gate writes this answer itself: it is no verdict
       const readVerdict = (status) => {
+        if (gateAnswers) return;
         const header = res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE");
         const said = decodeJsonHeader(header);
         if (status < 400 && said?.success === true) payment.settled(said);
@@ -1451,6 +1457,7 @@ export function createTollbooth(given = {}) {
         Object.assign(res, raw);
         dropNewHeaders();
         res.statusMessage = undefined;
+        gateAnswers = true;
         answer();
         closed = true;
         for (const [k, v] of Object.entries(res.getHeaders?.() || {})) late.set(k, v);
@@ -1621,7 +1628,7 @@ export function createTollbooth(given = {}) {
           payment?.settled(decodeJsonHeader(held.receipt?.["PAYMENT-RESPONSE"]));
           payment = null; // read already: nothing is counted twice as it is sent
           for (const [k, v] of Object.entries(page.headers)) if (v !== undefined) res.setHeader(k, v);
-          for (const [k, v] of Object.entries(held.receipt || {})) res.setHeader(k, v);
+          for (const [k, v] of Object.entries({ ...mppReceipt(held.receipt, paidBy), ...held.receipt })) res.setHeader(k, v);
           res.setHeader("Cache-Control", /private|no-store/i.test(String(page.headers["cache-control"] || "")) ? page.headers["cache-control"] : "private");
           res.setHeader("X-Tollbooth-Paid", paidBy);
           res.statusCode = page.status;
@@ -1656,6 +1663,9 @@ export function createTollbooth(given = {}) {
       let running = null, lateTurn = 0, doubtBefore = false;
       const settleTooSlow = () => {
         if (closed || settleAnswered || res.headersSent) return;
+        // An earlier settlement of this payment landed while this one waited:
+        // it is paid for, and the page is made.
+        if (own().receipt) { own().payment = payment; return void sendMade(own()); }
         running = own();
         doubtBefore = running.doubt;
         running.pend();
@@ -1848,18 +1858,24 @@ export function createTollbooth(given = {}) {
           // It may settle, so the payment is written down first.
           if (who && !verifyX402.seesNoSettlement) await aboutToSettle(entry, key);
           const { turn } = entry;
+          // An earlier check of this payment settled it while this one waited.
+          // Read from this entry, never from the payment's row: a row outlives
+          // the record that the payment was used.
+          const landed = () => entry.landed === true && entry.state !== "used";
           let served = false;
           const ac = new AbortController();
           const work = Promise.resolve().then(() => verifyX402(req, { price, network, asset, payTo, resource, signal: ac.signal }));
           try {
             const r = await withTimeLimit(work, verifyLimit);
             ac.abort(); // resolved, or out of time: cancel anything still in flight
+            if (!r.value && landed()) return serveOwed(entry, key, "x402");
             if (r.timedOut) {
               entry.pend();
               work.then((ok) => {
                 if (ok) payment.settled(null);
                 if (ok && !outcomes.take(entry)) entry.end("used"); // its page went to a copy with another signature
                 else if (ok && (entry.state === "unknown" || entry.state === "pending")) entry.end("settled");
+                else if (ok && entry.state === "checking") entry.landed = true;
                 else if (!ok && entry.turn === turn) entry.end("unknown");
                 writeDown();
               }, () => { if (entry.turn === turn) entry.end("unknown"); });
@@ -1886,6 +1902,7 @@ export function createTollbooth(given = {}) {
             if (res.headersSent) return undefined;
             // What it threw is read like a payment service's own reason.
             const said = readRefusal(e?.message);
+            if (landed()) return serveOwed(entry, key, "x402");
             // Sent before, and that answer was lost: it is what used it.
             if (entry.lost && said === "used") return serveOwed(entry, key, "x402");
             if (who && said !== "refused" && said !== "used") entry.lost = true;
@@ -1965,7 +1982,7 @@ export function createTollbooth(given = {}) {
   tollbooth.markPayment = (id, outcome) => {
     if (!["settled", "not taken", "unknown"].includes(outcome)) throw new TypeError('markPayment: the outcome is "settled" or "not taken", or "unknown" to take a mark back');
     const row = payments.find(String(id || "").trim().toLowerCase());
-    if (!row) throw new Error(`no payment in the record has the id ${String(id).slice(0, 40)}`);
+    if (!row) throw new Error(`no payment in the record has that id`);
     const undo = outcome === "unknown";
     if (undo && !row.marked) throw new Error(`payment ${row.id} is ${row.outcome}, and not by a mark of yours: there is nothing to take back`);
     if (!undo && row.outcome !== "unknown") throw new Error(`payment ${row.id} is already ${row.outcome}: only one whose outcome is unknown can be marked${row.marked ? ". To take your mark back: payments mark <id> undo" : ""}`);
@@ -2098,13 +2115,13 @@ export async function buildCliX402Middleware(env = process.env, { cwd = process.
   }
   const asset = (env.TOLLBOOTH_ASSET || "USDC").toUpperCase();
   if (asset !== "USDC") {
-    console.error(`✖ TOLLBOOTH_FACILITATOR_URL is set but TOLLBOOTH_ASSET=${asset}: the CLI's built-in settlement registers @x402/evm's exact USDC scheme only. For ${asset} use the library API - createTollbooth({ x402: paymentMiddleware(...) }) with the scheme your facilitator settles - or set TOLLBOOTH_ASSET=USDC. Refusing to start rather than advertise a quote it cannot settle.`);
+    console.error(`✖ TOLLBOOTH_FACILITATOR_URL is set but TOLLBOOTH_ASSET is not USDC: the CLI's built-in settlement registers @x402/evm's exact USDC scheme only. For another token use the library API - createTollbooth({ x402: paymentMiddleware(...) }) with the scheme your facilitator settles - or set TOLLBOOTH_ASSET=USDC. Refusing to start rather than advertise a quote it cannot settle.`);
     process.exit(1);
   }
   const rawNet = String(env.TOLLBOOTH_NETWORK || "base").trim().toLowerCase();
   const network = /^eip155:\d+$/.test(rawNet) ? rawNet : CLI_NETWORKS[rawNet];
   if (!network) {
-    console.error(`✖ TOLLBOOTH_NETWORK=${rawNet} is not a chain the CLI can settle USDC on. Known: ${Object.keys(CLI_NETWORKS).join(", ")}, or a raw eip155:<chainId>. Refusing to start.`);
+    console.error(`✖ TOLLBOOTH_NETWORK is not a chain the CLI can settle USDC on. Known: ${Object.keys(CLI_NETWORKS).join(", ")}, or a raw eip155:<chainId>. Refusing to start.`);
     process.exit(1);
   }
   let x402Express, HTTPFacilitatorClient, x402ResourceServer, ExactEvmScheme;
@@ -2292,14 +2309,14 @@ async function startCli() {
     if (!open) {
       // The operator asked for a shared store; starting without one would leave
       // the replay hole open while the config says it is closed. Fail closed.
-      console.error(`✖ TOLLBOOTH_REPLAY_SQLITE=${replayPath} was set but no SQLite driver could be loaded. Run Node 22.5+ (built-in node:sqlite) or install better-sqlite3. Refusing to start.`);
+      console.error(`✖ TOLLBOOTH_REPLAY_SQLITE was set but no SQLite driver could be loaded. Run Node 22.5+ (built-in node:sqlite) or install better-sqlite3. Refusing to start.`);
       process.exit(1);
     }
     let db;
     try { db = open(replayPath); } catch (e) {
       const code = e?.code || e?.errcode || "";
-      const why = String(e?.message || e).split("\n")[0].slice(0, 200);
-      console.error(`✖ TOLLBOOTH_REPLAY_SQLITE=${replayPath} could not be opened (${why}${code && !why.includes(String(code)) ? `, ${code}` : ""}). Check that the folder exists and that this process can read and write it and the file. Refusing to start.`);
+      const why = String(e?.message || e).split("\n")[0].replaceAll(replayPath, "the file").slice(0, 200);
+      console.error(`✖ TOLLBOOTH_REPLAY_SQLITE could not be opened (${why}${code && !why.includes(String(code)) ? `, ${code}` : ""}). Check that the folder exists and that this process can read and write it and the file. Refusing to start.`);
       process.exit(1);
     }
     try {
@@ -2317,7 +2334,7 @@ async function startCli() {
       // file (for example an orphaned -wal/-shm left beside a deleted database),
       // which no number of attempts clears. Refuse to start rather than serve
       // with per-process-only replay protection while the config claims otherwise.
-      console.error(`✖ TOLLBOOTH_REPLAY_SQLITE=${replayPath} could not be initialised: ${e.message}. If a stale ${replayPath}-wal / -shm pair is present without its database, remove them. Refusing to start.`);
+      console.error(`✖ TOLLBOOTH_REPLAY_SQLITE could not be initialized: ${String(e.message).replaceAll(replayPath, "the file")}. If a stale -wal / -shm pair of that file is present without its database, remove them. Refusing to start.`);
       process.exit(1);
     }
     console.log(`shared proof-of-work replay store: sqlite ${replayPath}`);
@@ -2348,7 +2365,7 @@ async function startCli() {
       errorPage = readFileSync(file, "utf8");
       if (!errorPage.trim() || errorPage.length > 2_000_000) throw new Error(errorPage.trim() ? "it is larger than 2 MB" : "it is empty");
     } catch (e) {
-      console.error(`✖ TOLLBOOTH_ERROR_PAGE=${file} could not be used (${e?.code || e?.message || e}). Refusing to start.`);
+      console.error(`✖ TOLLBOOTH_ERROR_PAGE could not be used (${e?.code || e?.message || e}). Refusing to start.`);
       process.exit(1);
     }
   }
@@ -2359,7 +2376,7 @@ async function startCli() {
   const trusted = readTrustProxy(process.env.TOLLBOOTH_TRUST_PROXY, "TOLLBOOTH_TRUST_PROXY");
   if (trusted.length) app.set("trust proxy", trusted);
   if (upstream && leadsHere(upstream, port)) {
-    console.error(`✖ TOLLBOOTH_UPSTREAM (${upstream}) is this gate's own address (PORT ${port}), so every request would go round in a circle. Point it at your site, on its own port. Refusing to start.`);
+    console.error(`✖ TOLLBOOTH_UPSTREAM is this gate's own address (PORT ${port}), so every request would go round in a circle. Point it at your site, on its own port. Refusing to start.`);
     process.exit(1);
   }
   const x402mw = await buildCliX402Middleware();
@@ -2756,7 +2773,7 @@ async function answerCliFlags(argv = process.argv.slice(2)) {
         process.exitCode = 1;
         return true;
       }
-      process.stderr.write(`✖ the config file ${configPath} could not be read (${String(e?.code || e?.message || e)}). Refusing to start.\n`); process.exitCode = 1; return true;
+      process.stderr.write(`✖ the config file named by ${at >= 0 ? "--config" : "TOLLBOOTH_CONFIG"} could not be read${/^E[A-Z]+$/.test(e?.code) ? ` (${e.code})` : ""}. Refusing to start.\n`); process.exitCode = 1; return true;
     }
   }
   if (argv.some((a) => a === "--version" || a === "-v")) {

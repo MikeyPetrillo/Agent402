@@ -396,6 +396,13 @@ ok(route("current gold price")[0]?.slug !== "crypto-price" && route("jpy volatil
     }
     ok(bad === 0 && lost === 0 && moved > 100 && mixed > 300, `no outside row ever ends below a row of ours that scored lower than it (${bad} of 400 mixes; ${lost} lost a place; ${moved} moved our rows, ${mixed} held outside rows)`);
   }
+  {
+    // The judge's extra pass over this host's rows cannot see the outside rows,
+    // so it is never given the lead: else a tool that matched no word could be
+    // offered beside outside rows that did match.
+    const { serverSource } = await import("./lib/server-source.js");
+    ok(/const localRoute = \(await computeRoute\(q, 50, "local", net, null, meter\)\)\.results/.test(serverSource()), "the judge's own-rows pass is given no search lead");
+  }
   const hit = { results: [{ slug: "fx-rate", score: 9 }, { slug: "b", score: 4 }] };
   ok(searchLeadOf(hit)?.near.join() === "fx-rate,b" && searchLeadOf({ ...hit, rarestTermCovered: false }) === null && searchLeadOf({ ...hit, plan: { steps: [{ match: "strong" }] } }) === null && searchLeadOf({ results: [] }) === null && searchLeadOf(null) === null, "a miss, a task of several steps and an empty answer name no lead");
   const tied = (n) => ({ results: ["a", "b", "c", "d", "e"].map((slug, i) => ({ slug, score: i < n ? 17 : 9 })) });

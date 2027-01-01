@@ -68,7 +68,7 @@ const KEY_FOR = Object.freeze({ eip155: "AGENT_KEY", solana: "SOLANA_AGENT_KEY" 
  *  wallets, or null when one can be signed. The answer names the schemes
  *  offered, the ones this package signs, whether a newer agent402-mcp may
  *  sign an offered scheme, and the key that would sign one it knows. A
- *  seller's own network and scheme names are printed only in the shape of one
+ *  seller's own network and scheme names are printed only when they are known
  *  (./seller-words.js), in the text and in the fields. */
 export function unpayableSchemes(accepts, wallets, { version = "" } = {}) {
   const list = Array.isArray(accepts) ? accepts.filter((a) => a && typeof a === "object") : [];
@@ -85,7 +85,7 @@ export function unpayableSchemes(accepts, wallets, { version = "" } = {}) {
     `This route's 402 offers ${offered.join(", ") || "no payment option"}; this agent402-mcp${v} signs ${signsText}, so none of its options can be signed here and nothing was signed.`,
   ];
   // A network family no key of this package signs (Stellar, Algorand, any other), whatever the scheme.
-  const unsignedFamilies = [...new Set(list.filter((a) => a.network).map((a) => { const n = shownNetwork(a.network); return n === UNRECOGNIZED_NETWORK ? n : familyOf(n); }).filter((f) => !Object.keys(KEY_FOR).includes(f)))].slice(0, 6);
+  const unsignedFamilies = [...new Set(list.filter((a) => a.network).map((a) => { const f = familyOf(a.network); return Object.hasOwn(NETWORK_LABELS, f) || shownNetwork(a.network) !== UNRECOGNIZED_NETWORK ? f : UNRECOGNIZED_NETWORK; }).filter((f) => !Object.keys(KEY_FOR).includes(f)))].slice(0, 6);
   if (unsignedFamilies.length) parts.push(`agent402-mcp${v} does not sign payments on ${unsignedFamilies.map(familyLabel).join(" or ")}.`);
   const named = unknown.filter((s) => s !== UNRECOGNIZED_SCHEME);
   const unsigned = [named.length ? `the ${named.join(", ")} scheme${named.length > 1 ? "s" : ""}` : "", named.length < unknown.length ? UNRECOGNIZED_SCHEME : ""].filter(Boolean).join(" or ");
