@@ -332,6 +332,7 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
 
   // The other way round, as in production: the first node has it all, the
   // second only recent ones. What it answers at the true end never keeps the walk open.
+  const held0 = (await live()).newest_sig;
   const recentOnly = chain.sigs.at(-8).slot, other = (url) => url.endsWith("other");
   const walkWith = async (set, o = {}) => { await clear(); Object.assign(chain, set); const n = await until({ maxTx: 5000, now: at + 3_600_001, ...o }, 12); return n; };
   const reset = () => Object.assign(chain, { refuses: null, hide: null, failPage: null });
@@ -349,11 +350,43 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
   chain.failPage = (url, { before: b }) => other(url) && !!b && ++ends > 0;
   const timed = await sync({ maxTx: 5000, now: at + 3_600_001 });
   ok(ends > 0 && timed.caughtUp === false && page() === false, "a second node that fails at the end is asked again, not taken for the end");
-  for (let i = 0; i < 8; i++) await sync({ maxTx: 5000, now: at + 3_600_001 });
-  ok(page() === false, "nine times over");
-  await sync({ maxTx: 5000, now: at + 3_600_001 });
-  ok(page() === true && (await state()).past.done === true, "the tenth time in a row, the first node's end stands");
+  const day = 24 * 3_600_000, t1 = at + 3_600_001;
+  for (let h = 1; h < 24; h++) await sync({ maxTx: 5000, now: t1 + h * 3_600_001 });
+  ok(page() === false && (await state()).past.done === false, "nor after twenty-three hours of it");
+  await sync({ maxTx: 5000, now: t1 + day + 60_000 });
+  ok(page() === true && (await state()).past.done === true, "after a whole day without an answer, the other node's end stands");
   reset();
+  // One timeout of the node that has it all, and the other reaches the bottom of its short history.
+  await drop(chain.sigs.map((x) => x.signature)); await setCursor({ wallet: STATE, clear: true }); await setCursor({ wallet: SOL_WALLET, clear: true });
+  let once = 0;
+  Object.assign(chain, { refuses: (url, x) => other(url) && x.slot < recentOnly, hide: (x, url) => other(url) && x.slot < recentOnly, failPage: (url, { before: b }) => !other(url) && !!b && ++once === 1 });
+  const freshTick = await sync({ maxTx: 20_000, now: t1 + 2 * day });
+  ok(once >= 1 && freshTick.caughtUp === false && (await state()).past.done === false && page() === false, "one timeout of the node with the full history never ends the walk, on a ledger that held nothing");
+  await until({ maxTx: 20_000, now: t1 + 2 * day + 60_000 });
+  reset();
+  // Failures that are not in a row, or of the walk over new transactions, do not add up.
+  await clear();
+  const mostly = (url, { before: b }) => other(url) && !!b;
+  for (let i = 0; i < 14; i++) {
+    chain.failPage = i % 5 === 4 ? (_url, { before: b }) => !!b : mostly;
+    await failing({ maxTx: 5000, now: t1 + 3 * day + i * 20_000_000 });
+  }
+  ok((await state()).past.done === false && page() === false, "three days of failures broken up by other ones do not end the walk");
+  chain.failPage = null;
+  await until({ now: t1 + 7 * day });
+  const anchorSlot = chain.sigs.find((x) => x.signature === held0).slot;
+  ok(anchorSlot > 0 && page() === true, "and it ends once the second node answers");
+  chain.add(1, { usd: 0 });
+  chain.hide = (x, url) => !other(url) && x.slot <= anchorSlot;
+  chain.failPage = (url) => other(url);
+  let liveFails = 0;
+  for (let i = 0; i < 9; i++) if (await failing({ now: t1 + 7 * day })) liveFails++;
+  await drop(holes); await setCursor({ wallet: STATE, newest_sig: JSON.stringify({ ...(await state()), past: { at: null, atSlot: null, done: false } }) });
+  chain.hide = null; chain.failPage = mostly;
+  await failing({ maxTx: 5000, now: t1 + 8 * day });
+  ok(liveFails === 9 && (await state()).past.done === false, `nine failures of the walk over new transactions do not count for the older one (${liveFails})`);
+  reset();
+  await until({ now: t1 + 9 * day });
   await until({ now: at + 3_600_001 });
   await all(2342, "every payment is stored once after all of it");
   ok(page() === true, "and the chain reads as caught up");

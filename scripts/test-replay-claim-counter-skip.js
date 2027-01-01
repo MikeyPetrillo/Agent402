@@ -235,7 +235,11 @@ try {
     const SKIP_MS = (await import("../src/shared-limit.js")).SKIP_MS;
     await sleep(SKIP_MS + 500);
     await sendFast(WINDOW).catch(() => null); // a counter is asked: the probe goes out to a silent store
-    await sleep(1_600); // the probe's bound passes with no answer: the skip is renewed
+    // The probe's bound passes with no answer and the skip is renewed for twice
+    // SKIP_MS. The bound is 1 s, and up to about twice that when the server's
+    // loop was held (src/loop-deadline.js). An answer inside it would rightly end
+    // the skip, so wait well past the one and well short of the other.
+    await sleep(4_000);
     ok(skipOn("window"), "held silent past the first skip, the counters' probe got no answer and the skip goes on");
     relayAnswers();
     const cred = credential(fastAccept);

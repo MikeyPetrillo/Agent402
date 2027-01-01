@@ -743,6 +743,11 @@ const SOLANA_NOT_HELD_RE = /-32020\b/;
 const SOLANA_PAST_TRIES = 10;
 const SOLANA_READ_TRIES = 10;
 const SOLANA_RETRY_WAIT_MS = 3_600_000;
+// The walk over older transactions ends only on a tick in which every node
+// answered: one that failed may hold what the others lack. Only when every
+// tick for this long ends with a node failing does the others' word stand, so
+// a node that is down for good never keeps the chain reading as still syncing.
+const SOLANA_END_WAIT_MS = 24 * 3_600_000;
 // Transactions a node listed and could not answer: asked again each tick
 // (hourly after this many tries), never dropped. Past the maximum the reader
 // stops rather than pass over more.
@@ -770,10 +775,6 @@ function solanaStateOf(row) {
   catch { return null; }
 }
 let solanaPastMisses = 0, solanaPastUntil = 0;
-// Ticks in a row that reached one node's end and then failed to ask the last
-// node. After SOLANA_PAST_TRIES of them the first node's word stands, so a
-// node that is down for good never keeps the chain reading as still syncing.
-let solanaEndFails = 0;
 // Signatures of an unfinished slot already handled by this process, per walk:
 // a position is saved only between slots (signatures of one slot carry no
 // order of their own across nodes), so a tick cut inside one starts that slot
@@ -836,7 +837,7 @@ async function walkSolana(name, { wallet, account, pos, stop = null, state, tick
         // history does not reach it. No failure, and no word on the end either.
         if (listFrom && SOLANA_NOT_HELD_RE.test(String(e?.message || e))) return null;
         failed.push(String(e?.message || e).slice(0, 80));
-        if (++lane >= SOLANA_RPCS.length && emptied && ++solanaEndFails >= SOLANA_PAST_TRIES) return null;
+        if (++lane >= SOLANA_RPCS.length && emptied) return null;
         if (lane >= SOLANA_RPCS.length) throw new Error(`solana: no node listed the account's transactions - ${failed.join(" | ")}`);
         listFrom = pos.at; last = null; // another node starts at the last whole slot
       }
@@ -854,8 +855,7 @@ async function walkSolana(name, { wallet, account, pos, stop = null, state, tick
       if (page) { emptied = true; if (slot != null && (lowest == null || slot < lowest)) lowest = slot; }
       if (lane + 1 < SOLANA_RPCS.length) { lane++; listFrom = pos.at; last = null; continue; }
       if (!emptied) throw new Error("solana: no node holds the last signature handled");
-      solanaEndFails = 0;
-      pos.seen = lowest;
+      pos.seen = lowest; pos.unasked = failed.length > 0;
       return "end";
     }
     emptied = false; lowest = null;
@@ -1002,15 +1002,22 @@ async function solanaTick(wallet, { maxTx = SOLANA_TICK_MAX_TX, maxMs = SOLANA_T
     onTop: (s) => { if (state.anchorSlot != null && s.slot < state.anchorSlot) throw new Error("the first list began below the newest transaction handled"); },
   }); }
   catch (e) {
+    delete state.past.endSince;
     if (state.past.at !== from) solanaPastMisses = 0; // it moved: not the same obstacle as before
     return miss(String(e?.message || e).slice(0, 100));
   }
-  if (past === "cut") { solanaPastMisses = 0; return { caughtUp: false }; }
-  const { seen } = state.past;
-  delete state.past.seen;
+  if (past === "cut") {
+    solanaPastMisses = 0;
+    if (state.past.endSince) { delete state.past.endSince; await save(); }
+    return { caughtUp: false };
+  }
+  const { seen, unasked } = state.past;
+  delete state.past.seen; delete state.past.unasked;
   if (span?.lo != null && (seen == null || seen > span.lo)) {
+    delete state.past.endSince;
     return miss("the signature list ended above our oldest row");
   }
+  if (unasked && now - (state.past.endSince ||= now) < SOLANA_END_WAIT_MS) return miss("a node that may hold more did not answer");
   state.past = { at: null, atSlot: null, done: true };
   solanaPastMisses = 0; solanaPastUntil = 0;
   await save();
