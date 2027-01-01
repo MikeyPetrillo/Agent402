@@ -88,6 +88,18 @@ try {
   const tools2 = await mcpTools(on.url);
   ok(Array.isArray(tools2) && tools2.includes("board.post") && tools2.includes("board.mine"), "on: the connector lists board.post and board.mine");
   {
+    // The suite the deploy job runs against production, where the board is on: the boots
+    // it gets elsewhere leave the board off, so its tool list was never read with it on.
+    const run = await new Promise((res) => {
+      const env = { ...process.env, TARGET_URL: on.url };
+      delete env.MCP_HTTP_EXPECT_WIRES; delete env.AGENT402_SHOW_ROUTER;
+      const c = spawn(process.execPath, [fileURLToPath(new URL("./test-mcp-http.js", import.meta.url))], { env, stdio: ["ignore", "pipe", "pipe"] });
+      let out = ""; c.stdout.on("data", (d) => { out += d; }); c.stderr.on("data", (d) => { out += d; });
+      c.on("close", (code) => res({ code, out }));
+    });
+    ok(run.code === 0 && run.out.includes("all checks passed"), `on: test-mcp-http.js passes against a server with the board on${run.code === 0 ? "" : `: ${(run.out.match(/Error: FAIL: .*/) || [run.out.slice(-300)])[0].slice(0, 300)}`}`);
+  }
+  {
     const call = async (name, args) => {
       const res = await fetch(`${on.url}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }) });
       const text = await res.text();

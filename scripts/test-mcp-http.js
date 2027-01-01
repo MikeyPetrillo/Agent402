@@ -67,13 +67,15 @@ const inCatalog = (slug) => slug !== "decide" && slug !== "decide-execute" ? ser
 for (const t of (list.result?.tools ?? [])) assert((t.description || "").length <= 400, `${t.name} description is ${(t.description || "").length} characters (limit 400)`);
 // sellers.list is listed only when the connector opts in (AGENT402_SHOW_ROUTER=1).
 const EXPECTED_META = process.env.AGENT402_SHOW_ROUTER === "1" ? META : META.filter((n) => n !== "sellers.list");
-const EXPECTED_LIST = [...EXPECTED_META, ...FLAGSHIP_SLUGS.filter(inCatalog).map((s) => FLAGSHIP_MCP_NAMES[s] || s.replace(/-/g, "_")), ...(inCatalog("decide") && served.includes('"/api/decide"') ? ["decide.feedback"] : [])].sort();
+// The request board's two tools (src/request-board-mcp.js) are listed while REQUEST_BOARD is on, which its public feed answers 200 for.
+const BOARD_TOOLS = (await fetch(`${BASE}/api/board`)).status === 200 ? ["board.post", "board.mine"] : [];
+const EXPECTED_LIST = [...EXPECTED_META, ...BOARD_TOOLS, ...FLAGSHIP_SLUGS.filter(inCatalog).map((s) => FLAGSHIP_MCP_NAMES[s] || s.replace(/-/g, "_")), ...(inCatalog("decide") && served.includes('"/api/decide"') ? ["decide.feedback"] : [])].sort();
 assert(
   names.length === EXPECTED_LIST.length && EXPECTED_LIST.every((n) => names.includes(n)),
   `tools/list is the flagship set (got ${names.length}: ${names.join(",")}; expected ${EXPECTED_LIST.join(",")})`
 );
-// 16, plus the three decide tools when the decide service is configured.
-const SIZE_CAP = 16 + (served.includes('"/api/decide"') ? 3 : 0);
+// 16, plus the three decide tools when the decide service is configured and the board's two while it is on.
+const SIZE_CAP = 16 + (served.includes('"/api/decide"') ? 3 : 0) + BOARD_TOOLS.length;
 assert(
   names.length <= SIZE_CAP,
   `tools/list stays flagship-sized (<=${SIZE_CAP}), got ${names.length}`
@@ -130,7 +132,7 @@ const isComputePayable = ({ slug }) => freeSlugs.has(slug);
 const anyPaidSlug = pricedSlugs.some((slug) => !isComputePayable({ slug }));
 const canCharge = (n) => (n === "catalog.call" ? anyPaidSlug : n in slugOfName ? !isComputePayable({ slug: slugOfName[n] }) : false);
 // The free tools that leave a row behind (a recorded request, a step verdict).
-const FREE_WRITERS = new Set(["demand.request", "decide.feedback"]);
+const FREE_WRITERS = new Set(["demand.request", "decide.feedback", "board.post"]);
 const NET_HINTS = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
 let chargers = 0;
 for (const t of (list.result?.tools ?? [])) {
