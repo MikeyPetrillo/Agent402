@@ -397,18 +397,18 @@ export function createPayAny(d) {
     try { const s = JSON.parse(Buffer.from(raw.trim(), "base64").toString("utf8")); return s && typeof s === "object" ? s : null; } catch { return null; }
   }
 
-  async function elicitPay(elicit, { host, usd, network, payTo, check }) {
+  async function elicitPay(elicit, { host, usd, network, payTo, check, perCall = null }) {
     if (typeof elicit !== "function") return null;
     const lines = [
-      `Pay ${money(usd)} to ${host} from this computer's wallet?`,
+      perCall ? `Open a payment session with ${host}? It deposits ${exactUsd(usd)} from this computer's wallet, and each call takes ${exactUsd(perCall.usd)} of it.` : `Pay ${money(usd)} to ${host} from this computer's wallet?`,
       `Network: ${network}. Pay to: ${payTo}.`,
       `Seller check: ${check.indexed === true ? "in the Agent402 index" : check.indexed === false ? "not in the Agent402 index" : "index not read"}; reputation ${check.verdict || "unknown"}; sanctions screen ${check.screen}.`,
       ...(check.purchaseRecord ? [check.purchaseRecord] : []),
       ...check.warnings.map((w) => `Warning: ${w}.`),
-      "You pay the seller directly; Agent402 is not a party to this sale. The payment is final once settled.",
+      `You pay the seller directly; Agent402 is not a party to this sale. ${perCall ? "What your calls use is final, and the seller can collect any call you signed for. The rest of the deposit returns to this wallet once the seller closes the session on Tempo." : "The payment is final once settled."}`,
     ];
     try {
-      const r = await elicit({ message: lines.join("\n"), requestedSchema: { type: "object", properties: { pay: { type: "boolean", title: `Pay ${money(usd)}`, description: "Approve this one payment" } }, required: ["pay"] } });
+      const r = await elicit({ message: lines.join("\n"), requestedSchema: { type: "object", properties: { pay: { type: "boolean", title: perCall ? `Deposit ${exactUsd(usd)}` : `Pay ${money(usd)}`, description: perCall ? "Approve this deposit" : "Approve this one payment" } }, required: ["pay"] } });
       if (!r) return null;
       return r.action === "accept" && r.content && r.content.pay === true;
     } catch { return null; }
@@ -466,10 +466,17 @@ export function createPayAny(d) {
   };
 
   /** Why a quote sent back approves nothing for this request, or null. */
-  function quoteProblem(q, { url, req, chosen, host }) {
+  function quoteProblem(q, { url, req, chosen, view }) {
     if (!q || q.expires < now()) return refused("quote-expired", "That quote is unknown or expired (quotes last 120 seconds); call pay.fetch again without quoteId for a new one. Nothing was paid.");
     if (q.url !== url || q.method !== req.method || q.bodyHash !== req.bodyHash) return refused("quote-mismatch", "That quote was made for a different request (URL, method or body); nothing was paid.");
-    if (q.kind !== chosen.kind) return refused("quote-mismatch", "This payment would now be of a different kind than the one quoted, so nothing was paid. Call pay.fetch again without quoteId to start over.", { host });
+    if (q.kind !== chosen.kind) return refused("quote-mismatch", "This payment would now be of a different kind than the one quoted, so nothing was paid. Call pay.fetch again without quoteId to start over.", view);
+    if (q.payTo !== chosen.payTo || q.network !== chosen.caip) return refused("payto-changed", "The seller's payTo or network changed since the quote; nothing was paid.", view);
+    if (q.asset !== quoteAssetOf(chosen)) return refused("asset-changed", "The seller's payment asset changed since the quote; nothing was paid.", view);
+    // A session's quoted amount is its deposit, compared once sized (approve); the price of a call is held here.
+    if (chosen.kind === "session") {
+      const call = chosen.perCall || chosen;
+      if (BigInt(call.amount) > BigInt(q.perCall.amount)) return refused("price-rose", `The seller now asks ${exactUsd(call.usd)} a call, more than the ${exactUsd(q.perCall.usd)} a call quoted; nothing was paid.`, view);
+    } else if (BigInt(chosen.amount) > BigInt(q.amount)) return refused("price-rose", `The seller now asks ${money(chosen.usd)}, more than the ${money(q.usd)} quoted; nothing was paid.`, view);
     return null;
   }
 
@@ -479,19 +486,17 @@ export function createPayAny(d) {
     if (args.quoteId) {
       const q = quotes.get(String(args.quoteId));
       quotes.delete(String(args.quoteId));
-      const problem = quoteProblem(q, { url, req, chosen, host }); // read again: another call may have used it meanwhile
+      const problem = quoteProblem(q, { url, req, chosen, view: quoteView }); // read again: another call may have used it meanwhile
       if (problem) return problem;
-      if (q.payTo !== chosen.payTo || q.network !== chosen.caip) return refused("payto-changed", "The seller's payTo or network changed since the quote; nothing was paid.", quoteView);
-      if (q.asset !== quoteAssetOf(chosen)) return refused("asset-changed", "The seller's payment asset changed since the quote; nothing was paid.", quoteView);
-      if (BigInt(chosen.amount) > BigInt(q.amount)) return refused("price-rose", `The seller now asks ${money(chosen.usd)}, more than the ${money(q.usd)} quoted; nothing was paid.`, quoteView);
+      if (BigInt(chosen.amount) > BigInt(q.amount)) return refused("price-rose", `The deposit would now be ${exactUsd(chosen.usd)}, more than the ${exactUsd(q.usd)} quoted; nothing was paid.`, quoteView); // a session's, sized since; quoteProblem compared the rest
       return { approved: true };
     }
     if (check.known && !textFinding && d.caps.autoPayable(chosen.usd)) return { approved: true };
-    const asked = await elicitPay(elicit, { host, usd: chosen.usd, network: chosen.caip, payTo: chosen.payTo, check });
+    const asked = await elicitPay(elicit, { host, usd: chosen.usd, network: chosen.caip, payTo: chosen.payTo, check, perCall: chosen.perCall });
     if (asked === false) return { status: "declined", paid: false, message: "The payment was declined; nothing was paid.", ...quoteView };
     if (asked === true) return { approved: true };
     const quoteId = randomBytes(12).toString("hex");
-    quotes.set(quoteId, { kind: chosen.kind, url, method: req.method, bodyHash: req.bodyHash, payTo: chosen.payTo, network: chosen.caip, asset: quoteAssetOf(chosen), amount: chosen.amount, usd: chosen.usd, expires: now() + QUOTE_TTL_MS });
+    quotes.set(quoteId, { kind: chosen.kind, url, method: req.method, bodyHash: req.bodyHash, payTo: chosen.payTo, network: chosen.caip, asset: quoteAssetOf(chosen), amount: chosen.amount, usd: chosen.usd, ...(chosen.perCall ? { perCall: chosen.perCall } : {}), expires: now() + QUOTE_TTL_MS });
     for (const [k, q] of quotes) if (q.expires < now()) quotes.delete(k);
     return { status: "quote", paid: false, quoteId, expiresInSeconds: QUOTE_TTL_MS / 1000, ...quoteView, check: checkView(check), message: `Not paid yet. ${low ? `Warning: ${low}. ` : ""}Show the user the price, host and check, and only with their approval call pay.fetch again with the same url, method and body and quoteId "${quoteId}" within 120 seconds. The user pays the seller directly; Agent402 is not a party to this sale.` };
   }
@@ -672,17 +677,16 @@ export function createPayAny(d) {
     let coin = picked.x402 ? await chooseCoin(picked.x402, quote, { host, own }) : { chosen: picked.chosen, short: null, covers: null };
     if (coin.short) { const other = beside(); if (other) coin = { chosen: other.chosen, short: null, covers: null }; }
     const chosen = coin.chosen;
-    // A quote sent back is held to here, before any kind of payment: an open
-    // channel pays with no approve(), so a quote that is gone, for another request
-    // or for another kind of payment is refused first (a session deposit is not a
-    // charge of that amount). What it approves beyond that, approve() compares.
-    if (!own && args.quoteId && !args.linkSpendRequestId) {
-      const problem = quoteProblem(quote, { url, req, chosen, host });
-      if (problem) { quotes.delete(String(args.quoteId)); return problem; }
-    }
     const seller = { payTo: chosen.payTo, host };
     const textFinding = (() => { const t = offer ? offerText(offer.paymentRequired) : mpp.map((c) => (typeof c?.description === "string" ? c.description : "")).join("\n"); return Boolean(t) && (Boolean(listingInjectionFinding(t)) || hasHiddenCharacters(t)); })();
     const quoteView = { host, priceUsd: chosen.usd, network: chosen.caip, payTo: shownPayee(chosen.caip, chosen.payTo), ...(chosen.kind !== "x402" ? { wire: "mpp" } : {}) };
+
+    // A quote sent back is held to its terms here, before any kind of payment: an
+    // open channel pays with no approve(), so this is the check that call gets.
+    if (!own && args.quoteId && !args.linkSpendRequestId) {
+      const problem = quoteProblem(quote, { url, req, chosen, view: quoteView });
+      if (problem) { quotes.delete(String(args.quoteId)); return problem; }
+    }
 
     if (chosen.kind === "card") return payByCard({ args, url, req, chosen, host, own, seller, quoteView });
     if (chosen.kind === "session") return withChannelLock(u.origin, () => paySession({ args, url, origin: u.origin, req, chosen, host, own, seller, textFinding, elicit, escrow }));
@@ -840,6 +844,9 @@ export function createPayAny(d) {
       if (/denied|expired|cancel|failed|succeeded/.test(st.status)) { linkRequests.delete(id); return { status: "declined", paid: false, ...view, message: "The spend request was not approved in Link; nothing was paid." }; }
       return { status: "awaiting-approval", paid: false, ...view, linkSpendRequestId: id, message: "Still waiting for the user's approval in Link; nothing was paid. Call pay.fetch again with the same linkSpendRequestId after approving." };
     }
+    // Another call may have used the request while its status was read. There is no
+    // await between this and the delete in payCardHeld.
+    if (linkRequests.get(id) !== q) return refused("link-request-unknown", "That Link spend request was used by another call, or its approval window ended. Nothing was paid by this call.", view);
     const held = holdGeneral(chosen.usd);
     if (!held.release) return packageCapRefusal(chosen, held.allowance, view);
     try {
@@ -1175,7 +1182,7 @@ export function createPayAny(d) {
       const depositUsd = toUsd(depositRaw);
       const view = { ...baseView, wire: "mpp", intent: "session", sessionDepositUsd: depositUsd, perCallUsd: priceUsd };
       if (!own) {
-        const gate = await approve({ args, url, req, chosen: { ...chosen, usd: depositUsd, amount: String(depositRaw) }, check, host, textFinding, quoteView: view, elicit });
+        const gate = await approve({ args, url, req, chosen: { ...chosen, usd: depositUsd, amount: String(depositRaw), perCall: { amount: chosen.amount, usd: priceUsd } }, check, host, textFinding, quoteView: view, elicit });
         if (!gate.approved) return gate;
       }
       // The deposit is held against every cap in the same step as the check.

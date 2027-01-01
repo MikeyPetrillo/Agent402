@@ -441,10 +441,13 @@ else if (a[0] === "mpp" && a[1] === "pay") {
   const sessionCh = (over = {}) => ({ method: "tempo", intent: "session", request: { amount: "1000", currency: TEMPO_USDC, recipient: RECIPIENT, unitType: "request", suggestedDeposit: "20000", methodDetails: { chainId: 4217, escrowContract }, ...over } });
   const sessions = { account: async () => { throw new Error("stub: no channel is opened here"); }, rpcUrl: "http://127.0.0.1:9" };
   const charge = { challenges: [tempoCh()] }, session = { challenges: [sessionCh()] };
-  for (const [name, before, after, changed] of [
+  for (const [name, before, after, changed, words = /./] of [
     ["a session quote, then a charge of the whole deposit", session, charge, true],
     ["a session quote, then a charge beside the session", session, { challenges: [sessionCh(), tempoCh()] }, true],
     ["a charge quote, then a session", charge, session, true],
+    ["a session quote, then a dearer call from the same deposit", session, { challenges: [sessionCh({ amount: "10000" })] }, "price-rose"],
+    ["a session quote, then a larger deposit", session, { challenges: [sessionCh({ suggestedDeposit: "30000" })] }, "price-rose", /^The deposit would now be \$0\.03, more than the \$0\.02 quoted/],
+    ["a session quote, then a cheaper call", session, { challenges: [sessionCh({ amount: "500" })] }, false],
     ["a charge quote, unchanged", charge, charge, false],
     ["a session quote, unchanged", session, session, false],
   ]) {
@@ -457,10 +460,27 @@ else if (a[0] === "mpp" && a[1] === "pay") {
     const signed = minted.length, r = await p.payFetch({ url: `${SELLER}/bind`, quoteId: q.quoteId });
     // Going ahead is a charge signed, or a session reaching its signer (the stub's throws: not-signed).
     const went = seen.paid.length + (minted.length - signed) + (r.reason === "not-signed" ? 1 : 0);
-    ok(changed ? r.status === "refused" && r.reason === "quote-mismatch" && !went : went > 0 && r.reason !== "quote-mismatch", `${name}: ${changed ? "refused, nothing signed or paid" : "goes ahead"} (${r.status} ${r.reason || ""}; ${went})`);
+    ok(changed ? r.status === "refused" && r.reason === (changed === true ? "quote-mismatch" : changed) && words.test(r.message) && !went : went > 0 && !["quote-mismatch", "price-rose"].includes(r.reason), `${name}: ${changed ? "refused, nothing signed or paid" : "goes ahead"} (${r.status} ${r.reason || ""}; ${went})`);
     if (!changed) continue;
     const reused = await p.payFetch({ url: `${SELLER}/bind`, quoteId: q.quoteId });
     ok(reused.status === "refused" && reused.reason === "quote-expired" && !seen.paid.length, `${name}: the quote is used up (${reused.status} ${reused.reason || ""})`);
+  }
+  // The prompt for a session names the deposit and what a call takes; a charge's prompt is as before.
+  for (const [offer, want, not] of [[session, /Open a payment session .* deposits \$0\.02 .* each call takes \$0\.001 of it[^]*rest of the deposit returns/, /Pay \$/], [charge, /Pay \$0\.0200 to [^]*final once settled/, /session|deposit/i]]) {
+    reset(); svc.indexed = false; svc.verdict = null; routes.set("/bind", offer);
+    let asked = null;
+    const r = await payer({ sessions }).payFetch({ url: `${SELLER}/bind` }, { elicit: async (x) => { asked = x; return { action: "decline" }; } });
+    ok(r.status === "declined" && want.test(asked.message) && !not.test(asked.message) && !seen.paid.length, `the prompt says what is approved: ${asked?.message}`);
+  }
+  // Two calls with one approved spend request, both reading it as approved: one card payment.
+  {
+    reset(); paidBy.length = 0; routes.set("/bind", { challenges: [cardCh()] });
+    // Each status read waits until both calls are reading.
+    let reading = 0, go; const bothRead = new Promise((r) => { go = r; });
+    const p = payer({ link: { ...link, retrieve: async () => { if (++reading === 2) go(); await bothRead; return { status: "approved" }; } } });
+    const asked = await p.payFetch({ url: `${SELLER}/bind` });
+    const both = await Promise.all([1, 2].map(() => p.payFetch({ url: `${SELLER}/bind`, linkSpendRequestId: asked.linkSpendRequestId })));
+    ok(paidBy.length === 1 && p.spent.join() === "0.25" && both.filter((r) => r.reason === "link-request-unknown").length === 1, `two calls at once run one card payment (${paidBy.length} run, booked ${p.spent})`);
   }
   reset();
 }
