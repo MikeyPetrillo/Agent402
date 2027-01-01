@@ -79,7 +79,9 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
   // A new ledger reads the whole account.
   chain.add(3);
   let r = await sync();
-  ok(r.caughtUp === true && page() === true && (await state()).past.done === true, "a first run reads the account to its start and reads as caught up");
+  ok(r.caughtUp === false && page() === false && (await state()).past.done === false, "a first run that reaches the account's start asks once more");
+  r = await sync();
+  ok(r.caughtUp === true && page() === true && (await state()).past.done === true, "the same answer again, and it reads as caught up");
   await all(3, "every payment is stored");
 
   // More than one old page between two ticks.
@@ -332,7 +334,6 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
 
   // The other way round, as in production: the first node has it all, the
   // second only recent ones. What it answers at the true end never keeps the walk open.
-  const held0 = (await live()).newest_sig;
   const recentOnly = chain.sigs.at(-8).slot, other = (url) => url.endsWith("other");
   const walkWith = async (set, o = {}) => { await clear(); Object.assign(chain, set); const n = await until({ maxTx: 5000, now: at + 3_600_001, ...o }, 12); return n; };
   const reset = () => Object.assign(chain, { refuses: null, hide: null, failPage: null });
@@ -374,6 +375,77 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
   ok(begun.atSlot > 0 && !begun.done && (await state()).past.done === false && page() === false, `nodes behind the position never end the walk (${lagged ? "it threw" : "no error"})`);
   reset();
   await until({ maxTx: 20_000, now: t1 + 2 * day + 240_000 });
+  // The same start, with the other ways a node can say nothing about the end.
+  const fresh = async () => { await drop(chain.sigs.map((x) => x.signature)); await setCursor({ wallet: STATE, clear: true }); await setCursor({ wallet: SOL_WALLET, clear: true }); };
+  const silent = [
+    ["a first node that lags and refuses the position", (p) => ({ refuses: (url, x) => (other(url) ? x.slot < recentOnly : x.slot >= p.atSlot), hide: (x, url) => (other(url) ? x.slot < recentOnly : x.slot >= p.atSlot) })],
+    ["a position every node refuses", () => ({ refuses: () => true })],
+    ["nodes behind the position whose newest slot cannot be read", (p) => ({ hide: (x) => x.slot >= p.atSlot, failPage: (_url, o) => o.limit === 1 })],
+  ];
+  // The first node holds everything and is wrong once: an empty list, with its newest slot right.
+  let wrong = 0;
+  const shortOther = { refuses: (url, x) => other(url) && x.slot < recentOnly };
+  silent.push(
+    ["one wrong empty list from the node with the full history", () => ({ ...shortOther, hide: (x, url) => (other(url) ? x.slot < recentOnly : wrong === 1), failPage: (url, o) => { if (!other(url)) wrong = o.before ? 1 : 0; return false; } })],
+  );
+  for (const [i, [what, set]] of silent.entries()) {
+    const when = t1 + 2 * day + 300_000 + i * 200_000;
+    await fresh();
+    await sync({ maxTx: 3, now: when });
+    Object.assign(chain, set((await state()).past));
+    await failing({ maxTx: 20_000, now: when + 60_000 });
+    const { past } = await state();
+    ok(past.done === false && page() === false && (what.startsWith("one wrong") || !past.endOnce), `${what}: the walk is not over`);
+    if (what.startsWith("one wrong")) {
+      // The next tick moves on, and is given another wrong empty list further down.
+      let lists = 0;
+      chain.failPage = (url, o) => { if (!other(url)) wrong = o.before && ++lists === 2 ? 1 : 0; return false; };
+      await failing({ maxTx: 20_000, now: when + 90_000 });
+      const then = (await state()).past;
+      ok(lists >= 2 && then.at !== past.at && then.done === false && page() === false, "nor is it after another one at a different place");
+    }
+    reset();
+    await until({ maxTx: 20_000, now: when + 120_000 });
+  }
+  // The older walk's first list (the second full one without a position) comes back empty once.
+  await fresh();
+  let firsts = 0;
+  Object.assign(chain, { hide: (x, url) => (other(url) ? x.slot < recentOnly : wrong === 2), failPage: (url, o) => { if (!other(url)) wrong = !o.before && o.limit !== 1 && ++firsts === 2 ? 2 : 0; return false; } });
+  await failing({ maxTx: 20_000, now: t1 + 2 * day + 980_000 });
+  const mark = (await state()).past;
+  ok(firsts === 2 && mark.done === false && !!mark.endSince && !mark.endOnce, "a node that lists nothing of an account with transactions counts as one that did not answer");
+  reset();
+  // Nothing stored yet, so no oldest row guards the end either.
+  chain.add(4, { usd: 0 });
+  await fresh();
+  await sync({ maxTx: 3, now: t1 + 2 * day + 1_000_000 });
+  ok((await stored()).length === 0 && !!(await state()).past.at, "a walk begun over transactions that paid us nothing has stored no row");
+  chain.refuses = () => true;
+  await failing({ maxTx: 20_000, now: t1 + 2 * day + 1_060_000 });
+  ok((await state()).past.done === false && !(await state()).past.endOnce && page() === false, "with nothing stored, a position every node refuses is not the end");
+  reset();
+  await until({ maxTx: 20_000, now: t1 + 2 * day + 1_120_000 });
+  // The day starts again when the walk moves on, and when the list ends above our oldest row.
+  const fromTheTop = async (now) => {
+    await drop(holes); await setCursor({ wallet: STATE, newest_sig: JSON.stringify({ ...(await state()), past: { at: null, atSlot: null, done: false } }) });
+    chain.failPage = (url, { before: b }) => other(url) && !!b;
+    await failing({ maxTx: 5000, now });
+    chain.failPage = null;
+    return !!(await state()).past.endSince;
+  };
+  const marked = await fromTheTop(t1 + 2 * day + 2_000_000);
+  chain.hide = (x) => x.slot < recentOnly;
+  await failing({ maxTx: 5000, now: t1 + 2 * day + 6_000_000 });
+  ok(marked && (await state()).past.done === false && !(await state()).past.endSince, "a list that ends above our oldest row starts the day again");
+  reset();
+  await until({ now: t1 + 2 * day + 10_000_000 });
+  const marked2 = await fromTheTop(t1 + 2 * day + 14_000_000);
+  const more = chain.sigs.at(-1).slot;
+  await drop([chain.sigs.find((x) => x.slot === more).signature, chain.sigs.at(-2).signature, chain.sigs.at(-3).signature]);
+  await setCursor({ wallet: STATE, newest_sig: JSON.stringify({ ...(await state()), past: { ...(await state()).past, at: null, atSlot: null } }) });
+  const cutTick = await sync({ maxTx: 1, now: t1 + 2 * day + 18_000_000 });
+  ok(marked2 && cutTick.caughtUp === false && (await state()).past.done === false && !(await state()).past.endSince, "a tick in which the walk moved on starts the day again");
+  await until({ now: t1 + 2 * day + 22_000_000 });
   // Failures that are not in a row, or of the walk over new transactions, do not add up.
   await clear();
   const mostly = (url, { before: b }) => other(url) && !!b;
@@ -384,7 +456,7 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
   ok((await state()).past.done === false && page() === false, "more than a day of failures broken up by other ones does not end the walk");
   chain.failPage = null;
   await until({ now: t1 + 7 * day });
-  const anchorSlot = chain.sigs.find((x) => x.signature === held0).slot;
+  const anchorSlot = (await state()).anchorSlot;
   ok(anchorSlot > 0 && page() === true, "and it ends once the second node answers");
   chain.add(1, { usd: 0 });
   chain.hide = (x, url) => !other(url) && x.slot <= anchorSlot;
