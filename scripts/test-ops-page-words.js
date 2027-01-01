@@ -88,11 +88,10 @@ const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++;
     allTime: {
       perChain: { base: { inboundCount: 900, externalCount: 300, externalUsd: 12.5, caughtUp: false, syncedAt: 1780000000 } },
       allTimeInboundCount: 114000, allTimeExternalCount: 52000, allTimeExternalUsd: 700,
-      allTimeExternalAllCount: 52869, allTimeExternalAllUsd: 738.6, syncing: true,
+      allTimeExternalAllCount: 52869, allTimeExternalAllUsd: 738.6, card: { count: 4, usd: 11 }, syncing: true,
       gatewayBatched: { count: 3, externalCount: 2, externalUsd: 0.03 },
     },
     agents: { buyers: 1047, scope: { since: "2026-06-15" }, top5SharePct: 47.2 },
-    card: { allTimeCount: 4, allTimeUsd: 11 },
     standing: { sellers: 8292, listings: 308423, x402Rails: 14, tempo: true },
     mpp: { count: 12, rails: { tempo: { count: 10, external: 4, externalUsd: 1, lastAt: "2026-11-26T00:00:00Z", txs: [] }, stripe: { count: 2, external: 2, externalUsd: 1, lastAt: null, txs: [] } } },
     decide: { days: 30, allTime: { decide: { count: 5, external: 2, externalUsd: 0.2 }, "decide-execute": { count: 1, external: 0, externalUsd: 0 } }, window: {} },
@@ -106,7 +105,7 @@ const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++;
   // The figures lead: the hero comes before any explanatory paragraph.
   const m = mainOf(html);
   ok(m.indexOf('id="rvExternal"') > 0 && m.indexOf('id="rvExternal"') < m.indexOf("floor, not a lifetime total"), "/revenue leads with the figures, the scope sentences follow them");
-  ok(/is read from the chain\. Card payments come from our card processor's records: reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed\./.test(html) && /floor, not a lifetime total/.test(html) && /THE MARKET WE INDEX/.test(html), "/revenue keeps its scope sentences and the standing band");
+  ok(/Payments in the stablecoin named beside each chain in the x402 table are read from that chain, whether they came over (<strong>)?x402(<\/strong>)? or (<strong>)?MPP(<\/strong>)?\. MPP payments on Tempo( and Circle Gateway batched payments)? come from our sale records\. The external total includes card payments, from our sale records too: reports, monitor invoices, credit packs, seller ads and tool calls paid by card, each counted once, less anything refunded or disputed\. A call paid from credits is not counted again\./.test(html) && /floor, not a lifetime total/.test(html) && /THE MARKET WE INDEX/.test(html), "/revenue keeps its scope sentences and the standing band");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

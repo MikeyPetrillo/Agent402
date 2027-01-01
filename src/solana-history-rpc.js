@@ -181,6 +181,12 @@ export function trimTransaction(tx) {
   return { blockTime: tx.blockTime ?? null, meta };
 }
 
+// A getTransaction answer without its meta or its token balance lists (a node
+// that lost or never kept them) says nothing about what was paid. It reads as
+// "no answer": the next lane is asked, it is never cached, and a caller gets
+// null, never a transaction that moved no money.
+const lacksBalances = (tx) => !Array.isArray(tx?.meta?.preTokenBalances) || !Array.isArray(tx.meta.postTokenBalances);
+
 // Bounded LRU of non-null records by signature (finalized = immutable).
 // Default 2,048 entries: under 4 MB at six balance rows per transaction. That
 // holds the activity refreshes and the revenue card between two board scans,
@@ -328,6 +334,8 @@ export async function solanaHistoryRead(method, params, opts = {}) {
       }
     }
 
+    const partial = out.kind === "ok" && method === "getTransaction" && lacksBalances(out.result);
+    if (partial) out = { kind: "null" };
     if (out.kind === "ok") {
       c.served++; st.strikes = 0;
       settle(lane.keyed ? "keyed" : "public");
@@ -339,7 +347,7 @@ export async function solanaHistoryRead(method, params, opts = {}) {
     if (out.kind === "null") {
       c.nulls++; st.strikes = 0;
       if (lane.keyed) { settle("keyed"); return null; }
-      sawNull = true; publicWhy ??= "null"; nullLanes.push(st);
+      sawNull = true; publicWhy ??= "null"; if (!partial) nullLanes.push(st);
       continue;
     }
     if (out.kind === "rateLimited") {

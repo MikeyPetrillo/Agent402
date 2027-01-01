@@ -1110,6 +1110,7 @@
     "RETURNING_WALLET_MIN_PAID_DAYS": "Distinct paid days a wallet needs inside the window for the returning-wallet price (default 3; a day counts only at RETURNING_WALLET_MIN_DAY_SPEND_USD or more).",
     "RETURNING_WALLET_PRICE": "Set to on to quote a qualifying wallet named in the X-Agent402-Wallet header, and proven in X-Agent402-Wallet-Proof, a lower price on eligible routes' x402 EVM exact accepts (off by default; a proof names the host name of BASE_URL).",
     "RETURNING_WALLET_WINDOW_DAYS": "Window, in days, the returning-wallet price counts paid days over (default 30).",
+    "REVENUE_EARLIER_PURCHASES": "Transaction hashes, separated by commas, of outside purchases above the per-call ceiling that settled before the sales ledger began; each counts as an external payment.",
     "REVENUE_LEDGER": "Revenue ledger.",
     "REVENUE_LEDGER_DB": "Revenue ledger database.",
     "REVENUE_LEDGER_EPOCH": "Revenue ledger epoch.",

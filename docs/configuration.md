@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1451 variables in 136 groups.
+1452 variables in 136 groups.
 
 ## Contents
 
@@ -1347,6 +1347,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `REVENUE_DAILY_START` | Revenue daily start. | `2026-06-15` | `src/revenue-ledger.js` |
+| `REVENUE_EARLIER_PURCHASES` | Transaction hashes, separated by commas, of outside purchases above the per-call ceiling that settled before the sales ledger began; each counts as an external payment. |  | `src/inbound-external.js` |
 | `REVENUE_LEDGER` | Revenue ledger. |  | `src/revenue-ledger.js` |
 | `REVENUE_LEDGER_DB` | Revenue ledger database. |  | `src/revenue-ledger.js` |
 | `REVENUE_LEDGER_EPOCH` | Revenue ledger epoch. | `2026-05-20T00:00:00Z` | `src/revenue-ledger.js` |

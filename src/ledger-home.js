@@ -163,7 +163,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
   // under it, and with no external reading the figure is left out rather than
   // replaced by a total that includes our own traffic.
   const hasExternal = external && Number.isFinite(Number(external.count)) && Number(settledOnChain) > 0;
-  const ownTestPurchases = hasExternal ? Math.max(0, Number(settledOnChain) - Number(external.count)) : 0;
+  const ownTestPurchases = hasExternal ? Math.max(0, Number(settledOnChain) - Number(external.settled ?? external.count)) : 0;
   // The live view's /embed may be framed only by agent402.tools, so a server
   // on any other origin (a self-hosted copy, CI on 127.0.0.1) links to it
   // instead of rendering a frame the browser would refuse.
@@ -182,11 +182,13 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _s
   // The revenue tag and the footnote speak to the paid figure, so they show only beside it.
   const paidShown = hasExternal && heroFigures.some((f) => f.key === "paid");
   const heroFootnote = paidShown && ownTestPurchases > 0 ? `<div class="ml-meta" style="font-size:var(--fs-2xs);color:var(--faint);margin:0;">${fmtNum(ownTestPurchases)} of our own test purchases are not counted above.</div>` : "";
+  // While a payment may still be missing from it, the figure says so.
+  const heroSyncing = paidShown && external.syncing ? `<div class="ml-meta" style="font-size:var(--fs-2xs);color:var(--faint);margin:0;">Some payments are still being added.</div>` : "";
   const proofMeta = ["Agent402", ...(paidShown ? [`$${Number(external.usd || 0).toFixed(2)} external revenue`] : [])];
   const proofHtml = heroFigures.length
     ? `<div class="hm-own-wrap" style="display:flex;flex-direction:column;gap:var(--sp-3);padding-top:var(--sp-5);border-top:1px solid var(--hairline);"><div class="ml-meta" style="font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0;">${proofMeta.map((t) => `<span>${esc(t)}</span>`).join("")}</div>
           <div class="hm-own" style="--hm-own-n:${heroFigures.length};">${heroFigures.map((f) => `<a class="hm-own-fig" id="hm-own-${esc(f.key)}" href="${esc(f.href)}" data-as-of="${esc(f.asOf)}" title="as of ${esc(f.asOf)}"><span class="hm-own-v">${esc(f.value)}</span><span class="hm-own-l">${esc(f.label)}</span></a>`).join("")}</div>
-          ${heroFootnote}</div>`
+          ${heroFootnote}${heroSyncing}</div>`
     : "";
   // The lead (src/positioning.js): the h1, the actions it names (each linked to
   // its tool page), the fresh-read sentence, then how a call is paid, read from

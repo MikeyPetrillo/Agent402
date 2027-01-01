@@ -197,6 +197,9 @@ const catalog = {
   const withExt = ledgerHomePage(BASE_URL, catalog, { toolCallsServed: { viaUSDC: 35138, viaProofOfWork: 1, viaMPPWire: 0, viaRouter: 0, viaUSDCByNetwork: {} } }, { leaderboard: [] }, [], { settledOnChain: 46007, external: { count: 40000, usd: 1234.5 }, proof });
   ok(/external payments/.test(withExt) && withExt.includes("40,000") && /of our own test purchases are not counted/.test(withExt) && !/>46,007</.test(withExt),
     "with the external split the hero leads with external payments and footnotes our own test purchases");
+  // Card payments are in the external count but not in the settled total.
+  const withCard = ledgerHomePage(BASE_URL, catalog, {}, { leaderboard: [] }, [], { settledOnChain: 46007, external: { count: 40006, usd: 1252.5, settled: 40000 }, proof });
+  ok(/6,007 of our own test purchases are not counted/.test(withCard), "our own test purchases are the settled total less the outside payments in it, not less the card payments");
 }
 
 

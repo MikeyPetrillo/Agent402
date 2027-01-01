@@ -38,7 +38,8 @@ const ext = () => sl.salesSummary({ days: 30 }).totals;
 const BUYER = "0x" + "4".repeat(40);
 const page = (c) => revenuePage("https://agent402.tools", {
   asOf: "2026-12-01T00:00:00.000Z", rails: [{ rail: "Base", asset: "USDC", balance: 1, recent: [] }],
-  allTime: { perChain: {}, allTimeInboundCount: 10, allTimeExternalCount: 4, allTimeExternalUsd: 0.5 }, card: c,
+  allTime: { perChain: {}, allTimeInboundCount: 10, allTimeExternalCount: 4, allTimeExternalUsd: 0.5,
+    ...(c.allTimeCount ? { card: { count: c.allTimeCount, usd: c.allTimeUsd }, allTimeExternalAllCount: 4 + c.allTimeCount, allTimeExternalAllUsd: 0.5 + c.allTimeUsd } : {}) },
 });
 const lineOf = (html) => (html.match(/<p id="rvThroughput"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "";
 
@@ -61,7 +62,7 @@ try {
   {
     const c = card();
     ok(c.allTimeCount === 1 && c.allTimeUsd === 20 && c.creditPacks === 1, "a credit pack purchase is a card payment");
-    ok(/>1<\/strong> card payment \(\$20\.00\), not on-chain/.test(lineOf(page(c))), "one card payment reads singular");
+    ok(/>1<\/strong> card payment \(\$20\.00\) included above/.test(lineOf(page(c))), "one card payment reads singular");
   }
 
   // ---- the seeded mix ----
@@ -111,7 +112,7 @@ try {
     const credits = src.allTime.sources.find((x) => x.source === "credits");
     ok(credits.packsSold.sales === 1 && near(credits.packsSold.usd, 20) && credits.spent.sales === 6 && near(credits.spent.usd, 3), `revenue-by-source shows one pack sold, $20, beside the six calls spent (${JSON.stringify({ packsSold: credits.packsSold, spent: credits.spent })})`);
     ok(near(src.allTime.usd, +(9 + 4 + 3 + 0.012).toFixed(4)), `revenue-by-source never adds a pack to its total ($${src.allTime.usd})`);
-    ok(/>3<\/strong> card payments \(\$33\.00\), not on-chain/.test(lineOf(page(c))) && !/credits payment/.test(page(c)), "the page reads three card payments, $33.00, and never calls a credits call a payment");
+    ok(/>3<\/strong> card payments \(\$33\.00\) included above/.test(lineOf(page(c))) && !/credits payment/.test(page(c)), "the page reads three card payments, $33.00, and never calls a credits call a payment");
     const t = ext();
     ok(t.external.sales === t0.external.sales + 8 && t.byRail["external:credits"] === 6 && near(t.external.revenueUsd, +(t0.external.revenueUsd + 16).toFixed(4)), "a refund or dispute changes no call count or call dollars: the credits calls stay paid calls");
   }

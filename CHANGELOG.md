@@ -9,6 +9,12 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### The transactions page now includes card payments and Solana payments it had missed
+Site:
+- The external total on `/revenue`, on the home page and in `/api/revenue` now includes card payments: reports, monitor invoices, credit packs, seller ads and tool calls paid by card, each counted once, less anything refunded or disputed. They were shown beside the total before. A call paid from credits is not counted again. `/api/revenue` names the card share as `allTime.card`.
+- Solana payments that arrived in a busy spell faster than they were read are now counted. The transactions page marks Solana as still syncing while the missing ones are added.
+- A tool call that cost more than $0.75 is now in the external figures when its transaction matches a sale in our records or was checked by hand. Other transfers that large are still left out.
+
 ## v2.29.22 - 2027-01-01
 
 ### 2027-01-01 (A new error code in the packages, a header on answers kept without a key, privacy page updates and corrected price claims)

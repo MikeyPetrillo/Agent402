@@ -175,7 +175,7 @@ export function revenueWindowTotals(daily, tempo, w, concentration) {
     externalPayments: t.externalPayments,
     settlements: t.settlements,
     buyers: Number(concentration?.buyers || 0),
-    note: "Summed from the charted series for this window: on-chain settlements to our wallets plus Tempo MPP settlements." + (lightning ? " Lightning sales are in it too, as chain lightning, from our sale records." : "") + " externalUsd and externalPayments are money from others; settlements counts ours too. buyers is distinct outside wallets with an exposed payer (see concentration.scope).",
+    note: "Summed from the charted series for this window: on-chain settlements to our wallets plus Tempo MPP settlements." + (lightning ? " Lightning sales are in it too, as chain lightning, from our sale records." : "") + " Card payments, which the all-time headline includes, are not in this series. externalUsd and externalPayments are money from others; settlements counts ours too. buyers is distinct outside wallets with an exposed payer (see concentration.scope).",
   };
 }
 

@@ -185,16 +185,19 @@ and these are the receipts:</p>
 <p>The <a href="/revenue">transactions page</a> shows two kinds of number and keeps them apart on purpose.</p>
 <ul>
   <li><strong>Revenue</strong> is external only, and external payments lead the page. A payment counts as external when it comes from a wallet that is
-  not ours (canary, test and funding wallets are excluded) and is per-call sized, at most $${MAX_CALL_USD};
-  anything bigger is funding or a test, not a buy. The chart's "Internal" filter shows the excluded traffic
+  not ours (canary, test and funding wallets are excluded) and is per-call sized, at most $${MAX_CALL_USD}.
+  A bigger transfer counts only when it is matched to a purchase; any other is left out. The total
+  also includes card payments (reports, monitor invoices, credit packs, seller ads and tool calls paid by card), each
+  once, less anything refunded or disputed; they have no on-chain record, so they come from our sale records. A call paid from credits is not
+  counted again. The chart's "Internal" filter shows the excluded traffic
   explicitly rather than hiding it.</li>
   <li><strong>Throughput</strong> is every settled transaction through our pay rails, our own included. We run
   our own money through the same gates buyers use, continuously: a daily paid canary on every rail, Tempo MPP
   settlements through the day, and weekly full-catalog sweeps. Those are real on-chain transactions, which is the
   point, but they are ours, so they prove the plumbing and never count as earnings.</li>
   <li><strong>MPP</strong> settlements on Base and Celo are the same on-chain USDC transfer as x402 (the shim
-  translates the credential), so they are already inside the on-chain count; only Tempo, MPP's native rail, is
-  added on top. The sales ledger began recording the wire on 2026-07-24, so earlier days read as x402 because
+  translates the credential), so they are already inside the on-chain count. MPP payments on Tempo are added
+  on top, and MPP payments by card are added to the external total. The sales ledger began recording the wire on 2026-07-24, so earlier days read as x402 because
   the wire was not recorded, not because no MPP traffic existed.</li>
   <li><strong>Self-funded (SOR)</strong> revenue is settled to the dedicated spending wallet that buys from outside
   sellers and upstream data for resale. It is real revenue from others and the chart can split it out

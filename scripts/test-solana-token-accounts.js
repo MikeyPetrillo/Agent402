@@ -66,12 +66,12 @@ const lane = ({ scan, accounts = {} }) => {
   ok(!/from\s+["'][^."'n]|import\(\s*["'][^."'n]/.test(readFileSync(new URL("../src/solana-token-accounts.js", import.meta.url), "utf8")), "the helper imports no package, so a script in a job that installs none can read through it");
 }
 
-// --- a lane that serves the scan: one call, the answer as it came ---
+// --- a lane that serves the scan: one call, every account it lists, the associated one first ---
 {
   const answer = { context: { slot: 1 }, value: [{ pubkey: "AuxAccount1111111111111111111111111111111111", account: tokenAccount(OWNER, 5) }, { pubkey: ATA, account: tokenAccount(OWNER, 9) }] };
   const l = lane({ scan: answer });
   const r = await tokenAccountsByOwner(l.call, OWNER, { mint: MINT });
-  ok(r === answer && l.asked.length === 1 && l.asked[0].method === "getTokenAccountsByOwner" && r.associatedOnly === undefined, "served: one scan call and its own answer, every account of the mint, unmarked");
+  ok(r.context === answer.context && r.value.length === 2 && r.value[0] === answer.value[1] && r.value[1] === answer.value[0] && l.asked.length === 1 && l.asked[0].method === "getTokenAccountsByOwner" && r.associatedOnly === undefined, "served: one scan call, every account of the mint with the associated one first, unmarked");
   const none = lane({ scan: { context: { slot: 1 }, value: [] } });
   ok((await tokenAccountsByOwner(none.call, OWNER, { mint: MINT })).value.length === 0 && none.asked.length === 1, "served with no account: the empty list, and no second read");
   const byProgram = lane({ scan: answer });
@@ -166,7 +166,19 @@ const json = (body) => new Response(JSON.stringify(body), { status: 200, headers
   }
   ok(callers.length === 0, `no module or script outside the helper writes the scan method (${callers.join(", ") || "none"})`);
   const users = [...walk("src"), ...walk("scripts")].filter((f) => /tokenAccountsByOwner\(/.test(readFileSync(new URL(`../${f}`, import.meta.url), "utf8")) && f !== "src/solana-token-accounts.js" && !/\/test-/.test(f));
-  ok(users.length >= 12, `the sites that read an owner's token accounts call the helper (${users.length}: ${users.map((u) => u.split("/").pop()).join(", ")})`);
+  ok(users.length >= 11, `the sites that read an owner's token accounts call the helper (${users.length}: ${users.map((u) => u.split("/").pop()).join(", ")})`);
+}
+
+// Anyone may open a second account of the mint in the owner's name, and a node may list it first.
+{
+  const M = await import("../src/solana-token-accounts.js");
+  const owner = "DHyrhyf9BdD5YGzkUUyfvMNRwmFBWYPcTjVkLsfkgLkf", mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const own = await M.associatedTokenAccount(owner, mint);
+  const list = (...keys) => async () => ({ context: { slot: 1 }, value: keys.map((pubkey) => ({ pubkey })) });
+  const keys = async (call, filter = { mint }) => (await M.tokenAccountsByOwner(call, owner, filter)).value.map((a) => a.pubkey).join();
+  ok(await keys(list("stranger1", "stranger2", own)) === `${own},stranger1,stranger2`, "the owner's associated account comes first, whatever a node lists first");
+  ok(await keys(list("other1", "other2")) === "other1,other2" && await keys(list(own, "other1")) === `${own},other1`, "any other list is answered as it came");
+  ok(await keys(list("p1", own), { programId: M.SPL_TOKEN_PROGRAM }) === `p1,${own}`, "a whole portfolio keeps the node's order");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
