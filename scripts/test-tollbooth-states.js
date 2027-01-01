@@ -466,7 +466,7 @@ if (ONLY === "late") {
     const send = async (g) => { const r = await gates[g](new Request("https://site.example/a", { headers })); if (r === null) pages.push(g); return `${g} ${r === null ? 200 : r.status}`; };
     const steps = order.match(/\([A-Z]+\)|[A-Z]/g), got = [await send(steps.shift())];
     first[0](true); await new Promise((r) => setTimeout(r, 10));
-    for (const s of steps) { ahead += 31_000; got.push(...await Promise.all([...s.replace(/[()]/g, "")].map(send))); }
+    for (const s of steps) { ahead += 31_000; for (const answer of await Promise.all([...s.replace(/[()]/g, "")].map(send))) got.push(answer); }
     ok(got[0] === "A 503" && pages.length === 1, `two edge isolates, one store, asked ${order}: one page (${got.join()})`);
   }
 }

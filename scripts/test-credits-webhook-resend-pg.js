@@ -244,7 +244,7 @@ try {
   let skew = 0;
   let noticeThrows = false;
   const givenUp = [], { sendKeyMailGivenUpNotice } = await import("../src/unread-reversal-notice.js");
-  const HOLD = 700, serverOf = async (dir) => {
+  const HOLD = 1_500, serverOf = async (dir) => {
     const cr = createCredits({ stripe: S.stripe, baseUrl: "https://agent402.tools", storeDir: DIR, log: () => {}, now: () => Date.now() + skew, onLoad: (l) => loads.push(l.sessionId), onReceipt: (r) => mailedReceipts.push(r.sessionId), onKeyMailGivenUp: (n) => { givenUp.push(n); if (noticeThrows) throw new Error("the notice is away"); return sendKeyMailGivenUpNotice([n], { ours: () => true }); } });
     await cr.ready();
     const h = createHumanCheckout({ stripe: S.stripe, baseUrl: "https://agent402.tools", storeDir: join(DIR, "reports"), log: () => {}, generate: async (_k, _s, _i, ctx) => { made.push(ctx.buyerKey); return { report: "# R\nbody", title: "t", sources: [], tables: [] }; }, onSale: (x) => sales.push(x.sessionId), onDelivered: (d) => delivered.push(d.sessionId) });
