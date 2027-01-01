@@ -45,6 +45,19 @@ export function signedValidityProblem(paymentPayload: unknown, opts?: { maxSecon
 /** Why a signed payment does not match the priced option or the cap, or null. */
 export function signedPaymentProblem(paymentPayload: unknown, requirements: PaymentAccept, x402Version: number, cap?: number): Promise<string | null>;
 
+/** Whether a value reads as a key, a recovery phrase or an address, so it is never printed. */
+export function readsAsKey(value: unknown): boolean;
+/** Whether the value of a folder setting reads as a key or an address set in the wrong place. */
+export function looksMisplaced(value: unknown): boolean;
+/** Why a folder setting cannot be used, said without its value, or "". */
+export function folderSettingProblem(name: string, value: unknown): string;
+/** Keep values that read as keys out of what `streams` print (default: stdout and stderr). */
+export function hideKeyLikePaths(values: unknown[], streams?: Array<{ write: (...args: any[]) => boolean }>): void;
+/** What is wrong with AGENT402_HOME or AGENT402_OPENCLAW_HOME, or "". */
+export function homeProblem(env?: Record<string, string | undefined>): string;
+/** An RPC error in one line of at most 200 characters, without the address in `rpc`. */
+export function rpcErrorText(e: unknown, rpc?: string): string;
+
 export const STATE_DIR: () => string;
 export const CREDITS_KEY_FILE: () => string;
 export const WALLET_KEY_FILE: () => string;
