@@ -405,6 +405,15 @@ export function createEdgeTollbooth(given = {}) {
     const key = who ? who.id : `${powResource} ${header}`;
     const names = who ? [who.id, ...(who.also || [])] : [key]; // the same payment as any that shares one
     const stop = Date.now() + verifyLimit;
+    // Every way to a page asks the store first: another isolate may have sent it.
+    const firstToServe = async (e) => {
+      if (!who || e.shared || typeof store?.claim !== "function") return true;
+      for (const name of names) {
+        const got = await withTimeLimit(Promise.resolve().then(() => store.claim(`paid:${name}`, rememberUntil(who.expires))), 2000).catch(() => null);
+        if (got?.value === false) return false;
+      }
+      return (e.shared = true);
+    };
     let entry = null;
     for (;;) {
       const at = who ? outcomes.place(names, hashText(`${who.id} ${who.proof}`), who.proof) : key;
@@ -413,7 +422,7 @@ export function createEdgeTollbooth(given = {}) {
       const mine = !who || (e.request === powResource && e.proof === who.proof);
       if (e.state === "used") return { took: "used" };
       if (e.state === "pending" && !mine) return { took: "other" };
-      if (e.state === "pending" || e.state === "checking") {
+      if (e.state === "pending" || e.state === "checking" || e.state === "serving") {
         const now = Date.now();
         if (e.state === "pending" && e.retryAt <= now) { entry = e; e.again(); break; }
         if (now >= stop) return e.state === "pending" ? { took: "unknown", entry: e } : { took: "busy" };
@@ -421,7 +430,12 @@ export function createEdgeTollbooth(given = {}) {
         continue;
       }
       if (!mine) return { took: "other" };
-      if (e.state === "settled") { delivered(e, key, who, request); return { took: "paid" }; }
+      if (e.state === "settled") {
+        e.serve();
+        if (!(await firstToServe(e))) { e.end("used"); return { took: "used" }; }
+        delivered(e, key, who, request);
+        return { took: "paid" };
+      }
       entry = e; e.again(); break;
     }
     const doubt = Boolean(entry?.doubt);
@@ -441,13 +455,7 @@ export function createEdgeTollbooth(given = {}) {
     // isolate that says so.
     const paid = async () => {
       if (!outcomes.take(entry)) return second();
-      if (who && !entry.shared && typeof store?.claim === "function") {
-        for (const name of names) {
-          const got = await withTimeLimit(Promise.resolve().then(() => store.claim(`paid:${name}`, rememberUntil(who.expires))), 2000).catch(() => null);
-          if (got?.value === false) { entry.end("used"); return { took: "used" }; }
-        }
-        entry.shared = true;
-      }
+      if (who && !(await firstToServe(entry))) { entry.end("used"); return { took: "used" }; }
       if (entry) entry.doubt = entry.lost = false;
       settledOnce();
       delivered(entry, key, who, request);

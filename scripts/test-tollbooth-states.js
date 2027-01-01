@@ -454,6 +454,23 @@ if (ONLY === "late") {
   }
 }
 
+// Two isolates of the edge gate and one store: a payment that lands late in the first is one page between them.
+if (ONLY === "late") {
+  for (const order of ["ABAA", "AABB", "ABBA", "A(AB)", "A(AA)B"]) {
+    const claims = new Set(), pages = [], first = [];
+    const store = { claim: async (k) => { await new Promise((r) => setTimeout(r, 5)); return claims.has(k) ? false : Boolean(claims.add(k)); } };
+    const verifyX402 = () => (first.length ? Promise.resolve(true) : new Promise((yes) => first.push(yes))); // one transfer, and the same yes each time
+    const make = () => createEdgeTollbooth({ payTo: PAYTO, secret: SECRET, powDifficulty: 6, mode: "all", verifyTimeoutMs: 60, verifyX402, store });
+    const gates = { A: make(), B: make() };
+    const headers = { "user-agent": BOT, "payment-signature": b64({ x402Version: 2, accepted: TERMS, payload: { signature: `0x${randomBytes(65).toString("hex")}`, authorization: { from: `0x${randomBytes(20).toString("hex")}`, to: PAYTO, value: TERMS.amount, validAfter: "0", validBefore: String(Math.floor(Date.now() / 1000) + 600), nonce: `0x${randomBytes(32).toString("hex")}` } } }) };
+    const send = async (g) => { const r = await gates[g](new Request("https://site.example/a", { headers })); if (r === null) pages.push(g); return `${g} ${r === null ? 200 : r.status}`; };
+    const steps = order.match(/\([A-Z]+\)|[A-Z]/g), got = [await send(steps.shift())];
+    first[0](true); await new Promise((r) => setTimeout(r, 10));
+    for (const s of steps) { ahead += 31_000; got.push(...await Promise.all([...s.replace(/[()]/g, "")].map(send))); }
+    ok(got[0] === "A 503" && pages.length === 1, `two edge isolates, one store, asked ${order}: one page (${got.join()})`);
+  }
+}
+
 // A gate stopped between the landing and the page: the next one owes the page.
 if (ONLY === "late") {
   const one = createOutcomes(), e = one.open("x402 k", "checking", { request: "r", proof: "p", keepUntil: Date.now() + 600_000 });
