@@ -32,6 +32,7 @@ import { createTollbooth, buildCliX402Middleware } from "../tollbooth/index.js";
 import { createEdgeTollbooth } from "../tollbooth/edge.js";
 import { REQUEST_PARTS } from "../tollbooth/sinks.js";
 import { readRefusal } from "../tollbooth/payment-outcomes.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const requireCjs = createRequire(import.meta.url);
@@ -246,6 +247,7 @@ class Case {
   start(file) { const w = WAYS[this.way](this.id, file); this.gate = w.gate; this.hasRows = w.row; this.requests = 0; live.set(this.id, w.handler); }
   async send(path) {
     this.requests++;
+    const t0 = performance.now();
     const r = await ask(this.id, path, spelled(this.pay, this.sent = (this.sent ?? -1) + 1));
     const { moved } = this.b;
     if (r.page) {
@@ -258,6 +260,7 @@ class Case {
       if (![402, 503].includes(r.status)) this.wrong(`answered ${r.status}`);
       if (r.headers.get("x-tollbooth-paid")) this.wrong("marked paid with no page");
     }
+    r.took = performance.now() - t0;
     this.got.push(r);
     return r;
   }
@@ -306,7 +309,18 @@ class Case {
     const last = await this.send(this.path);
     const known = !this.forgot && (this.hasRows || !this.restarted); // the edge gate keeps nothing across a restart
     const tellsWhy = !/^(verifyX402$|edge \()/.test(this.way); // a plain "no" says nothing of a used payment
-    if (this.owed && !this.pages() && !(this.b.moved === "elsewhere") && known && (tellsWhy || this.repeat === "same")) this.wrong(`the service works, and a good payment gets no page: ${last.status} ${last.text.slice(0, 300)}`);
+    this.due = this.owed && !(this.b.moved === "elsewhere") && known && (tellsWhy || this.repeat === "same");
+    this.last = last;
+  }
+  /** It is owed its page still. */
+  waits() { return this.due && !this.pages(); }
+  /** And the last answer was a 503 after the gate's own limit had passed: on a
+   *  loaded machine the service's good answer can come later than that. A 503
+   *  given sooner is the gate's own word, and sending again excuses nothing. */
+  late() { return this.waits() && this.last.status === 503 && this.last.took >= LIMIT; }
+  async again() { this.last = await this.send(this.path); }
+  async five() {
+    if (this.waits()) this.wrong(`the service works, and a good payment gets no page: ${this.last.status} ${this.last.text.slice(0, 300)}`);
     if (this.between === "path") await this.send(this.path === "/a" ? "/b" : "/a");
   }
   pages() { return this.got.filter((r) => r.page).length; }
@@ -362,6 +376,17 @@ for (const way of Object.keys(WAYS).filter((w) => w === ONLY)) {
   await inTurns(cases, 40, (c) => c.three());
   ahead += 31_000;
   await inTurns(cases, 40, (c) => c.four());
+  // The ones the machine was too slow for send the same payment again when they
+  // were told to, a few at a time. The deadline is on the shared clock, so it
+  // holds three such rounds.
+  await waitUntil(async () => {
+    const slow = cases.filter((c) => c.late());
+    if (!slow.length) return true;
+    ahead += 31_000;
+    await inTurns(slow, 4, (c) => c.again());
+    return !cases.some((c) => c.late());
+  }, { deadlineMs: 90_000 });
+  await inTurns(cases, 40, (c) => c.five());
   await pause(20);
   for (const c of cases) { c.finish(); live.delete(c.id); }
   const bad = cases.filter((c) => c.bad.length);

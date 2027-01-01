@@ -17,7 +17,7 @@
   "/privacy": {
     "status": 200,
     "bytes": 145408,
-    "sha256": "3f8e3270b9912ddd414e29ca6aa0939eb5d90bf9ef44ee569a6a2e76d30e7e0b"
+    "sha256": "439d95aba7d7c10c0ba94cdc2b052b36592b56251acfce99c1572f72452d8e0d"
   },
   "/security": {
     "status": 200,
@@ -36,8 +36,8 @@
   },
   "/changelog": {
     "status": 200,
-    "bytes": 177093,
-    "sha256": "eb026b3b212314dbf3efc87f5aad5588a18742fd17467c97d192a140506081fc"
+    "bytes": 188515,
+    "sha256": "34bbe8e64b035c1c8b0d04e5ea3d8f6c2e7293df83548ffeb6e10376dd1a78f0"
   },
   "/blog": {
     "status": 200,
@@ -46,8 +46,8 @@
   },
   "/pricing": {
     "status": 200,
-    "bytes": 114938,
-    "sha256": "c1d556b683a6f1b7d1810ab2c7da9932e50267c9817431ae178c951be45c5a42"
+    "bytes": 115400,
+    "sha256": "93f696a270b11bbbbf93a86a500aa9e4dfd2d086049a001c4e266ac4c3c68d7f"
   },
   "/status": {
     "status": 200,
@@ -131,13 +131,13 @@
   },
   "/crawler": {
     "status": 200,
-    "bytes": 109552,
-    "sha256": "c31010cf37e425d19a3d684b3d771e7930537454a84b6b5c886835a8179c5bbd"
+    "bytes": 109523,
+    "sha256": "5b0126059b96a123cc69933222507c64ee93ca4375c0dbd25ff8635445c9b1fa"
   },
   "/llms-full.txt": {
     "status": 200,
-    "bytes": 381137,
-    "sha256": "394ea741804af9ea14146b06bf079e1b170a30f2fb135f31de83574fbfad1033"
+    "bytes": 381146,
+    "sha256": "79f886b4298fb27ff43c6d65d48d3c09a232e45f938f4f4c3d659dc873c0be59"
   },
   "/SKILL.md": {
     "status": 200,

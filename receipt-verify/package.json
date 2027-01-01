@@ -17,6 +17,7 @@
   "files": [
     "index.js",
     "index.d.ts",
+    "sample",
     "README.md",
     "LICENSE"
   ],

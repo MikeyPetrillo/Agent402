@@ -258,6 +258,8 @@ export async function agent402Actions({ baseUrl, fetchImpl = globalThis.fetch, z
         if (e?.name === "SpendingLimitError" && (e.limit === "maxPerCallUsd" || e.details?.limit === "maxPerCallUsd") && typeof e.message === "string" && !/set it to 0 or "off"/.test(e.message)) {
           e.message += `; nothing was signed. Raise maxPerCallUsd (default $${DEFAULT_MAX_PER_CALL_USD}), or set it to 0 or "off", to allow it`;
         }
+        // The model holds agent402_find, not the client.
+        if (e?.code === "UNKNOWN_TOOL") { e.message = `unknown tool "${slug}": use agent402_find to discover one`; e.findTool = "agent402_find"; }
         throw e;
       }
       return typeof out === "string" ? out : JSON.stringify(out);

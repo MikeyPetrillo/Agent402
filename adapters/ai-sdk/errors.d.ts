@@ -88,7 +88,9 @@ export class SpendingLimitError extends Agent402ErrorBase {
 }
 /** No tool has this slug in the catalog that was read. Nothing was sent. */
 export class UnknownToolError extends Agent402ErrorBase {
-  constructor(slug: string, message?: string);
+  constructor(slug: string, message?: string, options?: { findTool?: string });
+  /** The search tool the model was given, when there is one: nextStep points to it. */
+  findTool?: string;
   code: "UNKNOWN_TOOL";
   slug: string;
   status: 404;

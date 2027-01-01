@@ -272,6 +272,7 @@ function callFailure(slug, e) {
   if (e?.code === "INSUFFICIENT_FUNDS") {
     return failed(`Agent402 ${slug} was not paid for: the paying wallet does not hold enough (${msg}). Do not call it again until the wallet is funded; pick a free-tier tool from agent402_find meanwhile.`);
   }
+  if (e?.code === "UNKNOWN_TOOL") return failed(`Agent402 ${slug} failed [UNKNOWN_TOOL]: no tool has this slug. Find one with agent402_find, then call it by the slug it returns.`);
   // A credits refusal says to top up, change a limit or use a wallet.
   const next = e?.credits === true && e.status === 402 ? ` ${toolErrorResult(e).error.nextStep}` : "";
   return failed(`Agent402 ${slug} failed${typeof e?.code === "string" ? ` [${e.code}]` : ""}: ${msg}${next}`);

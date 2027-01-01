@@ -3,8 +3,9 @@
 // ./test-surface.js holds the README to it: every setting the README names is
 // here, every setting here is in the README and in `--help`, and the hosts
 // the README says `init` sets up are the hosts named here. It imports only
-// node:fs, so the start-up path stays as light as it was.
+// node:fs and node:path, so the start-up path stays as light as it was.
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 /** This package's version, from its own package.json: beside this file in the
  *  npm package, one folder up in the desktop bundle (which keeps the package's
@@ -82,7 +83,7 @@ export const SETTINGS = Object.freeze([
   ["AGENT402_OUTSIDE_MAX_PER_SELLER_DAY", "pay.fetch: most USD to one seller per UTC day (default 2)"],
   ["AGENT402_OUTSIDE_AUTO_USD", "pay.fetch: pay a known seller without asking below this (default 0.05)"],
   ["AGENT402_OUTSIDE_SESSIONS", "pay.fetch: only (default), prefer or off: when an MPP session is opened"],
-  ["AGENT402_PURCHASE_RECORD_URL", "pay.fetch: https address of a purchase record you choose (default: none)"],
+  ["AGENT402_PURCHASE_RECORD_URL", "pay.fetch: public https address of a purchase record you choose (default: none)"],
   ["AGENT402_ALLOW_PRIVATE_URLS", "1: pay.fetch may reach a private or loopback address"],
   ["AGENT402_LINK_PAY", "on: pay.fetch may pay card sellers through your own Link CLI"],
   ["AGENT402_LINK_CLI", "the Link CLI command, when it is not link-cli on the PATH"],
@@ -136,15 +137,47 @@ export function ownServerUrl(env = process.env) {
 }
 /** Where this run's server is: the one AGENT402_URL names, or the default. */
 export const serverUrl = (env = process.env) => ownServerUrl(env) || "https://agent402.tools";
+/** Every AGENT402_KEY_STORE value but auto (the default). */
+export const KEY_STORE_VALUES = Object.freeze(["macos", "windows", "secret-tool", "file", "off"]);
+/** Where this run keeps its keys, when that is not the default place:
+ *  AGENT402_CONFIG_DIR (made absolute: a client starts the server from a
+ *  folder of its own) and AGENT402_KEY_STORE, each only when it is set. Never
+ *  a key or any other setting. */
+export function storeSettings(env = process.env) {
+  const dir = String(env.AGENT402_CONFIG_DIR || "").trim();
+  const store = String(env.AGENT402_KEY_STORE || "").trim().toLowerCase();
+  return { ...(dir ? { AGENT402_CONFIG_DIR: resolve(dir) } : {}), ...(KEY_STORE_VALUES.includes(store) ? { AGENT402_KEY_STORE: store } : {}) };
+}
+/** The settings a client entry made by this run carries: the server it uses
+ *  and where its keys are kept, so the server the client starts reads the key
+ *  stored here. {} when all are the defaults. */
+export function entrySettings(env = process.env) {
+  const url = ownServerUrl(env);
+  return { ...(url ? { AGENT402_URL: url } : {}), ...storeSettings(env) };
+}
+/** One argument as a person pastes it into a shell, quoted only when it has to be. */
+export function shellWord(text, platform = process.platform) {
+  const s = String(text);
+  if (platform === "win32") return /^[\w@%+=:,.~/\\-]+$/.test(s) ? s : `"${s.replace(/"/g, "")}"`;
+  return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
+}
+/** The first argument a command that takes `known` ones does not know, as
+ *  printed back ("" when there is none). */
+export function unknownOptionText(argv, known = []) {
+  const a = argv.find((x) => !known.includes(x));
+  return a === undefined ? "" : `unknown option ${String(a).replace(/[^\x20-\x7e]/g, "?").slice(0, 40)}`;
+}
 /** `npx -y agent402-mcp@<version> <rest>` as a person pastes it: with another
- *  server configured the line names it, or a new terminal would run the
- *  command against the default one. */
+ *  server or another place for the keys configured, the line names it, or a
+ *  new terminal would run the command against the default one. */
 export function pasteCommand(rest, { version = packageVersion(), env = process.env, platform = process.platform } = {}) {
   const run = `npx -y agent402-mcp@${version}${rest ? ` ${rest}` : ""}`;
   const url = ownServerUrl(env).replaceAll("'", "%27");
-  if (!url) return run;
-  if (platform === "win32") return `cmd /c "set AGENT402_URL=${url.replace(/[&^|<>()%]/g, "^$&")}&& ${run}"`;
-  return `AGENT402_URL=${/^[\w:/.%~[\]-]+$/.test(url) && !/[[\]]/.test(url) ? url : `'${url}'`} ${run}`;
+  const store = Object.entries(storeSettings(env));
+  if (!url && !store.length) return run;
+  if (platform === "win32") return `cmd /c "${[...(url ? [["AGENT402_URL", url]] : []), ...store].map(([k, v]) => `set ${k}=${v.replace(/[&^|<>()%]/g, "^$&")}&& `).join("")}${run}"`;
+  const words = url ? [`AGENT402_URL=${/^[\w:/.%~[\]-]+$/.test(url) && !/[[\]]/.test(url) ? url : `'${url}'`}`] : [];
+  return [...words, ...store.map(([k, v]) => `${k}=${shellWord(v, platform)}`), run].join(" ");
 }
 
 /** What `--help` prints. */

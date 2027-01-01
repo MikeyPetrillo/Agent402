@@ -426,7 +426,8 @@ export const callAction = {
     try {
       out = await client.call(slug, params);
     } catch (e) {
-      const msg = errorText(e);
+      // The agent holds AGENT402_FIND, not the client.
+      const msg = e?.code === "UNKNOWN_TOOL" ? `unknown tool "${slug}": use AGENT402_FIND to discover one` : errorText(e);
       const code = e?.name === "SpendingLimitError" || /exceeds maxPerCallUsd|dailyLimitUsd|maxPerHostUsd/.test(msg) ? "spend_limit"
         : e?.code === "INSUFFICIENT_FUNDS" ? "insufficient_funds"
         : e?.code === "BAD_INPUT" ? "invalid_parameters"

@@ -362,10 +362,12 @@ Loaded when an index, discovery, router or buyer file is read.
   status starts nothing; any proof clears the clock; a route we never asked is never dropped by it; at most
   `PROOF_CLOCKS_MAX` (a quarter of the mark store) clocks are held, past which none starts
   (`scripts/test-index-live-proof.js`, a fake clock).
-- **A declared route hidden by one 410** is asked again about once a day while the seller's own documents
+- **A declared route hidden by one 410** is asked again about once a week while the seller's own documents
   still list it (`reaskDeclaredGone`, `GONE_REASK_AFTER_MS`): own verb only, at most `GONE_REASK_PER_CRAWL`
   (3) a crawl, longest unasked first, inside the probe budget and the seller's load controls. Only a live
-  402 lifts the mark; another 410 renews it; any other answer keeps the route hidden (`asked` on the mark).
+  402 lifts the mark, and the ordinary pass reads that answer instead of asking again; another 410 renews it;
+  any other answer keeps the route hidden (`asked` on the mark). The mark also carries the refusal hold, and a
+  row back after the mark lapsed takes both over, so the route keeps the per-route interval above throughout.
   A route nobody declares waits out `GONE_ROUTE_TTL_MS`. Log line `gone-reask:` (`scripts/test-gone-reask.js`).
 - **A price belongs to its verb:** a manifest price written for named verbs is lent only to a row of one of
   those verbs (`pathPriceFitsRow`; the path's chains are still lent), and a single manifest entry whose verb

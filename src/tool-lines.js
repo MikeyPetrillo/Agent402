@@ -389,7 +389,7 @@ export const TOOL_LINES = Object.freeze({
   // computed crypto
   "crypto-indicators": "Technical indicators for one perpetual, computed from Hyperliquid candles.",
   "crypto-market-pulse": "One-call market breadth snapshot across every perpetual listed on Hyperliquid.",
-  "funding-screener": "Perpetual funding for one coin across every listed derivatives venue.",
+  "funding-screener": "Perpetual funding for one coin across derivatives venues, compared on 8-hour rates.",
   "stablecoin-depeg-watch": "Every USD stablecoin above a market-cap floor, flagged ones first.",
   "exchange-spread": "One coin's price across major venues, measured against the cross-venue median.",
   "exchange-tickers": "A market-quality board for one exchange, computed over its largest markets by volume.",

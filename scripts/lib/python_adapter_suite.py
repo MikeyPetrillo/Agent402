@@ -351,6 +351,9 @@ def run(ok, mod, build, package_dir, throws):
         codes = {k: code_of(e) for k, e in cases.items()}
         ok(codes == {"wrong": "PAYMENT_REFUSED", "walletonly": "PAYMENT_REFUSED", "badinput": "BAD_INPUT", "unknown": "UNKNOWN_TOOL", "none": "PAYMENT_SETUP_REQUIRED", "dead": "NETWORK_ERROR", "cap": "SPENDING_LIMIT"},
            f"each failure has the code the JavaScript packages give it ({codes})")
+        # The message and the advice beside it name the same search tool.
+        told = mod._shared.next_step(cases["unknown"]) if throws else text_of(cases["unknown"])
+        ok("agent402_find" in text_of(cases["unknown"]) and "agent402_find" in told and "you were given" not in told, f"an unknown slug points to agent402_find, in the message and in what to do next ({told})")
         ok(mod.PAYMENT_SETUP_REQUIRED == "PAYMENT_SETUP_REQUIRED" and mod.WALLET_REQUIRED == mod.PAYMENT_SETUP_REQUIRED and mod.WalletRequiredError.code == mod.WALLET_REQUIRED
            and mod.WalletRequiredError.legacy_code == "WALLET_REQUIRED" and not hasattr(mod.BadInputError, "legacy_code") and codes["none"] == mod.WALLET_REQUIRED,
            "WALLET_REQUIRED is the constant PAYMENT_SETUP_REQUIRED, and the error keeps the older code as legacy_code")

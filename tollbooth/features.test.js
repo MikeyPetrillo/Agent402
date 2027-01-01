@@ -1059,6 +1059,7 @@ function helpers() {
   const d = spawnSync(process.execPath, [(await import("node:url")).fileURLToPath(new URL("./demo.js", import.meta.url))], { encoding: "utf8", timeout: 60_000 });
   ok(d.status === 0 && /paid via pow/.test(d.stdout) && JSON.parse(rf(new URL("./package.json", import.meta.url), "utf8")).files.includes("demo.js") && /node node_modules\/agent402-tollbooth\/demo\.js/.test(rf(new URL("./REFERENCE.md", import.meta.url), "utf8")),
     `demo.js is in the package and runs end to end (exit ${d.status}: ${String(d.stderr).slice(0, 200)})`);
+  ok(d.stderr === "", `the demo opens with no warning about its own setup (${String(d.stderr).slice(0, 200)})`);
 }
 
 // --- the Next.js template: every TOLLBOOTH_ name reaches the gate, and the dashboard folder is one Next serves ---

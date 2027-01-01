@@ -16,7 +16,7 @@ import { escapeHtml as esc, headerText } from "./email-text.js";
 import { weeklyNoteOn, hostOf, noteDay, noteFrom, noteHtml } from "./seller-weekly-note-copy.js";
 
 /** Which wording a seller agreed to; kept with the choice. Change it with the words below. */
-export const FIRST_SALE_CONSENT = "2026-12-31.3";
+export const FIRST_SALE_CONSENT = "2027-01-01.1";
 export const firstSaleMailAsked = (env = process.env) => String(env.SELLER_FIRST_SALE_MAIL || "").trim().toLowerCase() === "on";
 export const firstSaleMailOn = (env = process.env) => firstSaleMailAsked(env) && weeklyNoteOn(env);
 

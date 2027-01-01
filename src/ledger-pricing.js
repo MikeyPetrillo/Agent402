@@ -103,11 +103,11 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   const rowLabel = (label, href = null) => {
     const at = label.indexOf(": ");
     const text = (n) => (n.startsWith("/") ? `<code>${esc(n)}</code>` : esc(n));
-    const name = (n) => (href ? `<a href="${esc(href)}" style="color:var(--ink);">${text(n)}</a>` : text(n));
+    const name = (n) => (href ? `<a class="pr-name" href="${esc(href)}">${text(n)}</a>` : text(n));
     return at < 0 ? name(label) : `${name(label.slice(0, at))}<span class="pr-note"><span class="pr-sep">: </span>${esc(label.slice(at + 2))}</span>`;
   };
   const receiptRow = (label, price, isLast, href = null) =>
-    `<div class="pr-row" style="display:flex;align-items:baseline;gap:var(--sp-2);padding:var(--sp-3) var(--sp-4h);${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><span>${rowLabel(label, href)}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:var(--accent);">${esc(price)}</span></div>`;
+    `<div class="pr-row" style="display:flex;align-items:baseline;gap:var(--sp-2);padding:var(--sp-3) var(--sp-4h);${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><span>${rowLabel(label, href)}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:var(--accent);white-space:nowrap;">${esc(price)}</span></div>`;
 
   const CHEAP_CATEGORIES = new Set(["text", "math", "encoding", "time", "validation", "conversion"]);
   // A tool's own page, only for a tool this catalog serves. The market data
@@ -119,7 +119,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
     ["Payments and x402: decode, verify, quote, audit", priceLabel(tools, (t) => t.category === "payments" || t.category === "x402")],
     ["Article extract: clean markdown out", priceLabel(tools, (t) => t.slug === "extract"), toolHref("extract")],
     ["Headless browser: render and screenshot (real Chromium)", priceLabel(tools, (t) => t.slug === "render" || t.slug === "screenshot"), toolHref("render")],
-    ["Web search and cited answers: search, news, answer", priceLabel(tools, (t) => ["search", "search-news", "answer"].includes(t.slug)), toolHref("search")],
+    ["Web search: results, news, cited answers", priceLabel(tools, (t) => ["search", "search-news", "answer"].includes(t.slug)), toolHref("search")],
     [`Market data: ${tools.some((t) => t.slug === "stock-quote") ? "stock and " : ""}crypto quotes, perp funding`, priceLabel(tools, (t) => ["stock-quote", "crypto-price", "perp-funding", "perp-basis"].includes(t.slug))],
     ["Text to speech: three voice tiers", priceLabel(tools, (t) => ["tts-lite", "tts", "tts-hd"].includes(t.slug)), "/speech"],
     ["Transcription: audio to text", priceLabel(tools, (t) => ["transcribe", "transcribe-pro"].includes(t.slug)), "/speech"],
@@ -142,6 +142,8 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   ].filter((r) => r[1]);
 
   const extraCss = `
+/* A name that links: one line, and a target of at least 24px. */
+.pr-name{display:inline-flex;align-items:center;min-height:24px;white-space:nowrap;color:var(--ink)}
 /* Under 360px a row puts its price under its label, with no leader between. */
 @media (max-width:359px){.pr-row{flex-wrap:wrap}.pr-row > span:nth-child(2){display:none}}
 @media (max-width:600px){.pr-note{display:block;color:var(--muted);font-family:var(--font-body);font-size:var(--fs-sm);line-height:1.45}.pr-sep{display:none}}

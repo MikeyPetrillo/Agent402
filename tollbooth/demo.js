@@ -13,7 +13,10 @@ const lz = (buf) => { let b = 0; for (const x of buf) { if (x === 0) { b += 8; c
 
 // A "premium content" site, fronted by the tollbooth.
 const app = express();
-app.use(createTollbooth({ price: "$0.002", payTo: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", powDifficulty: 18 }));
+// Nothing here settles a USDC payment (verifyX402 refuses every one): the
+// crawler below pays with proof-of-work. A real gate passes a settling x402
+// middleware instead. The preset is the default one, named.
+app.use(createTollbooth({ price: "$0.002", payTo: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", verifyX402: () => false, preset: "training+search", powDifficulty: 18 }));
 app.use((_req, res) => res.send("📄 The Future of Machine Payments: full article text…"));
 const server = app.listen(0);
 const base = `http://localhost:${server.address().port}`;

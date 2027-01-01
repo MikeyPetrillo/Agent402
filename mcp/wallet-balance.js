@@ -171,7 +171,7 @@ export function shortRows(options, balances) {
   return rows;
 }
 /** An amount with every digit that matters ("$0.00", "$0.0125", "$0.000001"). */
-const exactUsd = (usd) => { const s = usd.toFixed(6).replace(/0{1,4}$/, ""); return usd > 0 && Number(s) === 0 ? "less than $0.000001" : `$${s}`; };
+export const exactUsd = (usd) => { const s = usd.toFixed(6).replace(/0{1,4}$/, ""); return usd > 0 && Number(s) === 0 ? "less than $0.000001" : `$${s}`; };
 export function shortText(rows) {
   return `The wallet holds too little on every network it can pay this 402 on: ${rows.map((r) => `${r.asset} on ${networkName(r.network)} asks ${exactUsd(r.priceUsd)}, holds ${exactUsd(r.balanceUsd)}, ${exactUsd(r.shortUsd)} short`).join("; ")}. No payment was signed.`;
 }
@@ -238,6 +238,9 @@ export function withCoveredNetwork(client, { wallets, read, canRead, prefs = [],
  *                  "read" (usd is a number), "unknown" (the read failed) or
  *                  "not-read" (no RPC is read for it on this server)
  * note(net,usd) -> record what a seller's refusal said the wallet holds
+ * known(net, address, usd) -> what was read of it earlier, or null: it reads
+ *                  again only when that is old and was below `usd`, so a
+ *                  wallet funded since is not called short
  */
 export function createBalanceReader({ wallets, rpc: rpcOf, fetchImpl = globalThis.fetch, timeoutMs = BALANCE_TIMEOUT_MS, ttlMs = BALANCE_TTL_MS, now = () => Date.now() }) {
   const kept = new Map(); // network -> { at, row }
@@ -270,6 +273,12 @@ export function createBalanceReader({ wallets, rpc: rpcOf, fetchImpl = globalThi
     note(network, address, usd) {
       if (!Number.isFinite(usd) || usd < 0 || typeof address !== "string") return;
       kept.set(network, { at: now(), row: { network, caip2: network === "solana" ? SOLANA_CAIP2 : BASE_CAIP2, asset: "USDC", address, usd, state: "read" } });
+    },
+    async known(network, address, usd) {
+      const row = kept.get(network)?.row;
+      if (!row || row.address !== address) return null;
+      if (!(row.usd < usd)) return row.usd;
+      return (await one(network, row.caip2, address, network === "solana" ? readSolanaUsdc : readBaseUsdc)).usd;
     },
     forget() { kept.clear(); },
   };

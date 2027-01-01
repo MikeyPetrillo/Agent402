@@ -98,7 +98,7 @@ ok(distinct.length === 1, `every adapter README's OpenAI example names one model
   const ledger = read("mcp/spend-ledger.js"), setup = read("mcp/setup.js"), walletNew = read("mcp/wallet-new.js");
   ok(!/SUGGESTED_DAY_CAP/.test(ledger + setup + walletNew + read("mcp/index.js")), "agent402-mcp declares no suggested daily cap");
   const { configSnippets } = await import("../mcp/setup.js");
-  const sn = configSnippets("9.9.9");
+  const sn = configSnippets("9.9.9", { env: {} });
   ok(!/MAX_USD_PER_DAY/.test(JSON.stringify(sn)), `the config setup and wallet new print writes no daily cap (${sn.claudeCode})`);
   const { DAY_CAP_HOW } = await import("../mcp/spend-ledger.js");
   ok(/AGENT402_MAX_USD_PER_DAY=/.test(DAY_CAP_HOW) && /No daily spending cap is set/.test(DAY_CAP_HOW) && /say\(DAY_CAP_HOW\)/.test(setup) && /say\(DAY_CAP_HOW\)/.test(walletNew), "setup and wallet new print one line showing how to set a daily cap");

@@ -283,6 +283,19 @@ ok(code === 0 && /check <receipt>/.test(lines.join("")), "--help prints the usag
     missed.push(await named(["check", good, ...K, "--body", `${dir}/answer.json`, "--body", `${dir}/other.json`], "--body is given twice."));
     missed.push(await named(["check-inclusion", good, ...K, "--proof", `${dir}/k.json`, "--commitment", "x", "--entry", `${dir}/noentry.json`], "give --commitment or --entry, not both."));
     ok(missed.filter(Boolean).length === 0, `an option with no value, an empty one, an unknown one or one given twice exits 2 and is named (${missed.filter(Boolean).slice(0, 3).join("; ") || "none missed"})`);
+    // An option typed with one dash or another dash, and an argument too many, never leave a check out quietly.
+    {
+      const { DEFAULT_KEYS_URL } = await import("./index.js");
+      const wrongFile = `${dir}/other.json`, short = (x) => x.slice(0, 40), left = [];
+      const base = { pin: [], check: [good, ...K], "check-report": [wrongFile, ...K], "check-offer": ["offer", ...K], "check-inclusion": [good, "--proof", `${dir}/k.json`, "--root", D, ...K], "read-root": ["--day", "2026-11-21"] };
+      for (const [cmd, args] of Object.entries(base)) for (const dash of ["-body", "-body-sha256", "-", "\u2014body", "\u2013body", "\u2212body", "\uff0d\uff0dbody"]) left.push(await named([cmd, ...args, dash, wrongFile], `${cmd} has no option ${dash}.`), await named([cmd, dash, wrongFile, ...args], `${cmd} has no option ${dash}.`));
+      for (const cmd of ["check", "check-offer", "check-inclusion"]) for (const extra of [wrongFile, good, D]) left.push(await named([cmd, ...base[cmd], extra], `${cmd} takes one ${cmd === "check-offer" ? "offer" : "receipt"}, and ${short(extra)} is one argument too many.`));
+      for (const cmd of ["pin", "read-root"]) left.push(await named([cmd, ...base[cmd], DEFAULT_KEYS_URL], `${cmd} takes options only, and ${short(DEFAULT_KEYS_URL)} is one argument too many.`));
+      left.push(await named(["check", good, ...K, "--body", "-body-sha256"], "--body needs a value."), await named(["check", good, ...K, ""], "check takes one receipt, and an empty argument is one argument too many."), await named(["-check", good], "there is no command -check."));
+      ok(left.filter(Boolean).length === 0, `on every command an argument that starts with any dash and is no option, and one argument too many, exit 2 and are named (${left.filter(Boolean).slice(0, 3).join("; ") || "none missed"})`);
+      const two = await run(["check-report", `${dir}/k.json`, `${dir}/k.json`, ...K]);
+      ok(two.c === 1 && two.err === "", "control: check-report still takes several files");
+    }
     const both = await run(["check", good, ...K, "--body", `${dir}/answer.json`, "--body-sha256", D]);
     ok(both.c === 1 && /response_mismatch/.test(both.out), "a body and a digest given together are both checked");
   }
@@ -292,6 +305,43 @@ ok(code === 0 && /check <receipt>/.test(lines.join("")), "--help prints the usag
     ok(why({ body: "" }) === "response_mismatch" && why({ bodySha256: "" }) === "response_mismatch" && why({ body: answer, bodySha256: "" }) === "response_mismatch" && why({ body: answer, bodySha256: "ab".repeat(32) }) === "response_mismatch", "verifyReceipt: an empty body or digest is checked, and both are when both are given");
     ok(["", 0, false, [], "POST /api/hash", {}].every((request) => why({ request }) === "request_mismatch"), "verifyReceipt: a request that is empty or not an object is a mismatch, not a check left out");
     ok(why({ body: undefined, bodySha256: null, request: null }) === null, "control: null and undefined mean not given");
+  }
+  // No pin file yet: the error gives the command that makes it.
+  {
+    const at = `${dir}/none.json`, said = async (...args) => (await run([...args, "--keys", at])).thrown;
+    const want = `there is no pinned key file ${at}. Pin the keys first: agent402-receipt-verify pin --out ${at}`;
+    ok(await said("check", good) === want && await said("check-report", `${dir}/k.json`) === want && await said("check-inclusion", good, "--proof", `${dir}/k.json`, "--root", "ab".repeat(32)) === want, "a check with no pin file says to run pin first, for that file");
+    ok(await said("check-offer", "offer") === `there is no pinned key file ${at}. Pin the keys first: agent402-receipt-verify pin --keys-url ${DEFAULT_OFFER_KEYS_URL} --out ${at}`, "check-offer with no pin file names the offer keys' own pin command");
+    const from = process.cwd(); process.chdir(dir);
+    const plain = (await run(["check", good])).thrown; process.chdir(from);
+    ok(plain === "there is no pinned key file agent402-receipt-keys.json. Pin the keys first: agent402-receipt-verify pin", "with no --keys it is the plain pin command");
+    ok(/not a pinned key file/.test((await run(["check", good, "--keys", `${dir}/answer.json`])).thrown), "control: a file that is there and is no pin keeps its own error");
+  }
+  // A receipt's iat is a date string. Anything else is named as that, not as a key out of its window.
+  {
+    const why = (iat) => verifyReceipt(mint(CUR, "cur", record(iat)), { keys: pin }).reason;
+    ok([1795132800, 1795132800000, "1795132800", "soon", null, undefined, {}, true].every((iat) => why(iat) === "iat_not_a_date"), "a receipt whose iat is a number or no date is iat_not_a_date");
+    ok(why("2026-10-01T00:00:00.000Z") === "key_not_valid_at_issue" && why("2026-11-20T00:00:00.000Z") === null, "control: a date outside the key's window is still key_not_valid_at_issue, and one inside passes");
+  }
+  // A file that is no report: the reason and nothing about a wallet or a period it does not have.
+  {
+    writeFileSync(`${dir}/notreport.json`, JSON.stringify({ hello: 1 }));
+    const r = await run(["check-report", `${dir}/notreport.json`, "--keys", `${dir}/k.json`]);
+    ok(r.c === 1 && r.out === `NOT VALID: this is not a report.\n  not_a_report (page 1): ${REPORT_REASONS.not_a_report}\n`, "check-report on a file that is not a report prints only that");
+  }
+  {
+    const r = await run(["bogus"]);
+    ok(r.c === 2 && r.err.startsWith("there is no command bogus.\nUsage:"), "an unknown command is named before the usage");
+  }
+  // The sample passes with its own key and answer, and with no other key.
+  {
+    const { readFileSync } = await import("node:fs");
+    const at = (f) => new URL(`./sample/${f}`, import.meta.url).pathname;
+    const sample = readFileSync(at("receipt.txt"), "utf8").trim(), keys = JSON.parse(readFileSync(at("sample-keys.json"), "utf8"));
+    const r = await run(["check", sample, "--keys", at("sample-keys.json"), "--body", at("answer.json")]);
+    ok(r.c === 0 && JSON.parse(r.out).valid === true, "the sample receipt checks out with the README's command");
+    ok(verifyReceipt(sample, { keys: pin }).reason === "unknown_kid" && verifyReceipt(good, { keys }).reason === "unknown_kid", "another pin refuses the sample, and the sample's key checks nothing but the sample");
+    ok(keys.keys.length === 1 && keys.keys[0].kid === "sample-not-agent402" && /^https:\/\/sample\.invalid$/.test(JSON.parse(Buffer.from(sample.split(".")[1], "base64url")).iss) && !/"d"|PRIVATE/.test(readFileSync(at("sample-keys.json"), "utf8")), "the sample names itself as one and carries no private key");
   }
   let asked = 0;
   const junk = await run(["read-root", "--day", "2026-11-21", "--rpc", "not-a-url"], () => { asked++; return { status: 404, ok: false }; });

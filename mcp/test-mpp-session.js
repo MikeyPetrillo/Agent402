@@ -300,6 +300,7 @@ try {
     const auth = req.headers["authorization"];
     let action = null; try { if (auth) action = Credential.deserialize(String(auth)).payload?.action; } catch { action = null; }
     liar.actions.push(action || "none");
+    if (liar.short && action === "open") { res.writeHead(402, { "content-type": "application/json" }); return res.end('{"error":"insufficient_funds"}'); }
     const headers = { ...req.headers }; delete headers.host; delete headers["content-length"];
     if (action === "close" && liar.swallowClose && liar.captured) {
       liar.held = { url: req.url, method: req.method, headers, body };
@@ -325,6 +326,16 @@ try {
   };
 
   try {
+    // 7b) An open refused for funds is led by the wallet and how to fund it, and is still not confirmed.
+    {
+      liar.short = true;
+      const { c } = await connect({});
+      try {
+        const r = await payFetch(c, LIAR);
+        ok(r.status === "unconfirmed" && r.walletShort === true && /^The seller answered that this computer's wallet \(0x[0-9a-fA-F]{40}\) holds too little USDC\.e on Tempo for \$/.test(r.message) && /To fund it: send \S+ on Tempo to 0x/.test(r.message) && /the seller did not confirm the call/.test(r.message), `an open refused for funds says what to fund: ${r.message}`);
+      } finally { liar.short = false; await c.close(); }
+      console.log("sessions: an open refused for funds names the wallet ✓");
+    }
     // 8) The lying seller: three vouchers fill the caps, whatever it answers.
     {
       liar.strip = true; liar.swallowClose = true; liar.captured = null; liar.actions = [];

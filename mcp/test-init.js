@@ -12,7 +12,8 @@ import { spawnSync } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { privateKeyToAccount } from "viem/accounts";
 import { ownServerUrl, claudeDesktopEntry as desktopEntry, runInit, runUpgrade, repinClaudeEntry, claudeJsonEntry, parseInitArgs, VERSION, codexBlock, cursorEntry, opencodeEntry, claudeCodeArgs } from "./init.js";
-import { pasteCommand } from "./settings.js";
+import { pasteCommand, entrySettings } from "./settings.js";
+import { configSnippets } from "./setup.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 let pass = 0;
@@ -29,6 +30,9 @@ const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 const backups = (dir) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.includes(".agent402-backup-")) : []);
 const envFor = (h, extra = {}) => ({ PATH: process.env.PATH, HOME: h, AGENT402_KEY_STORE: "file", AGENT402_CONFIG_DIR: join(h, "cfg"), ...extra });
 
+// What every entry of a run with envFor carries: where that run keeps its key.
+const ownOf = (h) => ({ AGENT402_CONFIG_DIR: join(h, "cfg"), AGENT402_KEY_STORE: "file" });
+
 // A stub runner: `claude` present (or not), `mcp get` answers from what `mcp add` recorded.
 function stubRun({ claude = true, opencode = false } = {}) {
   const calls = [];
@@ -38,7 +42,7 @@ function stubRun({ claude = true, opencode = false } = {}) {
     if (cmd === "claude") {
       if (!claude) return { status: null, stdout: "", missing: true };
       if (args[0] === "--version") return { status: 0, stdout: "2.0.0 (Claude Code)\n", missing: false };
-      if (args[0] === "mcp" && args[1] === "get") return added ? { status: 0, stdout: `agent402:\n  Command: npx\n  Args: ${added.slice(-2).join(" ")}\n`, missing: false } : { status: 1, stdout: "", missing: false };
+      if (args[0] === "mcp" && args[1] === "get") return added ? { status: 0, stdout: `agent402:\n  Command: npx\n  Args: ${added.slice(-2).join(" ")}\n  Environment:\n${added.filter((_, i) => added[i - 1] === "-e").map((e) => `    ${e}\n`).join("")}`, missing: false } : { status: 1, stdout: "", missing: false };
       if (args[0] === "mcp" && args[1] === "add") { added = args; return { status: 0, stdout: "", missing: false }; }
     }
     if (cmd === "opencode") return opencode ? { status: 0, stdout: "1.0.0\n", missing: false } : { status: null, stdout: "", missing: true };
@@ -78,13 +82,14 @@ const noKeyText = (out, key) => !out.includes(key) && !out.includes(key.replace(
   const h = home(), s = stubRun();
   const args = ["--yes", "--clients=claude-code,claude-desktop,codex,grok-build,opencode"];
   const r = await init(h, args, { run: s.run, proof: okProof(), env: { ...envFor(h), AGENT402_URL: own } });
-  ok(r.code === 0 && s.addCalls()[0].join(" ").includes(`-e AGENT402_URL=${own} -- npx`), `Claude Code's command names it (${JSON.stringify(s.addCalls()[0])})`);
-  ok(readFileSync(join(h, ".codex", "config.toml"), "utf8").includes(`env = { AGENT402_URL = "${own}" }`), "Codex's table names it");
+  ok(r.code === 0 && s.addCalls()[0].join(" ").includes(`-e AGENT402_URL=${own} -e AGENT402_CONFIG_DIR=${join(h, "cfg")} -e AGENT402_KEY_STORE=file -- npx`), `Claude Code's command names it (${JSON.stringify(s.addCalls()[0])})`);
+  ok(readFileSync(join(h, ".codex", "config.toml"), "utf8").includes(`env = { AGENT402_URL = "${own}", AGENT402_CONFIG_DIR = "${join(h, "cfg")}", AGENT402_KEY_STORE = "file" }`), "Codex's table names it");
   ok(readJson(join(h, ".cursor", "mcp.json")).mcpServers.agent402.env.AGENT402_URL === own && readJson(join(h, ".config", "opencode", "opencode.json")).mcp.agent402.environment.AGENT402_URL === own, "Grok Build's and OpenCode's files name it, each under the key it reads");
-  ok(r.out.includes(`${own}/credits`) && r.out.includes(`AGENT402_URL=${own} npx -y agent402-mcp@`) && !/agent402\.tools/.test(r.out), "the closing lines name that server, in a command that reaches it when pasted");
+  ok(r.out.includes(`${own}/credits`) && r.out.includes(`AGENT402_URL=${own} AGENT402_CONFIG_DIR=${join(h, "cfg")} AGENT402_KEY_STORE=file npx -y agent402-mcp@`) && !/agent402\.tools/.test(r.out), "the closing lines name that server, in a command that reaches it when pasted");
   const V = "1.2.3";
   ok(pasteCommand("login", { env: {}, version: V }) === `npx -y agent402-mcp@${V} login` && pasteCommand("login", { env: { AGENT402_URL: `${own}/a$(x)'` }, version: V, platform: "linux" }) === `AGENT402_URL='${own}/a$(x)%27' npx -y agent402-mcp@${V} login`, "with the default server the command is plain, and an odd address is quoted");
   ok(pasteCommand("login", { env: { AGENT402_URL: own }, version: V, platform: "win32" }) === `cmd /c "set AGENT402_URL=${own}&& npx -y agent402-mcp@${V} login"`, "Windows gets a form its shells take");
+  ok(pasteCommand("login", { env: { AGENT402_CONFIG_DIR: "/a b/it's", AGENT402_KEY_STORE: "File" }, version: V, platform: "linux" }) === `AGENT402_CONFIG_DIR='/a b/it'\\''s' AGENT402_KEY_STORE=file npx -y agent402-mcp@${V} login`, "a pasted command stores the key where this run does, its folder quoted");
   ok(!JSON.stringify([cursorEntry(), opencodeEntry(), claudeCodeArgs(), codexBlock()]).includes("AGENT402_URL"), "control: without one, no entry carries an address");
 }
 
@@ -104,13 +109,13 @@ const noKeyText = (out, key) => !out.includes(key) && !out.includes(key.replace(
   ok(noKeyText(r.out, key), "no key material is printed");
   ok(/send a small balance of USDC on the Base network/.test(r.out) && !/\$\s?\d/.test(r.out), "funding is explained with no dollar figure");
   const adds = s.addCalls();
-  ok(adds.length === 1 && adds[0].slice(1).join(" ") === claudeCodeArgs().join(" "), `Claude Code gets one \`claude mcp add\` pinned to ${PIN} (${JSON.stringify(adds)})`);
-  ok(r.out.includes(`claude ${claudeCodeArgs().join(" ")}`), "the exact Claude Code command is shown");
+  ok(adds.length === 1 && adds[0].slice(1).join(" ") === claudeCodeArgs(VERSION, ownOf(h)).join(" "), `Claude Code gets one \`claude mcp add\` pinned to ${PIN} (${JSON.stringify(adds)})`);
+  ok(r.out.includes(`claude ${claudeCodeArgs(VERSION, ownOf(h)).join(" ")}`), "the exact Claude Code command is shown");
   const codex = readFileSync(join(h, ".codex", "config.toml"), "utf8");
-  ok(codex === codexBlock(), `Codex config.toml holds exactly the agent402 table:\n${codex}`);
-  ok(JSON.stringify(readJson(join(h, ".cursor", "mcp.json"))) === JSON.stringify({ mcpServers: { agent402: cursorEntry() } }), "Grok Build's mcp.json holds the pinned entry");
+  ok(codex === codexBlock(VERSION, ownOf(h)), `Codex config.toml holds exactly the agent402 table:\n${codex}`);
+  ok(JSON.stringify(readJson(join(h, ".cursor", "mcp.json"))) === JSON.stringify({ mcpServers: { agent402: cursorEntry(VERSION, ownOf(h)) } }), "Grok Build's mcp.json holds the pinned entry");
   const oc = readJson(join(h, ".config", "opencode", "opencode.json"));
-  ok(oc.$schema === "https://opencode.ai/config.json" && JSON.stringify(oc.mcp) === JSON.stringify({ agent402: opencodeEntry() }) && oc.mcp.agent402.type === "local" && oc.mcp.agent402.command.join(" ") === `npx -y ${PIN}`, "OpenCode opencode.json holds a local entry running the pinned package");
+  ok(oc.$schema === "https://opencode.ai/config.json" && JSON.stringify(oc.mcp) === JSON.stringify({ agent402: opencodeEntry(VERSION, ownOf(h)) }) && oc.mcp.agent402.type === "local" && oc.mcp.agent402.command.join(" ") === `npx -y ${PIN}`, "OpenCode opencode.json holds a local entry running the pinned package");
   ok(proof.n === 1 && /Check passed/.test(r.out), "the proof call runs once and its pass is reported");
   ok(!/AGENT402_MAX_PER_CALL=|AGENT402_BUDGET=/.test(codex + readFileSync(join(h, ".cursor", "mcp.json"), "utf8")), "no spend cap is written into a client config");
 
@@ -136,11 +141,11 @@ const noKeyText = (out, key) => !out.includes(key) && !out.includes(key.replace(
   const r = await init(h, ["--no-wallet", "--yes", "--clients=codex,grok-build"]);
   ok(r.code === 0, `init over existing files exits 0: ${r.out.slice(-300)}`);
   const cur = readJson(join(h, ".cursor", "mcp.json"));
-  ok(cur.theme === "dark" && cur.mcpServers.other.url === "https://example.com/mcp" && JSON.stringify(cur.mcpServers.agent402) === JSON.stringify(cursorEntry()), "Grok Build: other settings and servers are kept, agent402 is added");
+  ok(cur.theme === "dark" && cur.mcpServers.other.url === "https://example.com/mcp" && JSON.stringify(cur.mcpServers.agent402) === JSON.stringify(cursorEntry(VERSION, ownOf(h))), "Grok Build: other settings and servers are kept, agent402 is added");
   const cb = backups(join(h, ".cursor"));
   ok(cb.length === 1 && readFileSync(join(h, ".cursor", cb[0]), "utf8") === cursorBefore, "Grok Build: the original file is backed up byte for byte");
   const codex = readFileSync(join(h, ".codex", "config.toml"), "utf8");
-  ok(codex.startsWith(codexBefore) && codex.endsWith(codexBlock()), "Codex: the table is appended after the existing settings");
+  ok(codex.startsWith(codexBefore) && codex.endsWith(codexBlock(VERSION, ownOf(h))), "Codex: the table is appended after the existing settings");
   const xb = backups(join(h, ".codex"));
   ok(xb.length === 1 && readFileSync(join(h, ".codex", xb[0]), "utf8") === codexBefore, "Codex: the original file is backed up byte for byte");
   ok(!existsSync(join(h, "cfg", "wallet-key")) && /Wallet: skipped/.test(r.out), "--no-wallet makes no key");
@@ -247,8 +252,64 @@ if (POSIX) {
   const r4 = await init(h4, ["--no-wallet", "--yes", "--clients=codex"], { proof: async () => ({ ok: false, reason: "no answer to tools/call within 90s" }) });
   ok(r4.code === 1 && /Check failed: no answer/.test(r4.out), "a failed proof call is reported and exits 1");
   const r5 = await init(home(), ["--no-wallet", "--yes", "--clients=claude-code", "--no-check"], { run: stubRun({ claude: false }).run });
-  ok(r5.code === 0 && /claude command was not found/.test(r5.out) && r5.out.includes(claudeCodeArgs().join(" ")), "Claude Code not installed: the command to run is printed");
+  ok(r5.code === 0 && /claude command was not found/.test(r5.out) && r5.out.includes(`-- npx -y ${PIN}`), "Claude Code not installed: the command to run is printed");
   void r;
+}
+
+// 8b) A wallet stored in a place of its own is found by the client: every entry
+// written or printed names that place, and no other setting of this run.
+{
+  const KEY = `0x${HEX}`;
+  const h = home();
+  const dir = join(h, "my keys");
+  const env = { PATH: process.env.PATH, HOME: h, AGENT402_KEY_STORE: "FILE", AGENT402_CONFIG_DIR: dir, AGENT402_CREDITS_KEY: "a402_secretsecretsecretsecretsecret00", SOLANA_AGENT_KEY: "sol-secret", AGENT402_MAX_PER_CALL: "0.5" };
+  const want = { AGENT402_CONFIG_DIR: dir, AGENT402_KEY_STORE: "file" };
+  const all = ["--yes", "--clients=claude-code,claude-desktop,codex,grok-build,opencode"];
+  const s = stubRun();
+  const r = await init(h, ["--wallet", ...all], { run: s.run, env, generate: () => KEY });
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  ok(r.code === 0 && existsSync(join(dir, "wallet-key")), `the wallet is stored in the folder named (${r.out.slice(0, 300)})`);
+  ok(same(s.addCalls()[0], ["claude", "mcp", "add", "agent402", "-s", "user", "-e", `AGENT402_CONFIG_DIR=${dir}`, "-e", "AGENT402_KEY_STORE=file", "--", "npx", "-y", PIN]), `Claude Code's command carries both settings (${JSON.stringify(s.addCalls()[0])})`);
+  ok(r.out.includes(`'AGENT402_CONFIG_DIR=${dir}'`), "the command shown quotes a folder with a space");
+  ok(readFileSync(join(h, ".codex", "config.toml"), "utf8").includes(`env = { AGENT402_CONFIG_DIR = ${JSON.stringify(dir)}, AGENT402_KEY_STORE = "file" }`), "Codex's table carries them");
+  ok(same(readJson(join(h, ".cursor", "mcp.json")).mcpServers.agent402.env, want) && same(readJson(join(h, ".config", "opencode", "opencode.json")).mcp.agent402.environment, want) && same(readJson(join(h, ".config", "Claude", "claude_desktop_config.json")).mcpServers.agent402.env, want), "Grok Build's, OpenCode's and Claude Desktop's entries carry exactly the two");
+  const written = [join(h, ".codex", "config.toml"), join(h, ".cursor", "mcp.json"), join(h, ".config", "opencode", "opencode.json"), join(h, ".config", "Claude", "claude_desktop_config.json")].map((f) => readFileSync(f, "utf8")).join("\n") + JSON.stringify(s.calls) + r.out;
+  ok(noKeyText(written, KEY) && !/a402_secret|sol-secret|MAX_PER_CALL":/.test(written), "no key and no other setting is written or printed");
+  const again = await init(h, all, { run: s.run, env });
+  ok((again.out.match(/already set/g) || []).length === 5 && s.addCalls().length === 1, `a second run finds every entry set (${again.out.slice(0, 600)})`);
+  // The server, started the way the written entry says, finds the wallet.
+  const e = readJson(join(h, ".cursor", "mcp.json")).mcpServers.agent402.env;
+  const { storedWalletAddress } = await import("./wallet-new.js");
+  ok(storedWalletAddress({ env: e, platform: "linux" }) === ADDRESS, "the entry's own settings lead to the wallet that was made");
+  // ~/.claude.json, and no client found: printed by hand with them.
+  const hc = home();
+  writeFileSync(join(hc, ".claude.json"), "{}");
+  await init(hc, ["--no-wallet", "--yes"], { run: stubRun({ claude: false }).run });
+  ok(same(readJson(join(hc, ".claude.json")).mcpServers.agent402.env, ownOf(hc)), "the ~/.claude.json entry carries them");
+  const hn = home();
+  const none = await init(hn, ["--no-wallet", "--yes"], { run: stubRun({ claude: false }).run });
+  ok(none.out.split(`${join(hn, "cfg")}`).length - 1 >= 5 && none.out.split("AGENT402_KEY_STORE").length - 1 >= 5, `with no client found all five entries printed name them (${none.out})`);
+  ok(same(entrySettings({ AGENT402_KEY_STORE: "auto" }), {}) && same(entrySettings({ AGENT402_KEY_STORE: "nonsense", AGENT_KEY: KEY }), {}) && entrySettings({ AGENT402_CONFIG_DIR: "rel" }).AGENT402_CONFIG_DIR === join(process.cwd(), "rel"), "a default or unknown store is left out, and a relative folder is made absolute");
+  // setup's and wallet new's printed config.
+  const sn = configSnippets(VERSION, { env, platform: "linux" });
+  ok(same(JSON.parse(sn.claudeDesktop).mcpServers.agent402.env, want) && sn.claudeCode.includes(`-e 'AGENT402_CONFIG_DIR=${dir}' -e AGENT402_KEY_STORE=file -- npx`), `the printed config carries them (${sn.claudeCode})`);
+  const hw = home();
+  const wnew = spawnSync(process.execPath, [join(HERE, "index.js"), "wallet", "new"], { env: envFor(hw), encoding: "utf8", timeout: 30_000 });
+  ok(wnew.status === 0 && wnew.stdout.includes(`"AGENT402_CONFIG_DIR": "${join(hw, "cfg")}"`) && wnew.stdout.includes(`AGENT402_KEY_STORE=file npx -y ${PIN} wallet export`), `wallet new prints them in the config and in its export line (${wnew.stdout})`);
+  ok(/since AGENT402_KEY_STORE=file asks for that/.test(wnew.stdout) && !/no OS keychain/.test(wnew.stdout), "a file store that was chosen is not put down to a missing keychain");
+  const { fileReason } = await import("./key-store.js");
+  ok(/keychain did not take it/.test(fileReason({ env: {}, refused: true })) && /no OS keychain was available/.test(fileReason({ env: {} })), "a refused keychain and a missing one are each said as what they are");
+
+  // A wallet already stored: no question, its address instead.
+  const input = Object.assign(new PassThrough(), { isTTY: true });
+  input.write("n\nn\nn\n");
+  const asked = await init(h, ["--clients=codex"], { input, env });
+  ok(asked.out.includes(ADDRESS) && !/Make a new spending wallet/.test(asked.out) && !/Wallet: skipped/.test(asked.out) && noKeyText(asked.out, KEY), `a stored wallet is named in place of the question (${asked.out})`);
+  const no = await init(h, ["--no-wallet", "--clients=codex"], { env });
+  ok(no.out.includes(ADDRESS) && !/Wallet: skipped/.test(no.out), "--no-wallet names it too: the server uses it");
+  // Restart only when something changed.
+  ok(/nothing to restart/.test(no.out) && !/Restart your MCP client/.test(no.out), `a run that changed nothing asks for no restart (${no.out.slice(-200)})`);
+  ok(/Restart your MCP client to load the server/.test(r.out) && /Restart your MCP client once the entry is added/.test(none.out), "a run that changed an entry, or printed one to add, still does");
 }
 
 // 9) The desktop app (no claude command on the PATH): init writes the
@@ -276,7 +337,7 @@ if (POSIX) {
   seed(h, { numStartups: 3, mcpServers: { other: { command: "x" } } });
   const r = await init(h, ["--no-wallet", "--yes", "--no-check"], { run: stubRun({ claude: false }).run });
   const j = readJson(claudeJson(h));
-  ok(r.code === 0 && JSON.stringify(j.mcpServers.agent402) === JSON.stringify(claudeJsonEntry(VERSION, "linux")) && j.numStartups === 3 && j.mcpServers.other.command === "x" && backups(h).length === 1, `no claude command: init adds the user-level entry to ~/.claude.json, keeps the rest and backs it up (${r.out.slice(0, 300)})`);
+  ok(r.code === 0 && JSON.stringify(j.mcpServers.agent402) === JSON.stringify(claudeJsonEntry(VERSION, "linux", ownOf(h))) && j.numStartups === 3 && j.mcpServers.other.command === "x" && backups(h).length === 1, `no claude command: init adds the user-level entry to ~/.claude.json, keeps the rest and backs it up (${r.out.slice(0, 300)})`);
   ok(JSON.stringify(claudeJsonEntry(VERSION, "win32").args) === JSON.stringify(["/c", "npx", "-y", PIN]) && claudeJsonEntry(VERSION, "win32").command === "cmd", "on Windows the entry runs npx through cmd /c");
   const again = await init(h, ["--no-wallet", "--yes", "--no-check"], { run: stubRun({ claude: false }).run });
   ok(/already set/.test(again.out) && backups(h).length === 1, "init again: the entry is already set, nothing is written");
@@ -302,6 +363,22 @@ if (POSIX) {
   ok(/restart Claude Code/.test(up.out) && !/Claude desktop app/.test(up.out), "upgrade says to restart Claude Code");
   const same = await upgrade(h2, ["--yes"]);
   ok(same.code === 0 && /nothing to change/.test(same.out) && backups(h2).length === 1, "upgrade again: nothing to change, nothing written");
+  ok(!/restart/i.test(same.out), "an upgrade that changed nothing asks for no restart");
+  ok(!("AGENT402_CONFIG_DIR" in after.mcpServers.agent402.env), "an entry with its own wallet key keeps its env as it is: its spend record stays where it is");
+  // An entry with no key and no place of its own gets the place this run uses.
+  {
+    const ha = home();
+    seed(ha, { mcpServers: { agent402: { type: "stdio", command: "npx", args: ["-y", PIN], env: { AGENT402_BUDGET: "77" } } } });
+    const shown = await upgrade(ha, []);
+    ok(shown.code === 1 && shown.out.includes(`add to its env: AGENT402_CONFIG_DIR=${join(ha, "cfg")}, AGENT402_KEY_STORE=file`) && !shown.out.includes("77"), `upgrade shows the two settings it would add, and no other value (${shown.out})`);
+    const done = await upgrade(ha, ["--yes"]);
+    const env = readJson(claudeJson(ha)).mcpServers.agent402.env;
+    ok(done.code === 0 && JSON.stringify(env) === JSON.stringify({ AGENT402_BUDGET: "77", ...ownOf(ha) }) && /restart Claude Code/.test(done.out), `upgrade adds them, keeping the rest (${JSON.stringify(env)})`);
+    const hk = home();
+    seed(hk, { mcpServers: { agent402: { command: "npx", args: ["-y", oldPin("0.1.0")], env: { AGENT402_CONFIG_DIR: "/mine" } } } });
+    await upgrade(hk, ["--yes"]);
+    ok(JSON.stringify(readJson(claudeJson(hk)).mcpServers.agent402.env) === JSON.stringify({ AGENT402_CONFIG_DIR: "/mine" }), "a place the entry already names is never changed");
+  }
   // One rolling backup: a second edit replaces the first backup, so copies
   // that may hold the wallet key never pile up beside the file.
   {
@@ -334,7 +411,7 @@ if (POSIX) {
   const wr = npxRun();
   const upw = await upgrade(h3, ["--yes"], { run: wr.run, platform: "win32" });
   const e3 = readJson(claudeJson(h3)).mcpServers.agent402;
-  ok(upw.code === 0 && e3.command === "cmd" && JSON.stringify(e3.args) === JSON.stringify(["/c", "npx", "-y", PIN]) && e3.env.AGENT402_BUDGET === "2", `Windows: the entry runs cmd /c npx -y ${PIN} and keeps its env (${JSON.stringify(e3)})`);
+  ok(upw.code === 0 && e3.command === "cmd" && JSON.stringify(e3.args) === JSON.stringify(["/c", "npx", "-y", PIN]) && e3.env.AGENT402_BUDGET === "2" && e3.env.AGENT402_KEY_STORE === "file", `Windows: the entry runs cmd /c npx -y ${PIN} and keeps its env (${JSON.stringify(e3)})`);
   ok(wr.calls.some((c) => c[0] === "cmd" && c[1] === "/c" && c.includes(PIN) && c.includes("--version")), "Windows: the warm-up runs through cmd /c");
   ok(JSON.stringify(repinClaudeEntry({ command: "cmd", args: ["/c", "npx", "-y", oldPin("0.1.0")] }, { platform: "win32" }).entry.args) === JSON.stringify(["/c", "npx", "-y", PIN]), "Windows: an entry already wrapped stays wrapped once");
 
@@ -400,7 +477,7 @@ if (POSIX) {
   ok(readFileSync(file, "utf8") === before && /Claude Desktop: will add to/.test(shown.out), "Claude Desktop: shown first, nothing written without a yes");
   const r = await init(h, ["--no-wallet", "--yes"], { run: stubRun({ claude: false }).run });
   const j = readJson(file);
-  ok(r.code === 0 && j.globalShortcut === "Ctrl+Space" && j.mcpServers.other.command === "x" && JSON.stringify(j.mcpServers.agent402) === JSON.stringify(claudeDesktopEntry(VERSION, "linux")), "Claude Desktop is found and its entry added, other settings kept");
+  ok(r.code === 0 && j.globalShortcut === "Ctrl+Space" && j.mcpServers.other.command === "x" && JSON.stringify(j.mcpServers.agent402) === JSON.stringify(claudeDesktopEntry(VERSION, "linux", ownOf(h))), "Claude Desktop is found and its entry added, other settings kept");
   const bk = backups(dir);
   ok(bk.length === 1 && readFileSync(join(dir, bk[0]), "utf8") === before, "Claude Desktop: the original file is backed up byte for byte");
   const again = await init(h, ["--no-wallet", "--yes", "--clients=claude-desktop"]);

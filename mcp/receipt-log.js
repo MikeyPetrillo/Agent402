@@ -20,6 +20,7 @@
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { ensureConfigDir } from "./config-dir.js";
+import { unknownOptionText } from "./settings.js";
 import { appendOwnFile, readOwnFile } from "./staged-write.js";
 
 export const RECEIPTS_FILE = "receipts.jsonl";
@@ -77,10 +78,25 @@ Options:
   --limit N      how many receipts (default 50, at most 500)
   --help, -h     print this and read nothing`;
 
-/** `npx agent402-mcp receipts [--limit N]`: print the newest receipts as JSON lines. */
+/** The arguments of `receipts`: { limit } or { error }. */
+export function receiptsArgs(argv) {
+  let limit = 50;
+  for (let i = 0; i < argv.length; i++) {
+    const a = String(argv[i]);
+    if (a !== "--limit" && !a.startsWith("--limit=")) return { error: unknownOptionText([a]) };
+    const v = a === "--limit" ? argv[++i] : a.slice("--limit=".length);
+    if (!/^\d{1,9}$/.test(String(v ?? "")) || Number(v) < 1) return { error: "--limit needs a whole number from 1 to 500" };
+    limit = Number(v);
+  }
+  return { limit };
+}
+
+/** `npx agent402-mcp receipts [--limit N]`: print the newest receipts as JSON
+ *  lines. An argument it does not know is named with the usage, exit 1. */
 export function runReceipts({ dir, argv = [], out = process.stdout } = {}) {
-  const i = argv.indexOf("--limit");
-  const rows = readReceipts(dir, { limit: i >= 0 ? argv[i + 1] : 50 });
+  const { limit, error } = receiptsArgs(argv);
+  if (error) { out.write(`${error}\n${RECEIPTS_USAGE}\n`); return 1; }
+  const rows = readReceipts(dir, { limit });
   if (!rows.length) { out.write(`No outside-seller payments are recorded in ${join(dir, RECEIPTS_FILE)}.\n`); return 0; }
   for (const r of rows) out.write(JSON.stringify(r) + "\n");
   return 0;

@@ -1127,7 +1127,7 @@ class _Client:
         pricing = self._get("/api/pricing")
         entry = next((e for e in pricing.get("endpoints", []) if e.get("slug") == slug), None)
         if not entry:
-            raise UnknownToolError(f'unknown tool "{slug}": use agent402_find or agent402_route to discover one', slug=slug, status=404)
+            raise UnknownToolError(f'unknown tool "{slug}": use agent402_find or agent402_route to discover one', slug=slug, status=404, find_tool="agent402_find")
 
         method, path = entry["method"], entry["path"]
         # One purchase per call(): a key of its own, sent with every request of

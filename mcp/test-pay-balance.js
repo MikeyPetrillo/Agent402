@@ -292,7 +292,7 @@ for (const [label, held, want] of [
     const r = await go(path, { coinBalances: holding({}), env: { AGENT402_NETWORKS: nets } });
     ok(r.network === want && signedFor.every((a) => a.network === want), `AGENT402_NETWORKS=${nets} on ${path}: ${want} (${r.status}, ${r.network})`);
   }
-  for (const [nets, path, says] of [["solana", "/three", /allows payment only on Solana, and this 402 can be paid from here only on .*Base/], ["base", "/tempo-only", /allows payment only on Base, and this 402 can be paid from here only on Tempo/]]) {
+  for (const [nets, path, says] of [["solana", "/three", /allows payment only on Solana, and this 402 offers payment on .*Base/], ["base", "/tempo-only", /allows payment only on Base, and this 402 offers payment on Tempo/]]) {
     offers.set("/tempo-only", []); tempoOffers.set("/tempo-only", tempo(10000));
     const r = await go(path, { coinBalances: holding({}), env: { AGENT402_NETWORKS: nets } });
     ok(r.status === "refused" && r.reason === "network-excluded" && says.test(r.message) && signedFor.length === 0 && reads.length === 0, `AGENT402_NETWORKS=${nets}: nothing on another network is paid (${r.reason}: ${r.message})`);

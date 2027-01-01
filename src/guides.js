@@ -227,7 +227,7 @@ const GUIDE_LINES = {
   "usdc-model-gateway": "Third-party models on the OpenAI-compatible wire format, paid per call in USDC.",
   [BUY_USDC_GUIDE_SLUG]: "A one-time link to buy USDC on Coinbase for the wallet your agent pays from.",
   "x402-vs-mpp": "What each protocol is, where they differ on the wire, and when the choice matters.",
-  "buying-at-volume": "Limits, retries that never pay twice, spend caps and the errors to handle.",
+  "buying-at-volume": "Limits, retries that pay once, spend caps and the errors to handle.",
   "content-pipeline": "Research, script, speech, images, subtitles and dubbing, one paid call a stage.",
   "durable-memory-for-agents": "Wallet-keyed memory across sessions: writes, cross-wallet grants, audit logs and semantic recall.",
   "sec-filings-api-for-ai-agents": "Filings, XBRL financials and insider trades from EDGAR.",

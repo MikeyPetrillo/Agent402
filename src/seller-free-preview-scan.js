@@ -503,22 +503,27 @@ function readable(text, tick) {
   return decoded === flat ? flat : folded(decoded, tick);
 }
 
-/** The words a split word is put back together to: the verbs, "payment", "required" and the asset names. None is longer than LINK_WORD_MAX. */
-const LINK_WORDS = new Set([...PAY_VERBS, ...PAYMENT_VERBS, "payment", "required", ...ASSET_WORDS]);
+/** The words a split word is put back together to: every whole word the readings above look for. None is longer than LINK_WORD_MAX. */
+const LINK_WORDS = new Set([...PAY_VERBS, ...PAYMENT_VERBS, "payment", "is", "required", ...ASSET_WORDS]);
 const LINK_WORD_MAX = 8;
+/** The longest number and the longest number joined to an asset name that are read (isNumberWord, isJoinedAmount). */
+const LINK_NUMBER_MAX = 24, LINK_AMOUNT_MAX = 30;
+/** How many characters of a word are neither a digit nor ".". */
+function lettersIn(w) { let n = 0; for (let i = 0; i < w.length; i++) { const c = w.charCodeAt(i); if (!isDigit(c) && c !== 46) n++; } return n; }
 const isWordCode = (c) => isDigit(c) || isLetter(c) || c === 36;
 /**
  * A FIFTH READING, for words split across elements that are no inline ones. A browser leaves a gap at such a tag, but
  * the gap can be small or a line break: "p" and "ay" in two table cells side by side, or one letter a line, still read
  * as the word. So `blocks` (the text between such tags, inline tags dropped) is read with the pieces on either side of
- * a tag joined wherever they touch it and together make one of LINK_WORDS or an amount, or left apart, in EVERY such
+ * a tag joined wherever they touch it and together make one of LINK_WORDS, a number, an amount or a 0x address, or left apart, in EVERY such
  * way at once (joinedWordsAsk): "sat", "s", "end" holds "sats" and "send", and one choice would hide the other. A piece
- * that is empty or only white space stands between nothing. Each word is looked at with at most LINK_WORD_MAX
- * characters after it, so this costs the text once.
+ * that is empty or only white space stands between nothing. Each word is looked at with a fixed
+ * number of characters after it, so this costs the text once.
  */
 function linkedAsksPayment(blocks, tick, rtl) {
-  const words = [], glued = [];
+  const words = [], glued = [], numbered = []; // numbered: 1 when a word carries on the number before it, 2 when a "." stands between
   let tight = false, any = false; // does the last piece end on a word character, with no gap after it
+  let open = 0; // does it end on a number (1), or on a number and its "." (2)
   for (const block of blocks) {
     tick();
     if (block === "") continue;
@@ -528,34 +533,89 @@ function linkedAsksPayment(blocks, tick, rtl) {
     const t = ascii ? block : withoutAccents(readable(block, tick), tick);
     for (let k = 0; k < t.length; k++) { if (!isSpace(t.charCodeAt(k))) { blank = false; break; } }
     if (blank) continue;
+    if (t === ".") { tight = false; open = open === 1 ? 2 : 0; continue; } // the "." of a number, on its own
     const ws = wordsOf(t, tick);
-    for (let k = 0; k < ws.length; k++) { const g = k === 0 && tight && isWordCode(t.charCodeAt(0)); if (g) any = true; words.push(ws[k]); glued.push(g); }
-    tight = isWordCode(t.charCodeAt(t.length - 1));
+    const dotted = t.charCodeAt(0) === 46, starts = isDigit(t.charCodeAt(dotted ? 1 : 0));
+    const carries = open === 0 || !starts || (open === 2 && dotted) ? 0 : open === 2 || dotted ? 2 : 1;
+    for (let k = 0; k < ws.length; k++) { const g = k === 0 && tight && isWordCode(t.charCodeAt(0)); if (g || (k === 0 && carries)) any = true; words.push(ws[k]); glued.push(g); numbered.push(k === 0 ? carries : 0); }
+    const last = t.charCodeAt(t.length - 1);
+    tight = isWordCode(last);
+    open = ws.length === 0 || !isNumberWord(ws[ws.length - 1]) ? 0 : isDigit(last) ? 1 : last === 46 && isDigit(t.charCodeAt(t.length - 2)) ? 2 : 0;
   }
   if (!any) return false; // no two pieces touch: the reading with a space at each such tag has read these words
   const low = new Array(words.length), joins = []; // joins: [first word, the word after the last, the joined word]
+  for (let i = 0; i < words.length; i++) { tick(); low[i] = words[i].length <= 44 ? words[i].toLowerCase() : ""; }
   for (let i = 0; i < words.length; i++) {
     tick();
-    low[i] = words[i].length <= 44 ? words[i].toLowerCase() : "";
-    if (words[i].length >= LINK_WORD_MAX) continue;
-    let acc = words[i].toLowerCase();
+    let acc = low[i], letters = lettersIn(acc);
+    if (acc === "" || letters >= LINK_WORD_MAX) continue;
     for (let j = i + 1; j < words.length && glued[j]; j++) {
-      if (acc.length + words[j].length > LINK_WORD_MAX) break;
-      acc += words[j].toLowerCase();
+      tick();
+      const more = low[j], digitNext = isDigit(more.charCodeAt(0));
+      if (more === "" || (letters === 0 && isNumberWord(more))) break; // digits after digits: numberJoins
+      const ends = letters > 0 && digitNext; // nothing looked for goes on after letters and then a digit
+      letters += lettersIn(more);
+      if (letters > LINK_WORD_MAX || acc.length + more.length > LINK_AMOUNT_MAX) break;
+      acc += more;
       if (LINK_WORDS.has(acc) || isJoinedAmount(acc)) joins.push([i, j + 1, acc]);
+      if (ends) break;
     }
   }
+  numberJoins(low, numbered, joins, tick);
+  addressJoins(low, glued, joins, tick);
   if (joinedWordsAsk(words, low, joins, tick)) return true;
   if (!rtl) return false;
   // The other order: the same words and joins, counted from the end.
   const n = words.length;
   return joinedWordsAsk(words.slice().reverse(), low.slice().reverse(), joins.map(([from, to, w]) => [n - to, n - from, w]), tick);
 }
+/**
+ * The joins of a number split over pieces ("1", "0", ".", "5"): from each of its pieces to where its digits end, and to
+ * the end of every amount its last piece starts ("0usdc", or "0", "us", "dc"). One pass from the last word to the first;
+ * a word starts few amounts, since an asset name starts few others.
+ */
+function numberJoins(low, numbered, joins, tick) {
+  const amounts = new Map(); // the amounts that start with a digit at a word: [the word after the last, characters, dots]
+  const add = (i, end, w) => { if (!isDigit(w.charCodeAt(0)) || !isJoinedAmount(w)) return; if (!amounts.has(i)) amounts.set(i, []); amounts.get(i).push([end, w.length, w.includes(".") ? 1 : 0]); };
+  for (let i = 0; i < low.length; i++) { tick(); add(i, i + 1, low[i]); }
+  for (const [from, to, w] of joins) { tick(); add(from, to, w); }
+  let run = null; // the number that starts at the word after this one: [the word after its last, characters, dots]
+  for (let i = low.length - 1; i >= 0; i--) {
+    tick();
+    if (!isNumberWord(low[i])) { run = null; continue; }
+    const size = low[i].length, dots = low[i].includes(".") ? 1 : 0, link = i + 1 < low.length ? numbered[i + 1] : 0, dot = link === 2 ? 1 : 0;
+    let mine = [i + 1, size, dots];
+    if (link) {
+      if (run && run[1] + size + dot <= LINK_NUMBER_MAX && run[2] + dots + dot <= 1) { mine = [run[0], run[1] + size + dot, run[2] + dots + dot]; joins.push([i, run[0], "1"]); }
+      for (const [end, length, had] of amounts.get(i + 1) || []) {
+        if (length + size + dot > LINK_AMOUNT_MAX || had + dots + dot > 1) continue;
+        joins.push([i, end, "1usd"]);
+        if (!amounts.has(i)) amounts.set(i, []);
+        if (!amounts.get(i).some((a) => a[0] === end)) amounts.get(i).push([end, length + size + dot, had + dots + dot]);
+      }
+    }
+    run = mine;
+  }
+}
+/** The joins of an address that starts "0x" and is split over pieces that touch. Nothing but hex goes on, so a piece is looked at for few starts. */
+function addressJoins(low, glued, joins, tick) {
+  for (let i = 0; i < low.length; i++) {
+    tick();
+    if (low[i].charCodeAt(0) !== 48 || low[i].length >= 42) continue;
+    let acc = low[i];
+    for (let j = i + 1; j < low.length && glued[j] && low[j] !== "" && acc.length + low[j].length <= 42; j++) {
+      tick();
+      acc += low[j];
+      if (acc.charCodeAt(1) !== 120 || low[j].lastIndexOf("x") > (j === i + 1 && low[i].length === 1 ? 0 : -1)) break;
+      if (isAddressWord(acc)) joins.push([i, j + 1, acc]);
+    }
+  }
+}
 const NEVER = 1e6;
 /**
  * wordListAsksPayment asked of every list these words make when each of `joins` is taken or left. One pass from the
  * last word to the first: for each place it keeps how few words on the nearest amount, address and "payment" start,
- * whichever joins are taken on the way, which is all the fixed windows ask. A word starts at most LINK_WORD_MAX joins,
+ * whichever joins are taken on the way, which is all the fixed windows ask. A word starts a fixed number of joins at most,
  * so the pass costs the words a fixed number of steps each, whatever the number of ways to join them.
  */
 function joinedWordsAsk(words, low, joins, tick) {
@@ -564,7 +624,7 @@ function joinedWordsAsk(words, low, joins, tick) {
   for (let k = 0; k < joins.length; k++) { next[k] = at[joins[k][0]]; at[joins[k][0]] = k; }
   // Words from a place to where the nearest one starts; `required` and `isRequired`: whether those words can start there.
   const amount = new Int32Array(n + 2).fill(NEVER), address = new Int32Array(n + 2).fill(NEVER), payment = new Int32Array(n + 2).fill(NEVER);
-  const required = new Uint8Array(n + 2);
+  const required = new Uint8Array(n + 2), isRequired = new Uint8Array(n + 2);
   let found = false, toAmount = NEVER, toAddress = NEVER, toPayment = NEVER, amountToAddress = NEVER;
   const assetEnds = (i, then) => { // every way an asset name starts at word i
     if (i >= n) return;
@@ -574,8 +634,10 @@ function joinedWordsAsk(words, low, joins, tick) {
   const amountOf = (count, end) => { toAmount = 0; amountToAddress = Math.min(amountToAddress, count + address[end]); };
   const two = (end) => amountOf(2, end);
   const read = (i, w, end) => {
-    if (w === "payment") { toPayment = 0; if (required[end] || (low[end] === "is" && required[end + 1])) found = true; }
+    if (w === "payment") { toPayment = 0; if (required[end] || isRequired[end]) found = true; }
     if (w === "required") required[i] = 1;
+    if (w === "is" && required[end]) isRequired[i] = 1;
+    if (w.length === 42 && isAddressWord(w)) { toAddress = 0; if (1 + amount[end] <= 30) found = true; }
     if (PAY_VERBS.has(w) && amount[end] <= 3) found = true;
     if (PAYMENT_VERBS.has(w) && payment[end] <= 2) found = true;
     // The shapes of amountAt, with the second word read every way it can be.

@@ -103,7 +103,8 @@ class AsyncJobPendingError(Agent402Error, RuntimeError):
 
 
 class UnknownToolError(Agent402Error, ValueError):
-    """No tool has this slug in the catalog. Nothing was sent."""
+    """No tool has this slug in the catalog. Nothing was sent. `find_tool` names
+    the search tool the model was given, when there is one: next_step points to it."""
 
     code = "UNKNOWN_TOOL"
 
@@ -300,6 +301,9 @@ def _credits_next_step(e: Any) -> Optional[str]:
 
 def next_step(e: Any) -> str:
     """What to do about a failed call, in a sentence."""
+    find = getattr(e, "find_tool", None)
+    if getattr(e, "code", "") == "UNKNOWN_TOOL" and find:
+        return f"No tool has this slug. Search for one with {find}, then call it by the slug it returns."
     return _credits_next_step(e) or _NEXT_STEP.get(getattr(e, "code", ""), "The call failed. Read the message before calling again.")
 
 

@@ -127,6 +127,7 @@ try {
     ok(!existsSync(join(r.dir, KEY_FILE_NAME)) && readStoredKey({ kind: "file", dir: r.dir }) === null, "the wallet key's slot is untouched");
     ok(state.signedOut === 1 && state.calls.join(" | ") === "POST /credits/account/sign-in | POST /credits/account/sign-in/code | GET /credits/account/session.json | POST /credits/account/new-key | POST /credits/account/sign-out", `it uses the balance page's own routes, then signs out (${state.calls.join(" | ")})`);
     ok(/Restart your MCP client/.test(r.out) && r.out.includes(`${BASE}/credits/account`), "it says what to do next and where the balance is");
+    ok(r.out.includes(`So that the server looks for this key in the same place, put the same settings in your MCP client's config (the env of its agent402 entry): AGENT402_CONFIG_DIR=${r.dir} and AGENT402_KEY_STORE=file.`), `a key kept in a place of its own comes with the settings that lead to it (${r.out.slice(-700)})`);
 
     // The server reads the stored key at start.
     const e = { ...process.env, AGENT402_URL: BASE, AGENT402_KEY_STORE: "file", AGENT402_CONFIG_DIR: r.dir, AGENT402_TELEMETRY: "off" };

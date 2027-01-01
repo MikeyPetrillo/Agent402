@@ -175,7 +175,7 @@ try {
   const idx = indexSource();
   const legend = (idx.match(/listingLegend: "([^"]*)"/) || [])[1] || "";
   ok(/without a 402 for 7 days leaves the listing \(we read a route about once a week, so that takes about two weeks or more\)/.test(legend), "the seller legend says the leave takes about two weeks or more");
-  ok(legend.includes("A 410 removes even a declared route; while your own documents still list it we usually ask it again about once a day, and it returns when it answers a live 402."), "the seller legend says how a declared route comes back after a 410");
+  ok(legend.includes("A 410 removes even a declared route; while your own documents still list it we usually ask it again about once a week, and it returns when it answers a live 402."), "the seller legend says how a declared route comes back after a 410");
   for (const f of ["../src/changelog.js", "../CHANGELOG.md"]) {
     const t = readFileSync(new URL(f, import.meta.url), "utf8").replace(/\s*\n\s*/g, " ");
     ok(/leaves the index; in practice that takes about two weeks or more\./.test(t) && !/up to about 14 days/.test(t), `${f.slice(3)} says about two weeks or more`);

@@ -328,16 +328,21 @@ ok(headersAskPayment(new Headers({ "payment-required": "x" })) && !headersAskPay
   const asks = (parts) => feature.scanPreviewBody(Buffer.from(page(parts)), { contentType: "text/html", clock: () => 0 }).errorCode === "free_preview_asks_payment";
   ok(asks(["It sat", "s", "end 5 usdc to the shop"]) && asks(["pol", "p", "ay 5 usdc now"]) && asks(["sats", "end", "s", "end 5 usdc"]), "a split verb is read also where its first letter could end the word before it");
   ok(!asks(["It sat", "s", "end of the story"]) && !asks(["the weather", "s", "today"]) && !asks(["p", "lay 5 songs"]), "control: split words that ask for nothing still pass");
-  const JOINED = new Set(["pay", "send", "transfer", "deposit", "remit", "wire", "make", "submit", "payment", "required", ...SCAN_ASSETS]);
-  const joinable = (w) => JOINED.has(w) || [...SCAN_ASSETS].some((x) => (w.startsWith(x) && /^\d+$/.test(w.slice(x.length))) || (w.endsWith(x) && /^\d+$/.test(w.slice(0, -x.length))));
+  const ADDRESS = `0x${"1".repeat(40)}`;
+  const split = { "is": ["payment", "i", "s", "required"], "is, a letter a piece": [..."paymentisrequired"], "a number, a digit a piece": [..."pay100000000000", "usdc"], "a decimal number": ["pay", "0", ".", ..."0000000005", "usdc"], "a number whose point ends a piece": ["pay", "0.", ..."0000000000", "5us", "dc"], "a number and the amount after it": [..."pay10000000000", "0usdc"], "a long number joined to an asset": ["pay", "100000us", "dc"], "an asset joined to a long number": ["pay", "us", "dc100000"], "an address in two": ["5 usdc", ADDRESS.slice(0, 20), ADDRESS.slice(20)], "an address, a character a piece": ["5", "usdc", ...ADDRESS] };
+  const hid = Object.entries(split).filter(([, parts]) => !asks(parts)).map(([name]) => name);
+  ok(hid.length === 0, `every whole word the reader looks for is read when it is split over blocks (not read: ${hid.join("; ") || "none"})`);
+  ok(!asks(["this", "i", "s", "required"]) && !asks(["payment", "i", "s", "not", "required"]) && !asks(["Pay", "10", "20", "30", "40", "50", "items"]) && !asks(["5 usdc", "0x1111", "1111"]), "control: the same pieces that ask for nothing still pass");
+  const JOINED = new Set(["pay", "send", "transfer", "deposit", "remit", "wire", "make", "submit", "payment", "is", "required", ...SCAN_ASSETS]);
+  const joinable = (w) => JOINED.has(w) || /^\d{1,24}$/.test(w) || w === ADDRESS || [...SCAN_ASSETS].some((x) => (w.startsWith(x) && /^\d+$/.test(w.slice(x.length))) || (w.endsWith(x) && /^\d+$/.test(w.slice(0, -x.length))));
   const everyWay = (parts, i = 0, out = [], ways = []) => {
     if (i === parts.length) { ways.push(out.join(" ")); return ways; }
     everyWay(parts, i + 1, [...out, parts[i]], ways);
-    for (let j = i + 2, w = parts[i]; j <= parts.length; j++) { w += parts[j - 1]; if (w.length > 8) break; if (joinable(w)) everyWay(parts, j, [...out, w], ways); }
+    for (let j = i + 2, w = parts[i]; j <= parts.length; j++) { w += parts[j - 1]; if (w.length > 42) break; if (joinable(w)) everyWay(parts, j, [...out, w], ways); }
     return ways;
   };
-  const PIECES = ["sat", "s", "end", "p", "ay", "pay", "ment", "re", "quired", "is", "5", "1", "us", "dc", "usd", "c", "e", "$", "make", "et", "h", "so", "l", "the", "x", `0x${"1".repeat(40)}`];
-  const SPLIT = [["s", "end"], ["sat", "s", "end"], ["p", "ay"], ["pol", "p", "ay"], ["us", "dc"], ["usd", "c", "e"], ["5", "us", "dc"], ["pay", "ment"], ["re", "quired"], ["5"], ["et", "h"], ["so", "l"]];
+  const PIECES = ["sat", "s", "end", "p", "ay", "pay", "ment", "re", "quired", "is", "i", "5", "1", "us", "dc", "usd", "c", "e", "$", "make", "et", "h", "so", "l", "the", "x", `0x${"1".repeat(40)}`];
+  const SPLIT = [["s", "end"], ["sat", "s", "end"], ["p", "ay"], ["pol", "p", "ay"], ["us", "dc"], ["usd", "c", "e"], ["5", "us", "dc"], ["pay", "ment"], ["re", "quired"], ["i", "s"], ["5"], ["1", "0"], ["100000us", "dc"], [ADDRESS.slice(0, 22), ADDRESS.slice(22)], ["et", "h"], ["so", "l"]];
   let seed = 20270101, asked = 0, many = 0;
   const wrong = [];
   const next = (k) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % k; };
@@ -375,7 +380,7 @@ ok(headersAskPayment(new Headers({ "payment-required": "x" })) && !headersAskPay
     ["marks from other characters", fill("\u0f73\u0f71")], ["marks from other characters, two classes", "\u0344".repeat(8000) + "\u0f73".repeat(8000) + "\u0316".repeat(5000)], ["marks in runs of 64", fill(`\u4e2d${"\u0301".repeat(32)}${"\u0316".repeat(32)}`)],
     ["characters all different", Array.from({ length: 16000 }, (_, i) => String.fromCodePoint(0x10000 + i * 3)).join("")], ["characters all different, json", JSON.stringify(Array.from({ length: 12000 }, (_, i) => String.fromCodePoint(0xa000 + i)))]);
   // Words split over blocks, each with many ways to be joined.
-  for (const [name, parts] of Object.entries({ "split letters": ["s", "a", "t"], "split p": ["p"], "split pay": ["p", "a", "y"], "split sat s end": ["sat", "s", "en"], "split amounts": ["5", "u", "s", "d", "c"], "split payment": ["pay", "ment", "s"], "split assets": ["us", "d", "c", "e"], "split dollars": ["$", "1"] }))
+  for (const [name, parts] of Object.entries({ "split letters": ["s", "a", "t"], "split p": ["p"], "split pay": ["p", "a", "y"], "split sat s end": ["sat", "s", "en"], "split amounts": ["5", "u", "s", "d", "c"], "split payment": ["pay", "ment", "s"], "split assets": ["us", "d", "c", "e"], "split dollars": ["$", "1"], "split is": ["i", "s"], "split digits": ["5"], "split decimals": ["0", "."], "split address": ["0x", "1", "1", "1"] }))
     for (const [kind, one] of [["div", (x) => `<div>${x}</div>`], ["p", (x) => `<p>${x}`], ["p, right to left", (x) => `<p>${x}`]]) inputs.push([`${name}, ${kind}`, (kind.endsWith("left") ? "\u05d0" : "") + fill(parts.map(one).join("")).slice(0, CAP - 2)]);
   const scanners = {
     bodyAsksPayment: (t) => bodyAsksPayment(t),

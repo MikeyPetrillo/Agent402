@@ -55,10 +55,11 @@
 import { format } from "node:util";
 import { randomBytes } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { PURCHASE_RECORD_ENV } from "./seller-check.js";
 import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
 import { sessionMode as sessionModeOf, otherServersHeld } from "./mpp-session-pay.js";
 import { exactBeforeUpto, unpayableSchemes, uptoClientOf, DEFAULT_BASE_RPC_URL, permit2ApprovalMissing, sponsoredPermitOf, signedSchemes, ownUptoUsd, receiptKeysLoader, receiptKeysTrusted, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
-import { parseNetworkPrefs, withNetworkPreference, distrustFetch, networkHintOf, NETWORK_HINT_HEADER } from "./networks.js";
+import { parseNetworkPrefs, withNetworkPreference, distrustFetch, networkHintOf, NETWORK_HINT_HEADER, unknownNetworks, isUnknownNetwork, unknownNetworksText, networkExcludedText } from "./networks.js";
 import { fetchDiscovery, discoveryFailure, getDiscoveryJson, jsonOf, bodyTextOf } from "./discovery.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS, jobState } from "./async-job.js";
 import { solvePowAsync } from "./pow-solver.js";
@@ -82,7 +83,7 @@ import { delivered, callerGone, whenCallerGone, whenReplied, DeliveringTransport
 import { wholeAnswer } from "./whole-answer.js";
 import { join as joinPath } from "node:path";
 import { solanaRpcUrlOf, registerSolanaExact, PUBLIC_SOLANA_RPC_URL } from "./solana-rpc.js";
-import { createPayAny, payFetchDescription } from "./pay-any.js";
+import { createPayAny, noGas, payFetchDescription, purchaseRecordProblem, purchaseRecordUnusedText } from "./pay-any.js";
 import { createLinkPayer, linkPayEnabled } from "./link-pay.js";
 import { keyStoreKind, readStoredKey, keyFileProblem, CREDITS_SLOT } from "./key-store.js";
 import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "./required-fields.js";
@@ -90,7 +91,7 @@ import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.j
 import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, FOLDER_CHANGED, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 import { mintFundLink, FUND_CAIP_BY_NETWORK } from "./fund-link.js";
 import { serviceUrlSetting, usageText, unknownCommandText, powSetting, pasteCommand, creditsKeyText, walletKeyAlias, packageVersion, COMMAND_NAMES, FIRST_FLAGS } from "./settings.js";
-import { createBalanceReader, balanceLine, knownShort, usdLabel, BASE_CAIP2, SOLANA_CAIP2, createCoinReader, withCoveredNetwork, shortText, coveredOption, coveredText } from "./wallet-balance.js";
+import { createBalanceReader, balanceLine, knownShort, usdLabel, BASE_CAIP2, SOLANA_CAIP2, createCoinReader, withCoveredNetwork, shortText, coveredOption, coveredText, networkName } from "./wallet-balance.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
 // through 2025-11-25 revisions it did under SDK v1, and the SDK lifts every
@@ -163,7 +164,7 @@ if (Object.hasOwn(COMMAND_USAGE, process.argv[2]) && process.argv.slice(3).some(
 // (./setup.js); the server below never starts.
 if (process.argv[2] === "setup") {
   const { runSetup } = await import("./setup.js");
-  process.exit(await runSetup());
+  process.exit(await runSetup({ argv: process.argv.slice(3) }));
 }
 // `npx agent402-mcp login` signs in with the emailed code and stores a credits
 // key for the buyer's prepaid balance (./login.js); the key is never printed
@@ -197,7 +198,7 @@ if (process.argv[2] === "receipts") {
 // never printed and the server below never starts.
 if (process.argv[2] === "wallet") {
   const { runWalletNew, runWalletExport, WALLET_USAGE } = await import("./wallet-new.js");
-  if (process.argv[3] === "new") process.exit(await runWalletNew());
+  if (process.argv[3] === "new") process.exit(await runWalletNew({ argv: process.argv.slice(4) }));
   // `wallet export` prints the stored key for a backup, only when asked for
   // by name, with a warning and a yes; never to a pipe or a file unless --force.
   if (process.argv[3] === "export") process.exit(await runWalletExport({ argv: process.argv.slice(4) }));
@@ -586,6 +587,17 @@ const PAY_ANY = createPayAny({
     rpc: (caip) => (caip === BASE_CAIP2 ? BASE_RPC_URL || DEFAULT_BASE_RPC_URL : caip === SOLANA_CAIP2 ? SOLANA_RPC_URL : null),
     fetchImpl: (...a) => globalThis.fetch(...a),
   }),
+  // What a payment's wallet holds, for a quote and for a refusal for funds:
+  // USDC on Base and Solana, where a balance is read at all (BALANCES).
+  walletView: async (caip, asset, usd, { read = false } = {}) => {
+    const w = await walletAddresses();
+    const network = caip === BASE_CAIP2 ? "base" : caip === SOLANA_CAIP2 ? "solana" : "";
+    const address = caip.startsWith("solana:") ? w.solana : w.evm;
+    if (!network || !address || knownAsset(caip, asset)?.symbol !== "USDC") return { address, usd: null };
+    if (read) return { address, usd: (await BALANCES.read()).find((r) => r.network === network)?.usd ?? null };
+    return { address, usd: await BALANCES.known(network, address, usd) };
+  },
+  warn: (line) => log(line),
   // A card charge only through the user's own Link session, only when turned on (./link-pay.js).
   link: linkPayEnabled(process.env) ? createLinkPayer({ env: process.env }) : null,
   walletSigner: (caip) => localWalletSigner(caip),
@@ -712,6 +724,8 @@ function getPayFetch() {
     // allows only that library's default assets (so no USDG on Robinhood
     // Chain) under a fixed $1 cap.
     client.setSpendControls?.(false);
+    // AGENT402_NETWORKS allows none of a 402's networks (withNetworkPreference below).
+    client.onNetworkExcluded = (offered) => { const e = signCtx.getStore(); if (e) e.excluded = offered; };
     guardSigning(client, {
       allowance: signAllowance,
       onSign: (usd) => { const e = signCtx.getStore(); if (e) { e.usd = usd; e.signed = true; } },
@@ -753,11 +767,7 @@ function getPayFetch() {
       if (why) { const e = signCtx.getStore(); if (e) e.unpayable = why; throw new Error(why.text); }
       return create(paymentRequired);
     };
-    // AGENT402_NETWORKS restricts + orders which chains this buyer will pay
-    // on (e.g. "robinhood" settles USDG on chain 4663; the accept carries the
-    // asset + EIP-712 domain, so the EVM signer needs no special handling).
-    // Without it the client effectively always picks Base on multi-chain
-    // sellers, leaving non-default rails unreachable.
+    // AGENT402_NETWORKS limits which chains this buyer pays on; its order breaks price ties.
     withNetworkPreference(client, parseNetworkPrefs(process.env.AGENT402_NETWORKS));
     return wrapFetchWithPayment(ownFetch, client);
   })();
@@ -1498,7 +1508,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
   let paymentSent = false;
   // A dearer option of the 402 that a balance read covers, when the cheaper
   // one taken had no balance read (withCoveredNetwork's onCovers).
-  let covers = null;
+  let covers = null, paidAccept = null; // the offer signed for, when a payment was made
   // The same call, whose payment was sent and whose answer never arrived.
   const openKey = `${tool.slug}\n${JSON.stringify(args)}`;
   const again = (HAS_WALLET || HAS_CREDITS) && UNREAD.find(openKey)
@@ -1714,7 +1724,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
           // The reply names the job; one that is never read leaves the call to repeat.
           if (e instanceof AsyncJobPendingError && entry.unread) { lost = true; entry.unread.held = hold.id; endWithReply(entry.unread, { counted: false }); }
           if (!(e instanceof AsyncJobPendingError)) e.message = `${String(e.message).replace(/\.\s*$/, "")}.${keep(hold, e)}`;
-        } else if (!entry.refusal && !entry.unpayable && !entry.short && !(e instanceof AsyncJobPendingError)) e.message = `${String(e.message).replace(/\.\s*$/, "")}. No payment was sent, so nothing was paid.`;
+        } else if (!entry.refusal && !entry.unpayable && !entry.short && !entry.excluded && !(e instanceof AsyncJobPendingError)) e.message = `${String(e.message).replace(/\.\s*$/, "")}. No payment was sent, so nothing was paid.`;
         // A refused first payment (the sponsored permit retry) is held as the
         // default host's failed answers are, until it expires unused.
         const firstHeld = holdRefused();
@@ -1723,6 +1733,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
         if (entry.refusal && !entry.sent) return withFirst(signingRefusal(tool, entry.refusal));
         if (entry.unpayable && !entry.sent) return withFirst(unpayableResult(tool, entry.unpayable));
         if (entry.short && !entry.sent) return withFirst(shortResult(tool, entry.short));
+        if (entry.excluded && !entry.sent) return withFirst(excludedResult(tool, entry.excluded));
         throw e;
       }
       // A payment the seller settled BEFORE the call ran, whose run then
@@ -1786,6 +1797,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
       if (refusedHold?.heldRow) HELD.remove(refusedHold.heldRow);
       paymentSent = Boolean(entry.sent || refusedHold);
       covers = entry.covers || null;
+      paidAccept = entry.payload?.accepted || null;
     }
     // The seller refused the payment because the wallet holds too little
     // (its balance was not known here before the call, or changed since): a
@@ -1811,7 +1823,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
   // Refused for funds on a network whose balance is not read: the option a
   // balance read covers is named, never paid in its place.
   const named = covers && res.status === 402 && (fundingRefusalOf(await bodyTextOf(res.clone()).catch(() => "")) || await saysShortOfFunds(res)) ? covers : null;
-  const out = await answerOf(tool, res, named ? ` ${coveredText(named)}${heldNote}` : heldNote, { paymentSent, origin: url.origin });
+  const out = await answerOf(tool, res, named ? ` ${coveredText(named)}${heldNote}` : heldNote, { paymentSent, origin: url.origin, accept: paidAccept });
   if (named) out.structuredContent = { ...out.structuredContent, coveredOption: coveredOption(named) };
   if (pow && pow.why && !out.isError) {
     out.content = [...out.content, { type: "text", text: freeInsteadText(tool, pow) }];
@@ -1860,6 +1872,25 @@ function unpayableResult(tool, why) {
   return {
     content: [{ type: "text", text: `Refused without paying: "${tool.slug}" cannot be paid from this server. ${why.text}${HAS_CREDITS ? "" : ` On Agent402's own services prepaid credits bought by card also pay, with no wallet: ${cardBuyAt()}.`}` }],
     structuredContent: { slug: tool.slug, paid: false, unpayableScheme: { offered: why.offered, signs: why.signs, unknownSchemes: why.unknownSchemes, keys: why.keys } },
+    isError: true,
+  };
+}
+
+// AGENT402_NETWORKS as this server reads it: null when unset, else the
+// networks it allows (by name) and the entries that name none.
+const ALLOWED_NETWORKS = (() => {
+  const raw = String(process.env.AGENT402_NETWORKS || "");
+  const ids = parseNetworkPrefs(raw);
+  if (!ids.length) return null;
+  const unknown = unknownNetworks(raw);
+  return { allowed: [...new Set(ids.filter((id) => !isUnknownNetwork(id)).map((id) => (id === "tempo" ? "Tempo" : networkName(id))))], unknown };
+})();
+/** The result for a 402 that offers no network AGENT402_NETWORKS allows: nothing was signed. */
+function excludedResult(tool, offered) {
+  const text = networkExcludedText({ ...ALLOWED_NETWORKS, offered: offered.map(networkName) });
+  return {
+    content: [{ type: "text", text: `"${tool.slug}" was not run. ${text}` }],
+    structuredContent: { slug: tool.slug, paid: false, charged: false, reason: "network-excluded", offered, ...(ALLOWED_NETWORKS?.unknown.length ? { unknownNetworks: ALLOWED_NETWORKS.unknown } : {}) },
     isError: true,
   };
 }
@@ -1946,7 +1977,7 @@ function bytesResult(tool, buf, contentType) {
 }
 
 /** The tool result for a delivered (or failed) answer. */
-async function answerOf(tool, res, heldNote, { paymentSent = false, origin = null } = {}) {
+async function answerOf(tool, res, heldNote, { paymentSent = false, origin = null, accept = null } = {}) {
   const contentType = bareType(res.headers.get("content-type"));
   if (res.status < 400 && isBinaryBody(contentType)) return bytesResult(tool, Buffer.from(await res.arrayBuffer()), contentType);
   // A failed answer (a busy server's 503 among them) is read under the
@@ -1956,7 +1987,7 @@ async function answerOf(tool, res, heldNote, { paymentSent = false, origin = nul
   if (res.status >= 400) {
     const fund = res.status === 402 ? await ownFundLink(text) : null;
     const refusal = res.status === 402 && HAS_WALLET ? fundingRefusalOf(text) : null;
-    if (refusal) return fundingRefusalResult(tool, refusal, { fund, heldNote, paymentSent, origin });
+    if (refusal) return fundingRefusalResult(tool, refusal, { fund, heldNote, paymentSent, origin, accept });
     return { content: [{ type: "text", text: failureText(res.status, text) + heldNote }, ...(fund ? [{ type: "text", text: fundLinkText(fund) }] : [])], isError: true };
   }
   let parsed;
@@ -2037,9 +2068,10 @@ async function noteRefusedBalance(refusal) {
  * says so). Then how to fund the wallet, the one-time buy link when the
  * service makes one, and the card route. The seller's own body (its signed
  * offer and machine steps) stays out of the text; the figures are in
- * structuredContent.
+ * structuredContent. `accept` is the offer that was signed: "no ETH needed"
+ * is said only of one that needs none (./pay-any.js noGas).
  */
-async function fundingRefusalResult(tool, refusal, { fund = null, heldNote = "", paymentSent = false, origin = null } = {}) {
+async function fundingRefusalResult(tool, refusal, { fund = null, heldNote = "", paymentSent = false, origin = null, accept = null } = {}) {
   await noteRefusedBalance(refusal);
   const w = await walletAddresses().catch(() => ({ evm: null, solana: null }));
   const net = String(refusal?.needs?.network || "");
@@ -2058,7 +2090,7 @@ async function fundingRefusalResult(tool, refusal, { fund = null, heldNote = "",
   const noCharge = !paymentSent || origin === DEFAULT_ORIGIN;
   const lead = `Not run: "${tool.slug}" costs ${usdLabel(priceUsd)} and this server's wallet${address ? ` (${address})` : ""} ${holds}, so the x402 payment was refused${noCharge ? " and nothing was charged" : ""}.`;
   const fundHow = address
-    ? ` To fund it: send USDC on ${where} to ${address}${where === "Base" ? " (no ETH needed)" : ""}${fund ? ", or open the one-time buy link below" : ""}.`
+    ? ` To fund it: send USDC on ${where} to ${address}${where === "Base" && noGas({ caip: accept?.network, accept }) ? " (no ETH needed)" : ""}${fund ? ", or open the one-time buy link below" : ""}.`
     : "";
   const text = `${lead}${fundHow} ${cardRouteText()} Then call the tool again. Free tools keep working meanwhile.${heldNote}`;
   return {
@@ -2117,7 +2149,7 @@ async function walletReadiness(freeTools) {
   const said = balancesText(rows);
   const funded = rows.some((r) => r.state === "read" && r.usd > 0);
   const allRead = rows.length > 0 && rows.every((r) => r.state === "read");
-  const fundAt = w.evm ? `send USDC on Base to ${w.evm} (no ETH needed)` : `send USDC on Solana to ${w.solana}`;
+  const fundAt = w.evm ? `send USDC on Base to ${w.evm}${ON_DEFAULT_HOST ? " (no ETH needed)" : ""}` : `send USDC on Solana to ${w.solana}`;
   const tail = keyProblem ? ` ${keyProblem}` : "";
   const powNote = PREFER_POW ? ` AGENT402_PREFER_POW is on, so the ${free} even with funds.` : "";
   if (funded) return { mode: "usdc", state: "ready", balances, keyProblem, summary: `Wallet ready (${said}): paid tools are paid per call in USDC over x402, within the spend controls below. A call priced above the balance is refused with nothing charged.${powNote}${tail}` };
@@ -2235,6 +2267,13 @@ function searchTools(query, limit = 10) {
     description: t.description.length > 220 ? `${t.description.slice(0, 220)}…` : t.description,
     inputSchema: t.inputSchema,
   }));
+}
+
+/** Whether a tool runs free through proof-of-work, as agent402-client's find
+ *  rows say it; nothing when neither the row nor the catalog says. */
+function freeFields(t) {
+  const free = typeof t.computePayable === "boolean" ? t.computePayable : catalog.get(t.slug)?.computePayable;
+  return typeof free === "boolean" ? { free, freeVia: free ? "proof-of-work" : null } : {};
 }
 
 // Rank the curated multi-tool skill packs against the same query, so a single
@@ -2754,6 +2793,7 @@ server.setRequestHandler("tools/call", delivered(redacted(withCatalog(async (req
         name: t.name,
         price: t.price,
         ...(t.quoted === true ? { quoted: true, fromUsd: t.fromUsd } : {}),
+        ...freeFields(t),
         description: t.description,
         example: t.example,
         required: t.required,
@@ -2812,6 +2852,8 @@ server.setRequestHandler("tools/call", delivered(redacted(withCatalog(async (req
         ...(pricingInfo?.payment?.buyUsdc && (/^0x[0-9a-fA-F]{40}$/.test(String(address)) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(solanaAddress))) ? { buyUsdc: { line: "Short on USDC? Get a one-time link to buy it on Coinbase.", how: "When a payment from this computer's wallet is refused because it holds too little USDC on Base or Solana, the answer carries a one-time link to Coinbase's own page to buy USDC for that wallet, asked for at that moment: the service makes one only for a wallet that signs its one-time message, and this computer's wallet signs it after checking it is the message for this service and this address. It works once and expires within minutes. Coinbase asks you to sign in to a Coinbase account, or to create one; Coinbase sells the USDC under its own terms and fees; whether you can buy, and how you pay, depend on where you live, and Coinbase's page decides that and any identity check it asks for.", networks: ["base", "solana"].filter((n) => (n === "base" ? /^0x[0-9a-fA-F]{40}$/.test(String(address)) : /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(solanaAddress)))) } } : {}),
         network: pricingInfo?.payment?.network ?? "base",
         networks: pricingInfo?.payment?.networks ?? undefined,
+        // AGENT402_NETWORKS, when it is set: what this server pays on.
+        ...(ALLOWED_NETWORKS ? { networksSetting: { setting: "AGENT402_NETWORKS", allowed: ALLOWED_NETWORKS.allowed, unknown: ALLOWED_NETWORKS.unknown, ...(ALLOWED_NETWORKS.unknown.length ? { problem: unknownNetworksText(ALLOWED_NETWORKS.unknown) } : {}) } } : {}),
         tools: catalog.size,
         payableWithCompute: computePayable,
         // The tools proof-of-work does not pay: each needs a way to pay, by
@@ -3109,6 +3151,13 @@ const requested = (process.env.AGENT402_TOOLS || DEFAULT_CURATED.filter((slug) =
 curated = requested.map((slug) => catalog.get(slug)).filter(Boolean);
 syncInstructions();
 log(`catalog: ${catalog.size} tools from ${BASE}; ${curated.length} first-class, rest via catalog.search/catalog.call`);
+// A setting that cannot do what it was set for is named once (its value, when
+// it may hold a secret, is not).
+if (ALLOWED_NETWORKS?.unknown.length) log(unknownNetworksText(ALLOWED_NETWORKS.unknown));
+{
+  const problem = purchaseRecordProblem(process.env[PURCHASE_RECORD_ENV]);
+  if (problem) log(purchaseRecordUnusedText(problem));
+}
 // A key is reported configured only once it parses: a key that does not
 // parse is named (never printed) so the operator sees it before the first
 // paid call fails on it.

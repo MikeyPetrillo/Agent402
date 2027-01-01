@@ -46,7 +46,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { acceptUsd, acceptAmount, acceptValidityTooLong, signedPaymentProblem, signedValidityProblem, signedExpirySeconds, NETWORK_NAMES } from "./known-assets.js";
+import { acceptUsd, acceptAmount, acceptValidityTooLong, signedPaymentProblem, signedValidityProblem, signedExpirySeconds, NETWORK_NAMES, knownAsset } from "./known-assets.js";
 import { unpayableSchemes, ownUptoUsd, OWN_RECEIPT_HEADER, CAN_PAY_X402 } from "./x402-schemes.js";
 import { listingInjectionFinding } from "./listing-screen.js";
 import { hasHiddenCharacters, stripHiddenCharacters } from "./hidden-chars.js";
@@ -59,8 +59,8 @@ import { sessionOption, sessionChallengeProblem, sessionMode, canonicalEscrow, d
 import { lockFile } from "./spend-ledger.js";
 import { ensureConfigDir } from "./config-dir.js";
 import { mintFundLink, FUND_NETWORKS } from "./fund-link.js";
-import { severalCoins, pickCovered, cheapestFirst, shortRows, shortText, coveredOption, coveredText, networkName } from "./wallet-balance.js";
-import { parseNetworkPrefs } from "./networks.js";
+import { severalCoins, pickCovered, cheapestFirst, shortRows, shortText, coveredOption, coveredText, networkName, exactUsd, BASE_CAIP2 } from "./wallet-balance.js";
+import { parseNetworkPrefs, unknownNetworks, isUnknownNetwork, networkExcludedText } from "./networks.js";
 
 /**
  * pay.fetch's tool description: every way it pays, as this code pays it. x402
@@ -106,6 +106,22 @@ export function privateAddress(ip) {
   return true;
 }
 
+/** Why AGENT402_PURCHASE_RECORD_URL cannot be used, as read before any
+ *  request, or "" (unset, or usable as far as the address itself says). The
+ *  address is never repeated: it may hold a secret. */
+export function purchaseRecordProblem(address) {
+  const v = String(address || "").trim();
+  if (!v) return "";
+  let u;
+  try { u = new URL(v); } catch { return "it is not a URL"; }
+  if (u.protocol !== "https:") return "it is not an https address";
+  if (u.username || u.password) return "it has credentials in it";
+  const host = u.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  return host === "localhost" || host.endsWith(".localhost") || (isIP(host) && privateAddress(host)) ? "its address is private or loopback" : "";
+}
+/** The line that says so. */
+export const purchaseRecordUnusedText = (problem) => `${PURCHASE_RECORD_ENV} is not used: ${problem}. It must be a public https address, even with AGENT402_ALLOW_PRIVATE_URLS=1. pay.fetch works without it.`;
+
 /** The CAIP-2 id an accept's network names (a v1 chain name is read through the table). */
 export function caipOf(network) {
   const n = String(network || "");
@@ -147,6 +163,11 @@ function offerText(pr) {
 
 const ADDRESS_SHAPE = (caip, a) => (caip.startsWith("eip155:") ? /^0x[0-9a-fA-F]{40}$/.test(a) : caip.startsWith("solana:") ? /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a) : false);
 
+/** Whether a payment needs no ETH from the wallet: an exact offer on Base
+ *  signed as a transfer authorization. A Permit2 payment (every upto offer,
+ *  and an exact one that asks for it) can need a one-time approval on chain. */
+export const noGas = (chosen) => chosen.caip === BASE_CAIP2 && chosen.accept?.scheme === "exact" && (chosen.accept.extra?.assetTransferMethod ?? "eip3009") === "eip3009";
+
 /**
  * @param {object} d
  * @param {string} d.base                  the Agent402 service (AGENT402_URL)
@@ -175,6 +196,10 @@ const ADDRESS_SHAPE = (caip, a) => (caip.startsWith("eip155:") ? /^0x[0-9a-fA-F]
  * @param {(tokens: string[]) => Promise<Record<string, bigint>|null>} [d.tempoBalances]
  *                                         this wallet's balances of the given Tempo tokens, read only when a
  *                                         seller offers one price in more than one of them (./mpp-pay.js)
+ * @param {(caip: string, asset: string, usd: number, o?: { read?: boolean }) => Promise<{ address: string|null, usd: number|null }>} [d.walletView]
+ *                                         this wallet on a network, and what it holds of the asset where that is known:
+ *                                         from a balance read earlier, or read now with { read: true } (null: unknown)
+ * @param {(line: string) => void} [d.warn]  one line for the person who runs this server
  * @param {(options: {caip: string, asset: string}[]) => Promise<(bigint|null)[]>} [d.coinBalances]
  *                                         what this wallet holds in each option's coin, in base units (null when
  *                                         unknown), read only when an x402 offer can be paid in more than one
@@ -196,18 +221,21 @@ export function createPayAny(d) {
   // order among options of one price, as for a catalog call (./networks.js).
   // Tempo is named "tempo". A card charge through Link is on no network.
   const prefs = parseNetworkPrefs(env.AGENT402_NETWORKS).map((id) => (id === "tempo" ? TEMPO_CAIP2 : id));
+  const unknownNets = unknownNetworks(env.AGENT402_NETWORKS);
   const networkAllowed = (caip) => !prefs.length || prefs.some((p) => p.toLowerCase() === String(caip).toLowerCase());
   const quotes = new Map();
   const linkRequests = new Map(); // Link spend request id -> the request it was made for
 
   const refused = (reason, message, extra = {}) => ({ status: "refused", reason, message, paid: false, ...extra });
 
+  const PRIVATE_ADDRESS = "the address is private or loopback (set AGENT402_ALLOW_PRIVATE_URLS=1 on this MCP server to allow it)";
   async function urlProblem(u) {
     if (u.protocol !== "https:" && u.protocol !== "http:") return "only http and https addresses are fetched";
     if (u.origin === ownOrigin) return null;
     if (allowPrivate) return null;
-    if (u.protocol !== "https:") return "an outside seller is paid only over https";
-    return addressProblem(u);
+    const problem = await addressProblem(u);
+    if (u.protocol === "https:") return problem;
+    return `an outside seller is paid only over https${problem === PRIVATE_ADDRESS ? `, and ${PRIVATE_ADDRESS}` : ""}`;
   }
 
   async function addressProblem(u) {
@@ -215,7 +243,7 @@ export function createPayAny(d) {
     const host = u.hostname.replace(/^\[|\]$/g, "");
     let addrs;
     try { addrs = isIP(host) ? [host] : await resolve(host); } catch { return "the seller's host name does not resolve"; }
-    if (!addrs.length || addrs.some(privateAddress)) return "the address is private or loopback (set AGENT402_ALLOW_PRIVATE_URLS=1 on this MCP server to allow it)";
+    if (!addrs.length || addrs.some(privateAddress)) return PRIVATE_ADDRESS;
     return null;
   }
 
@@ -224,8 +252,19 @@ export function createPayAny(d) {
    *  Its address is held to the outside sellers' rule on private addresses whatever AGENT402_ALLOW_PRIVATE_URLS says. */
   const recordOf = (url, req) => {
     const address = String(env[PURCHASE_RECORD_ENV] || "").trim();
-    return address ? { address, url, method: req.method, fetchImpl: checkFetch, problem: addressProblem, sellerProblem: addressProblem, now } : null;
+    return address ? { address, url, method: req.method, fetchImpl: checkFetch, problem: recordProblem, sellerProblem: addressProblem, now } : null;
   };
+  // A record address only a name lookup shows to be private (or not to exist)
+  // is said once; what the address itself shows is said at start (index.js).
+  let recordWarned = false;
+  async function recordProblem(u) {
+    const problem = await addressProblem(u);
+    if (problem && !recordWarned && !purchaseRecordProblem(u.href)) {
+      recordWarned = true;
+      d.warn?.(purchaseRecordUnusedText(problem === PRIVATE_ADDRESS ? "its host name leads to a private or loopback address" : "its host name does not resolve"));
+    }
+    return problem;
+  }
 
   function requestOf(args) {
     const method = String(args.method || "GET").toUpperCase();
@@ -271,6 +310,11 @@ export function createPayAny(d) {
     const declared = Number(res.headers?.get?.("content-length"));
     return { buf: all.subarray(0, ANSWER_MAX_BYTES), cut: true, size: Number.isFinite(declared) && declared >= got ? declared : got };
   }
+
+  /** An answer that asked for no payment; an error status is named, so an error page never reads as the content. */
+  const freeMessage = (res) => (res.status >= 400
+    ? `The seller answered HTTP ${res.status} without asking for payment: an error, not the content asked for. Nothing was paid.`
+    : "The seller answered without asking for payment; nothing was paid.");
 
   function contentOf(res, { buf, cut, size }) {
     const type = String(res.headers.get("content-type") || "");
@@ -371,6 +415,28 @@ export function createPayAny(d) {
     return words.some((w) => /insufficient[ _-]?(funds|balance)/i.test(w));
   }
 
+  // What the wallet holds, in words (d.walletView). Said beside a payment's
+  // outcome, never in place of it.
+  const coinOfChosen = (chosen) => ({ asset: chosen.accept?.asset ?? chosen.currency, symbol: chosen.symbol || knownAsset(chosen.caip, chosen.accept?.asset)?.symbol || (chosen.caip === TEMPO_CAIP2 ? "USDC.e" : "the coin asked for") }); // a session is paid in USDC.e only
+  const walletView = async (chosen, usd, o) => { try { return (await d.walletView?.(chosen.caip, coinOfChosen(chosen).asset, usd, o)) || { address: null, usd: null }; } catch { return { address: null, usd: null }; } };
+  const fundHow = (chosen, address) => (address ? `send ${coinOfChosen(chosen).symbol} on ${payNetworkName(chosen.caip)} to ${address}${noGas(chosen) ? " (no ETH needed)" : ""}` : "");
+  /** The warning for a payment asked about while a balance read earlier is below it, or "". */
+  async function lowWalletText(chosen) {
+    const w = await walletView(chosen, chosen.usd);
+    if (w.usd === null || !(w.usd < chosen.usd)) return "";
+    return `this computer's wallet holds ${exactUsd(w.usd)} ${coinOfChosen(chosen).symbol} on ${payNetworkName(chosen.caip)}, less than the ${exactUsd(chosen.usd)} asked, so the seller will likely refuse the payment until it is funded${w.address ? `: ${fundHow(chosen, w.address)}` : ""}`;
+  }
+  /** What leads the answer when the seller refused a sent payment for funds. */
+  async function shortLead(chosen, usd) {
+    const w = await walletView(chosen, usd, { read: true });
+    const { symbol } = coinOfChosen(chosen), net = payNetworkName(chosen.caip);
+    const wallet = `this computer's wallet${w.address ? ` (${w.address})` : ""}`;
+    const said = w.usd === null ? `The seller answered that ${wallet} holds too little ${symbol} on ${net} for ${exactUsd(usd)}.`
+      : w.usd < usd ? `The seller answered that the wallet holds too little. A balance read shows ${wallet} holds ${exactUsd(w.usd)} ${symbol} on ${net}; the payment was for ${exactUsd(usd)}.`
+        : `The seller answered that ${wallet} holds too little ${symbol} on ${net}, though a balance read shows ${exactUsd(w.usd)} and the payment was for ${exactUsd(usd)}.`;
+    return `${said}${w.address && !(w.usd >= usd) ? ` To fund it: ${fundHow(chosen, w.address)}.` : ""} `;
+  }
+
   /** The asset an offer pays in, as a quote binds it: an x402 accept's token
    *  address (an EVM address compared without case, a base58 mint exactly), an
    *  MPP charge's currency. A quote approves one asset; an offer moved to another
@@ -383,7 +449,7 @@ export function createPayAny(d) {
 
   /** The one quote/approval gate for a wallet payment to an outside seller:
    *  { approved: true } or an answer to return as is. */
-  async function approve({ args, url, req, chosen, check, host, textFinding, quoteView, elicit }) {
+  async function approve({ args, url, req, chosen, check, host, textFinding, quoteView, elicit, low = "" }) {
     if (args.quoteId) {
       const q = quotes.get(String(args.quoteId));
       quotes.delete(String(args.quoteId));
@@ -401,7 +467,7 @@ export function createPayAny(d) {
     const quoteId = randomBytes(12).toString("hex");
     quotes.set(quoteId, { kind: chosen.kind, url, method: req.method, bodyHash: req.bodyHash, payTo: chosen.payTo, network: chosen.caip, asset: quoteAssetOf(chosen), amount: chosen.amount, usd: chosen.usd, expires: now() + QUOTE_TTL_MS });
     for (const [k, q] of quotes) if (q.expires < now()) quotes.delete(k);
-    return { status: "quote", paid: false, quoteId, expiresInSeconds: QUOTE_TTL_MS / 1000, ...quoteView, check: checkView(check), message: `Not paid yet. Show the user the price, host and check, and only with their approval call pay.fetch again with the same url, method and body and quoteId "${quoteId}" within 120 seconds. The user pays the seller directly; Agent402 is not a party to this sale.` };
+    return { status: "quote", paid: false, quoteId, expiresInSeconds: QUOTE_TTL_MS / 1000, ...quoteView, check: checkView(check), message: `Not paid yet. ${low ? `Warning: ${low}. ` : ""}Show the user the price, host and check, and only with their approval call pay.fetch again with the same url, method and body and quoteId "${quoteId}" within 120 seconds. The user pays the seller directly; Agent402 is not a party to this sale.` };
   }
 
   const checkView = (check) => ({ indexed: check.indexed, verdict: check.verdict, sanctionsScreen: check.screen, known: check.known, warnings: check.warnings, ...(check.purchaseRecord ? { outsidePurchaseRecord: check.purchaseRecord } : {}) });
@@ -423,7 +489,8 @@ export function createPayAny(d) {
     const any = chooseFrom(offer, mpp, origin, escrow, tempoBalances);
     if (any.refusal) return any;
     const on = [...new Set([...(any.x402 || []), any.chosen].map((o) => o.caip))];
-    return { refusal: refused("network-excluded", `Refused without paying. AGENT402_NETWORKS on this MCP server allows payment only on ${prefs.map(payNetworkName).join(", ")}, and this 402 can be paid from here only on ${on.map(payNetworkName).join(", ")}. Nothing was signed. Add one of those networks to AGENT402_NETWORKS, or remove the setting, to pay it.`, { allowed: prefs, offered: on }) };
+    const allowed = [...new Set(prefs.filter((id) => !isUnknownNetwork(id)).map(payNetworkName))];
+    return { refusal: refused("network-excluded", networkExcludedText({ unknown: unknownNets, allowed, offered: on.map(payNetworkName) }), { allowed: prefs, offered: on, ...(unknownNets.length ? { unknownNetworks: unknownNets } : {}) }) };
   }
   const payNetworkName = (caip) => (caip === TEMPO_CAIP2 ? "Tempo" : networkName(caip));
   function chooseFrom(offer, mpp, origin, escrow, tempoBalances) {
@@ -541,13 +608,13 @@ export function createPayAny(d) {
     let first;
     try { first = await send(url, req); } catch { return refused("unreachable", "The seller could not be reached; nothing was paid."); }
     if (first.status >= 300 && first.status < 400) return refused("redirect", "The seller answered with a redirect, which pay.fetch does not follow; nothing was paid.");
-    if (first.status !== 402 && first.status !== 401) return { status: "free", paid: false, message: "The seller answered without asking for payment; nothing was paid.", untrustedContent: contentOf(first, await readBody(first)) };
+    if (first.status !== 402 && first.status !== 401) return { status: "free", paid: false, message: freeMessage(first), untrustedContent: contentOf(first, await readBody(first)) };
     // Kept as read: the 401 branch shows it as the answer, cut mark and size included.
     const firstBody = await readBody(first);
     const text = firstBody.buf.toString("utf8");
     const offer = first.status === 402 ? readOffer(first, text) : null;
     const mpp = await readMppChallenges(first);
-    if (first.status === 401 && !mpp.length) return { status: "free", paid: false, message: "The seller answered without asking for payment; nothing was paid.", untrustedContent: contentOf(first, firstBody) };
+    if (first.status === 401 && !mpp.length) return { status: "free", paid: false, message: freeMessage(first), untrustedContent: contentOf(first, firstBody) };
     let escrow = null;
     if (mpp.length && d.sessions) { try { escrow = await canonicalEscrow(); } catch { escrow = null; } }
     // A seller offering one Tempo price in more than one token: which of them
@@ -589,7 +656,9 @@ export function createPayAny(d) {
       if (check.screen === "listed") return refused("sanctioned", "Refused: the payTo address in this 402 is on the US Treasury OFAC SDN list. Nothing was signed.", quoteView);
       if (textFinding) check.warnings.push("the 402's own text tripped the listing screen or carries hidden characters");
       if (coin.short) return shortRefusal(coin.short, quoteView);
-      const gate = await approve({ args, url, req, chosen, check, host, textFinding, quoteView, elicit });
+      const low = args.quoteId ? "" : await lowWalletText(chosen);
+      if (low) check.warnings.push(low);
+      const gate = await approve({ args, url, req, chosen, check, host, textFinding, quoteView, elicit, low });
       if (!gate.approved) return gate;
     }
     if (coin.short) return shortRefusal(coin.short, quoteView);
@@ -681,7 +750,8 @@ export function createPayAny(d) {
       out.walletShort = true;
       if (fund) out.fundWallet = fund;
       // Named, never paid in its place: switching is the user's choice.
-      if (covers) { out.coveredOption = coveredOption(covers); out.message += ` The seller's refusal says the wallet holds too little on ${payNetworkName(chosen.caip)}. ${coveredText(covers)}`; }
+      out.message = `${await shortLead(chosen, chosen.usd)}${out.message}`;
+      if (covers) { out.coveredOption = coveredOption(covers); out.message += ` ${coveredText(covers)}`; }
     }
     return out;
   }
@@ -1148,6 +1218,10 @@ export function createPayAny(d) {
     };
     if (res && answer) out.untrustedContent = contentOf(res, answer);
     if (check) out.check = checkView(check);
+    if (!served && opened && await shortOfFunds(res, answer?.buf)) {
+      out.walletShort = true;
+      out.message = `${await shortLead(chosen, toUsd(ch.depositRaw))}${out.message}`;
+    }
     return out;
   }
 

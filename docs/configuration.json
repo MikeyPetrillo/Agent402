@@ -34,6 +34,7 @@
     "PAYWALL_REASONS": "A table of status words in the code, not a setting.",
     "RECHECK_NOT_MEASURED_REASONS": "A table of status words in the code, not a setting.",
     "AGENT402_ASYNC": "A setting of the agent402-mcp package, named in a changelog entry.",
+    "AGENT402_KEY_STORE": "A setting of the agent402-mcp package, named in a changelog entry.",
     "AGENT402_NETWORKS": "A setting of the agent402-mcp package, named in a changelog entry.",
     "GATEWAY_VERIFYING_CONTRACTS": "A constant named in a changelog entry, not a setting.",
     "PAYMENT_SETUP_REQUIRED": "An error code of the client and adapter packages, named in a changelog entry, not a setting.",

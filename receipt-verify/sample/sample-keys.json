@@ -1,0 +1,14 @@
+{
+  "format": "agent402-receipt-keys-pin/1",
+  "source": "the sample in this package: a test key, not an Agent402 key",
+  "pinnedAt": "2026-12-31T00:00:00.000Z",
+  "keys": [
+    {
+      "kid": "sample-not-agent402",
+      "x": "xS3RNnjoSy5Vy_RzwFKrCjud7acIcJC5LhHzrwQelKY",
+      "validFrom": null,
+      "validUntil": null,
+      "status": "sample"
+    }
+  ]
+}

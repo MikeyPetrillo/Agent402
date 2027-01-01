@@ -37,9 +37,9 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCommand } from "./key-store.js";
 import { writeFileStaged, readPlainFile } from "./staged-write.js";
-import { makeWallet, untrustedKeyText, EMPTY_WALLET_LINE } from "./wallet-new.js";
+import { makeWallet, storedWalletAddress, untrustedKeyText, EMPTY_WALLET_LINE } from "./wallet-new.js";
 import { DAY_CAP_HOW } from "./spend-ledger.js";
-import { ownServerUrl, packageVersion, pasteCommand, serverUrl } from "./settings.js";
+import { entrySettings, ownServerUrl, shellWord, storeSettings, WALLET_KEY_ALIASES, packageVersion, pasteCommand, serverUrl } from "./settings.js";
 import { openStdioSession, resultText } from "./stdio-call.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -87,22 +87,27 @@ export function parseInitArgs(argv) {
 
 /** The stdio entry every client runs: this package, pinned to this version. */
 export function npxArgs(version = VERSION) { return ["-y", `agent402-mcp@${version}`]; }
-// The server the entries name: AGENT402_URL when init runs with one of its own.
+// The settings the entries carry (`own`, ./settings.js entrySettings): the
+// server, when init runs with one of its own, and where the keys are kept,
+// when that is not the default place. Nothing else is ever written.
 export { ownServerUrl };
-const withUrl = (entry, url, key = "env") => (url ? { ...entry, [key]: { ...entry[key], AGENT402_URL: url } } : entry);
-export function claudeCodeArgs(version = VERSION, url = "") { return ["mcp", "add", SERVER_NAME, "-s", "user", ...(url ? ["-e", `AGENT402_URL=${url}`] : []), "--", "npx", ...npxArgs(version)]; }
-export function codexBlock(version = VERSION, url = "") {
-  return `[mcp_servers.${SERVER_NAME}]\ncommand = "npx"\nargs = [${npxArgs(version).map((a) => JSON.stringify(a)).join(", ")}]\n${url ? `env = { AGENT402_URL = ${JSON.stringify(url)} }\n` : ""}`;
+const withOwn = (entry, own, key = "env") => (Object.keys(own).length ? { ...entry, [key]: { ...entry[key], ...own } } : entry);
+export function claudeCodeArgs(version = VERSION, own = {}) { return ["mcp", "add", SERVER_NAME, "-s", "user", ...Object.entries(own).flatMap(([k, v]) => ["-e", `${k}=${v}`]), "--", "npx", ...npxArgs(version)]; }
+/** The `claude mcp add` line as a person pastes it. */
+const claudeCodeLine = (version, own, platform) => ["claude", ...claudeCodeArgs(version, own)].map((w) => shellWord(w, platform)).join(" ");
+export function codexBlock(version = VERSION, own = {}) {
+  const env = Object.entries(own).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", ");
+  return `[mcp_servers.${SERVER_NAME}]\ncommand = "npx"\nargs = [${npxArgs(version).map((a) => JSON.stringify(a)).join(", ")}]\n${env ? `env = { ${env} }\n` : ""}`;
 }
-export function cursorEntry(version = VERSION, url = "") { return withUrl({ command: "npx", args: npxArgs(version) }, url); }
+export function cursorEntry(version = VERSION, own = {}) { return withOwn({ command: "npx", args: npxArgs(version) }, own); }
 /** Claude Desktop's entry in claude_desktop_config.json; on Windows npx runs through `cmd /c`. */
-export function claudeDesktopEntry(version = VERSION, platform = process.platform, url = "") {
-  return withUrl(platform === "win32" ? { command: "cmd", args: ["/c", "npx", ...npxArgs(version)] } : { command: "npx", args: npxArgs(version) }, url);
+export function claudeDesktopEntry(version = VERSION, platform = process.platform, own = {}) {
+  return withOwn(platform === "win32" ? { command: "cmd", args: ["/c", "npx", ...npxArgs(version)] } : { command: "npx", args: npxArgs(version) }, own);
 }
-export function opencodeEntry(version = VERSION, url = "") { return withUrl({ type: "local", command: ["npx", ...npxArgs(version)], enabled: true }, url, "environment"); }
+export function opencodeEntry(version = VERSION, own = {}) { return withOwn({ type: "local", command: ["npx", ...npxArgs(version)], enabled: true }, own, "environment"); }
 /** Claude Code's user-level stdio entry in ~/.claude.json; on Windows npx runs through `cmd /c`. */
-export function claudeJsonEntry(version = VERSION, platform = process.platform, url = "") {
-  return withUrl(platform === "win32" ? { type: "stdio", command: "cmd", args: ["/c", "npx", ...npxArgs(version)], env: {} } : { type: "stdio", command: "npx", args: npxArgs(version), env: {} }, url);
+export function claudeJsonEntry(version = VERSION, platform = process.platform, own = {}) {
+  return withOwn(platform === "win32" ? { type: "stdio", command: "cmd", args: ["/c", "npx", ...npxArgs(version)], env: {} } : { type: "stdio", command: "npx", args: npxArgs(version), env: {} }, own);
 }
 /** The command and arguments that run `npx -y agent402-mcp@<version> ...rest` here. */
 export function npxCommand(version, rest = [], platform = process.platform) {
@@ -172,11 +177,11 @@ function codexTable(text) {
 export function planClient(client, { home = homedir(), env = process.env, run = runCommand, version = VERSION, platform = process.platform } = {}) {
   client = CLIENT_ALIASES[client] || client;
   const p = clientPaths({ home, env, platform });
-  const url = ownServerUrl(env);
+  const own = entrySettings(env);
   if (client === "claude-desktop") {
     // Same rule as Grok Build's file: shown first, backed up, our one entry only.
     const path = p.claudeDesktop;
-    const entry = claudeDesktopEntry(version, platform, url);
+    const entry = claudeDesktopEntry(version, platform, own);
     const show = JSON.stringify({ mcpServers: { [SERVER_NAME]: entry } }, null, 2);
     const obj = readJsonObject(path);
     if (obj == null || (obj.mcpServers != null && (typeof obj.mcpServers !== "object" || Array.isArray(obj.mcpServers)))) return { client, kind: "file", where: path, show, state: "unreadable" };
@@ -184,36 +189,36 @@ export function planClient(client, { home = homedir(), env = process.env, run = 
     return { client, kind: "file", where: path, show, state: "add", apply: () => setJsonEntry(path, "mcpServers", entry) };
   }
   if (client === "claude-code") {
-    const cmd = `claude ${claudeCodeArgs(version, url).join(" ")}`;
+    const cmd = claudeCodeLine(version, own, platform);
     if (run("claude", ["--version"]).missing) {
       // No claude command (the desktop app puts none on the PATH): the
       // user-level entry in ~/.claude.json, when Claude has made that file.
       if (!existsSync(p.claudeJson)) return { client, kind: "command", where: "the claude command", show: cmd, state: "missing" };
       const path = p.claudeJson;
-      const entry = claudeJsonEntry(version, platform, url);
+      const entry = claudeJsonEntry(version, platform, own);
       const show = JSON.stringify({ mcpServers: { [SERVER_NAME]: entry } }, null, 2);
       const obj = readJsonObject(path);
       if (obj == null || (obj.mcpServers != null && (typeof obj.mcpServers !== "object" || Array.isArray(obj.mcpServers)))) return { client, kind: "file", where: path, show, state: "unreadable" };
       if (obj.mcpServers && Object.prototype.hasOwnProperty.call(obj.mcpServers, SERVER_NAME)) {
         const got = obj.mcpServers[SERVER_NAME];
-        return { client, kind: "file", where: path, show, state: got && got.command === entry.command && same(got.args, entry.args) && (!url || got.env?.AGENT402_URL === url) ? "same" : "conflict", upgrade: true };
+        return { client, kind: "file", where: path, show, state: got && got.command === entry.command && same(got.args, entry.args) && Object.entries(own).every(([k, v]) => got.env?.[k] === v) ? "same" : "conflict", upgrade: true };
       }
       return { client, kind: "file", where: path, show, state: "add", apply: () => setJsonEntry(path, "mcpServers", entry) };
     }
     const got = run("claude", ["mcp", "get", SERVER_NAME]);
     if (got.status === 0) {
-      const state = got.stdout.includes(`agent402-mcp@${version}`) && (!url || got.stdout.includes(url)) ? "same" : "conflict";
+      const state = got.stdout.includes(`agent402-mcp@${version}`) && Object.entries(own).every(([k, v]) => got.stdout.includes(k) && got.stdout.includes(v)) ? "same" : "conflict";
       return { client, kind: "command", where: "Claude Code (user scope)", show: cmd, state, upgrade: true };
     }
     return { client, kind: "command", where: "Claude Code (user scope)", show: cmd, state: "add", apply: () => {
-      const r = run("claude", claudeCodeArgs(version, url));
+      const r = run("claude", claudeCodeArgs(version, own));
       if (r.status !== 0) throw new Error(`claude mcp add exited ${r.status ?? "without a status"}`);
     } };
   }
   if (client === "codex") {
     const path = p.codex;
     const text = readText(path);
-    const block = codexBlock(version, url);
+    const block = codexBlock(version, own);
     const existing = text == null ? null : codexTable(text);
     if (existing != null) return { client, kind: "file", where: path, show: block.trimEnd(), state: existing === block ? "same" : "conflict" };
     // Read again at the write, so a change made to the file since is kept.
@@ -230,7 +235,7 @@ export function planClient(client, { home = homedir(), env = process.env, run = 
     // OpenCode also reads opencode.jsonc; one with comments is never rewritten.
     if (!isGrokBuild && !existsSync(path) && existsSync(p.opencodeJsonc)) path = p.opencodeJsonc;
     const key = isGrokBuild ? "mcpServers" : "mcp";
-    const entry = isGrokBuild ? cursorEntry(version, url) : opencodeEntry(version, url);
+    const entry = isGrokBuild ? cursorEntry(version, own) : opencodeEntry(version, own);
     const show = JSON.stringify({ [key]: { [SERVER_NAME]: entry } }, null, 2);
     const obj = readJsonObject(path);
     if (obj == null || (obj[key] != null && (typeof obj[key] !== "object" || Array.isArray(obj[key])))) return { client, kind: "file", where: path, show, state: "unreadable" };
@@ -356,12 +361,14 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
 
   // 1) Wallet.
   let wantWallet = o.wallet;
-  if (wantWallet == null) {
+  // A key already stored here is named in place of the question: there is
+  // nothing to make, and the server uses it.
+  let existingAddress = wantWallet ? null : storedWalletAddress({ env, run, platform });
+  if (wantWallet == null && !existingAddress) {
     if (interactive) wantWallet = await ask("Make a new spending wallet on this computer for paid tools? Without one, the free proof-of-work tools still run.");
     else wantWallet = false;
   }
   let address = null;
-  let existingAddress = null;
   if (wantWallet) {
     const w = makeWallet({ env, run, platform, ...(generate ? { generate } : {}) });
     for (const n of w.notes) say(n);
@@ -384,6 +391,8 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
       say(`Could not store a new key: ${w.detail}. No wallet was made.`);
       failed = true;
     }
+  } else if (existingAddress) {
+    say(`Wallet: one is already stored on this computer (${existingAddress}). It was kept as it is.`);
   } else {
     say("Wallet: skipped. The free proof-of-work tools run without one.");
   }
@@ -392,24 +401,26 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
   // 2) Clients.
   const targets = o.clients || detectClients({ home, env, run, platform });
   if (!targets.length) {
-    const url = ownServerUrl(env);
+    const own = entrySettings(env);
     say(`No MCP client was found here. Pick one with --clients=${CLIENTS.join(",")}, or add this by hand:`);
-    say(`  Claude Code: claude ${claudeCodeArgs(VERSION, url).join(" ")}`);
-    say(`  Claude Desktop (${clientPaths({ home, env, platform }).claudeDesktop}): ${JSON.stringify({ mcpServers: { [SERVER_NAME]: claudeDesktopEntry(VERSION, platform, url) } })}`);
-    say(`  Codex (~/.codex/config.toml):\n${codexBlock(VERSION, url).trimEnd().split("\n").map((l) => `    ${l}`).join("\n")}`);
-    say(`  Grok Build, formerly Cursor (~/.cursor/mcp.json): ${JSON.stringify({ mcpServers: { [SERVER_NAME]: cursorEntry(VERSION, url) } })}`);
-    say(`  OpenCode (~/.config/opencode/opencode.json): ${JSON.stringify({ mcp: { [SERVER_NAME]: opencodeEntry(VERSION, url) } })}`);
+    say(`  Claude Code: ${claudeCodeLine(VERSION, own, platform)}`);
+    say(`  Claude Desktop (${clientPaths({ home, env, platform }).claudeDesktop}): ${JSON.stringify({ mcpServers: { [SERVER_NAME]: claudeDesktopEntry(VERSION, platform, own) } })}`);
+    say(`  Codex (~/.codex/config.toml):\n${codexBlock(VERSION, own).trimEnd().split("\n").map((l) => `    ${l}`).join("\n")}`);
+    say(`  Grok Build, formerly Cursor (~/.cursor/mcp.json): ${JSON.stringify({ mcpServers: { [SERVER_NAME]: cursorEntry(VERSION, own) } })}`);
+    say(`  OpenCode (~/.config/opencode/opencode.json): ${JSON.stringify({ mcp: { [SERVER_NAME]: opencodeEntry(VERSION, own) } })}`);
   }
   let pendingWrites = 0;
+  let written = 0;
+  let byHand = targets.length ? 0 : 1; // an entry printed for the person to add
   for (const c of targets) {
     const name = CLIENT_NAMES[c];
     let plan;
     try { plan = planClient(c, { home, env, run, platform }); } catch (e) { say(`${name}: could not read its config (${e?.code || e?.message}); nothing was changed.`); failed = true; continue; }
     const block = plan.show.split("\n").map((l) => `    ${l}`).join("\n");
     if (plan.state === "same") { say(`${name}: already set in ${plan.where}; nothing to change.`); continue; }
-    if (plan.state === "missing") { say(`${name}: the claude command was not found. Once it is installed, run:\n    ${plan.show}`); continue; }
-    if (plan.state === "conflict") { say(`${name}: ${plan.where} already has an "${SERVER_NAME}" entry that differs from this one. It was left as it is; to use this setup, replace it with:\n${block}${plan.upgrade ? `\n  or move it to this version, keeping its settings: npx -y agent402-mcp@${VERSION} upgrade` : ""}`); continue; }
-    if (plan.state === "unreadable") { say(`${name}: ${plan.where} is not plain JSON this setup can edit safely (comments, or an unexpected shape). It was left as it is; add this yourself:\n${block}`); continue; }
+    if (plan.state === "missing") { say(`${name}: the claude command was not found. Once it is installed, run:\n    ${plan.show}`); byHand++; continue; }
+    if (plan.state === "conflict") { say(`${name}: ${plan.where} already has an "${SERVER_NAME}" entry that differs from this one. It was left as it is; to use this setup, replace it with:\n${block}${plan.upgrade ? `\n  or move it to this version, keeping its settings: ${pasteCommand("upgrade", { env, platform })}` : ""}`); byHand++; continue; }
+    if (plan.state === "unreadable") { say(`${name}: ${plan.where} is not plain JSON this setup can edit safely (comments, or an unexpected shape). It was left as it is; add this yourself:\n${block}`); byHand++; continue; }
     say(plan.kind === "command" ? `${name}: will run\n${block}` : `${name}: will add to ${plan.where}${existsSync(plan.where) ? " (a backup is made first; every other setting is kept)" : " (a new file)"}:\n${block}`);
     if (!(await ask(`Make this change for ${name}?`))) {
       say(interactive ? `${name}: skipped.` : `${name}: not changed (no terminal to ask; run again with --yes to make it).`);
@@ -418,6 +429,7 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
     }
     try {
       const backup = plan.apply();
+      written++;
       say(`${name}: done.${backup ? ` Backup: ${backup}` : ""}`);
     } catch (e) { say(`${name}: the change failed (${String(e?.message || e).slice(0, 160)}).`); failed = true; }
   }
@@ -446,7 +458,9 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
     say(`Paid tools are paid per call, by card or from a wallet. By card, with no wallet: get prepaid credits at ${serverUrl(env)}/credits (where packs are on sale), then run ${pasteCommand("login", { env, platform })} (it stores the key for you), or set AGENT402_CREDITS_KEY. From a wallet: ${pasteCommand("init --wallet", { env, platform })} makes one later.`);
   }
   if (pendingWrites) say(`${pendingWrites} change(s) were shown and not made. Run again with --yes to make them.`);
-  say("Restart your MCP client to load the server.");
+  if (written || address) say("Restart your MCP client to load the server.");
+  else if (byHand || pendingWrites) say("Nothing was changed. Restart your MCP client once the entry is added.");
+  else say("Nothing was changed, so there is nothing to restart.");
   return failed ? 1 : 0;
 }
 
@@ -461,6 +475,8 @@ Moves the agent402 entry in ~/.claude.json (Claude Code's user-level file,
 including Claude Code in the desktop app) to agent402-mcp ${VERSION}.
 Claude Desktop's chat reads claude_desktop_config.json, which this never edits. Its other settings,
 the wallet key and spend caps in its env among them, are kept and never shown.
+Run with AGENT402_CONFIG_DIR or AGENT402_KEY_STORE set, it adds what is set to an entry that has
+neither setting and no wallet key, so the server looks for the key in the same place.
 
   --yes, -y      make the change shown without asking
   --no-warm      skip running the new version once (it downloads it ahead of the first launch)
@@ -519,17 +535,26 @@ export async function runUpgrade({ argv = [], input = process.stdin, output = pr
   const current = servers && typeof servers === "object" && !Array.isArray(servers) && Object.prototype.hasOwnProperty.call(servers, SERVER_NAME) ? servers[SERVER_NAME] : undefined;
   if (current === undefined) { say(`${path} has no user-level "${SERVER_NAME}" entry. Set the server up with: npx -y agent402-mcp@${version} init`); return 1; }
   const r = repinClaudeEntry(current, { version, platform });
+  // Where the keys are kept, when this run names a place of its own and the
+  // entry names none and holds no wallet key itself: without it the server
+  // reads the default place. What the entry already says is never changed.
+  const has = (k) => String(current.env?.[k] ?? "").trim() !== "";
+  const place = storeSettings(env);
+  const add = !r.entry || ["AGENT_KEY", ...WALLET_KEY_ALIASES, "AGENT402_CONFIG_DIR", "AGENT402_KEY_STORE"].some(has) ? {} : place;
+  const adds = Object.entries(add).map(([k, v]) => `${k}=${v}`);
+  if (adds.length) r.entry = { ...r.entry, env: { ...(r.entry.env && typeof r.entry.env === "object" ? r.entry.env : {}), ...add } };
   if (!r.entry) { say(`The "${SERVER_NAME}" entry in ${path} was left as it is: ${r.why}.`); return 1; }
   // A project (local scope) entry of the same name wins in its project; it is never changed here.
   const shadows = obj.projects && typeof obj.projects === "object" ? Object.values(obj.projects).filter((pr) => pr && typeof pr === "object" && pr.mcpServers && typeof pr.mcpServers === "object" && Object.prototype.hasOwnProperty.call(pr.mcpServers, SERVER_NAME)).length : 0;
   const line = (e) => [e.command, ...e.args].join(" ");
   const kept = current.env && typeof current.env === "object" ? Object.keys(current.env) : [];
-  const changed = line(current) !== line(r.entry);
+  const moved = line(current) !== line(r.entry);
+  const changed = moved || adds.length > 0;
   if (changed) {
     say(`Claude (${path}, user level) will change:`);
-    say(`    from: ${line(current)}`);
-    say(`    to:   ${line(r.entry)}`);
-    say(kept.length ? `Kept as they are (values not shown): ${kept.join(", ")}.` : "Its env is empty; nothing else changes.");
+    if (moved) { say(`    from: ${line(current)}`); say(`    to:   ${line(r.entry)}`); }
+    if (adds.length) say(`    add to its env: ${adds.join(", ")}`);
+    say(kept.length ? `Kept as they are (values not shown): ${kept.join(", ")}.` : adds.length ? "Nothing else changes." : "Its env is empty; nothing else changes.");
   } else say(`Claude (${path}, user level) already runs agent402-mcp@${version}; nothing to change.`);
   let failed = false;
   if (o.warm) {
@@ -555,6 +580,6 @@ export async function runUpgrade({ argv = [], input = process.stdin, output = pr
     } catch (e) { say(`The change failed (${String(e?.code || e?.message || e).slice(0, 160)}); ${path} was left as it is.`); return 1; }
   }
   if (shadows) say(`${shadows} project entr${shadows === 1 ? "y" : "ies"} named "${SERVER_NAME}" in ${path} ${shadows === 1 ? "was" : "were"} left as ${shadows === 1 ? "it is; it takes" : "they are; each takes"} precedence in its project.`);
-  say("Quit and restart Claude Code (or the desktop app it runs in) to load it.");
+  if (changed) say("Quit and restart Claude Code (or the desktop app it runs in) to load it.");
   return failed ? 1 : 0;
 }

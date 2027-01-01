@@ -378,6 +378,11 @@ try {
       `${a}: returnErrors hands the failure back as { ok: false, error: { code, nextStep } } (${JSON.stringify(asResult?.error?.code)})`);
     const softBad = await soft("extract", BAD);
     ok(softBad?.ok === false && softBad.error.code === "BAD_INPUT" && /Invalid URL/.test(softBad.error.message), `${a}: returnErrors on a refused input carries the server's message`);
+    // A slug the catalog does not have: message and nextStep both name the search tool the model holds.
+    const finds = STANDALONE.includes(a) ? "agent402_find" : "catalog_find";
+    const softUnknown = STANDALONE.includes(a) ? await soft("no-such-tool", {}) : await soft("catalog_call", { slug: "no-such-tool", params: {} });
+    ok(softUnknown?.error?.code === "UNKNOWN_TOOL" && softUnknown.error.message.includes(`use ${finds}`) && softUnknown.error.nextStep === `No tool has this slug. Search for one with ${finds}, then call it by the slug it returns.`,
+      `${a}: an unknown slug's message and nextStep both point to ${finds} (${softUnknown?.error?.message} / ${softUnknown?.error?.nextStep})`);
     const softGood = await soft("hash", { text: "hello world", algo: "sha256" });
     ok(softGood?.hex?.startsWith("b94d27b9"), `${a}: returnErrors leaves a good answer as it is`);
   }
@@ -423,17 +428,25 @@ try {
     const noWallet = await call.executable({ slug: "extract", params: JSON.stringify(GOOD) });
     ok(noWallet.status === "failed" && /no way to pay/.test(noWallet.feedback), "virtuals-game: no wallet keeps its own sentence");
 
+    const noTool = await call.executable({ slug: "no-such-tool", params: "{}" });
+    ok(noTool.status === "failed" && /\[UNKNOWN_TOOL\]/.test(noTool.feedback) && /agent402_find/.test(noTool.feedback) && !/client\.find/.test(noTool.feedback), `virtuals-game: an unknown slug points to agent402_find (${noTool.feedback})`);
+
     const runtime = { getSetting: (k) => (k === "AGENT402_BASE_URL" ? BASE : null) };
     const res = await mods.eliza.callAction.handler(runtime, { content: {} }, null, { parameters: { slug: "extract", params: BAD } }, null);
     ok(res.success === false && res.data.errorCode === "invalid_parameters" && res.data.agent402Code === "BAD_INPUT" && res.data.status === 400, `eliza: a refused input carries agent402Code BAD_INPUT and the status (${JSON.stringify({ errorCode: res.data.errorCode, agent402Code: res.data.agent402Code })})`);
     const res2 = await mods.eliza.callAction.handler(runtime, { content: {} }, null, { parameters: { slug: "extract", params: GOOD } }, null);
     ok(res2.success === false && res2.data.errorCode === "payment_required" && res2.data.agent402Code === "PAYMENT_SETUP_REQUIRED", "eliza: no wallet is payment_required with agent402Code PAYMENT_SETUP_REQUIRED");
 
+    const res3 = await mods.eliza.callAction.handler(runtime, { content: {} }, null, { parameters: { slug: "no-such-tool", params: {} } }, null);
+    ok(res3.success === false && res3.data.agent402Code === "UNKNOWN_TOOL" && /AGENT402_FIND/.test(JSON.stringify(res3)) && !/client\.find/.test(JSON.stringify(res3)), `eliza: an unknown slug points to AGENT402_FIND (${JSON.stringify(res3).slice(0, 300)})`);
+
     const zod = await import("zod");
     const actions = await mods.agentkit.agent402Actions({ baseUrl: BASE, zod: zod.z, creditsKey: null });
     const invoke = actions.find((x) => x.name === "agent402_call").invoke;
     const akBad = await errOf(() => invoke(null, { slug: "extract", params: BAD }));
     ok(akBad instanceof BadInputError && akBad.code === "BAD_INPUT", `agentkit: a refused input throws BadInputError (${akBad?.name})`);
+    const akNone = await errOf(() => invoke(null, { slug: "no-such-tool", params: {} }));
+    ok(akNone instanceof UnknownToolError && /use agent402_find/.test(akNone.message) && sdk.toolErrorResult(akNone).error.nextStep.includes("agent402_find"), `agentkit: an unknown slug points to agent402_find (${akNone?.message})`);
   }
 } catch (e) {
   fail++;

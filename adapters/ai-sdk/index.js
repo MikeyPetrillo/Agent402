@@ -803,7 +803,7 @@ async function runCall({ base, slug, params, payFetch, fetchImpl, spend, trail, 
   const pricingRes = await discoveryFetch(namedFetch(fetchImpl), "could not load catalog (GET /api/pricing)", `${base}/api/pricing`);
   const pricing = await jsonOf(pricingRes);
   const entry = (pricing.endpoints || []).find((e) => e.slug === slug);
-  if (!entry) throw new UnknownToolError(slug, `unknown tool "${slug}": use agent402_find or agent402_route to discover one`);
+  if (!entry) throw new UnknownToolError(slug, `unknown tool "${slug}": use agent402_find or agent402_route to discover one`, { findTool: "agent402_find" });
 
   let idem = `a402aisdk2-${createHash("sha256").update(`${slug}:${JSON.stringify(params)}:${Date.now()}:${Math.random()}`).digest("hex").slice(0, 24)}`;
   // The same call made while its paid run is still going: that run is

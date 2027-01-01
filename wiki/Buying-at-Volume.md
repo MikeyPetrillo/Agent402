@@ -1,6 +1,6 @@
 # Buying at Volume
 
-An agent that buys hundreds or thousands of calls in a burst, over x402 or MPP, needs four things: a price it can check before it pays, a retry that never pays twice, a ceiling on spend, and limits it can plan around. This page names each mechanism and the file that enforces it. The live figures, rendered from that code, are on the guide: [agent402.tools/guides/buying-at-volume](https://agent402.tools/guides/buying-at-volume).
+An agent that buys hundreds or thousands of calls in a burst, over x402 or MPP, needs four things: a price it can check before it pays, a retry that pays once, a ceiling on spend, and limits it can plan around. This page names each mechanism and the file that enforces it. The live figures, rendered from that code, are on the guide: [agent402.tools/guides/buying-at-volume](https://agent402.tools/guides/buying-at-volume).
 
 ## Prices
 

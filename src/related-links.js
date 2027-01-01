@@ -3,10 +3,7 @@
 // the pay-per-call page, the guides index) and up to three guides on that
 // page's own subject.
 //
-// Why (2026-12-31, read off the edge logs): crawlers fetch the transactions
-// page, the chain pages, the marketplace, the tool directory, /sell, the
-// changelog and the report pages many times a day, and almost never the price
-// list or a guide. Those pages named them only in the site navigation.
+// Why: these pages named the price list and the guides only in the site navigation.
 //
 // One table, so a page never types a link of its own:
 //   - an anchor is the target's own heading (the page's h1, the guide's

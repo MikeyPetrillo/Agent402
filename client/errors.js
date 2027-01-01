@@ -110,15 +110,18 @@ export class SpendingLimitError extends Agent402Error {
   }
 }
 
-/** No tool has this slug in the catalog that was read. Nothing was sent. */
+/** No tool has this slug in the catalog that was read. Nothing was sent.
+ *  `findTool` names the search tool the model was given beside the one that
+ *  was called, when there is one: nextStep then points to it. */
 export class UnknownToolError extends Agent402Error {
-  constructor(slug, message = `unknown tool "${slug}" - use client.find(task) to discover one`) {
+  constructor(slug, message = `unknown tool "${slug}" - use client.find(task) to discover one`, { findTool } = {}) {
     super(message);
     this.name = "UnknownToolError";
     this.code = ERROR_CODES.UnknownToolError;
     this.slug = slug;
     this.status = 404;
     this.paid = false;
+    if (findTool) this.findTool = findTool;
   }
 }
 
@@ -374,6 +377,9 @@ const NEXT_STEP = Object.freeze({
   PAYMENT_REFUSED: "The payment was refused. First check that the paying wallet holds enough of the asset, on the network it pays on. Read the message; do not call again with the same payment.",
 });
 
+/** What to do about a slug the catalog does not have, where the model holds a search tool. */
+const findNextStep = (err, code) => (code === "UNKNOWN_TOOL" && typeof err?.findTool === "string" && err.findTool ? `No tool has this slug. Search for one with ${err.findTool}, then call it by the slug it returns.` : null);
+
 /** The reasons a paid tool gives for taking a wallet payment only. */
 const WALLET_ONLY_REASONS = Object.freeze(["identity-bound", "third-party-purchase", "not-priced"]);
 /** The reasons a credits key itself is refused: adding credits fixes none of them. */
@@ -427,6 +433,6 @@ export function toolErrorResult(e, { slug } = {}) {
   const named = err?.slug ?? slug;
   if (named != null) error.slug = named;
   if (err?.needs) error.needs = err.needs;
-  error.nextStep = creditsNextStep(err) || NEXT_STEP[code === LEGACY_WALLET_REQUIRED ? PAYMENT_SETUP_REQUIRED : code] || "The call failed. Read the message before calling again.";
+  error.nextStep = creditsNextStep(err) || findNextStep(err, code) || NEXT_STEP[code === LEGACY_WALLET_REQUIRED ? PAYMENT_SETUP_REQUIRED : code] || "The call failed. Read the message before calling again.";
   return { ok: false, error };
 }

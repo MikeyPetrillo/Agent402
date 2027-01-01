@@ -16,8 +16,8 @@
 // purchase is made in the browser, at /credits) and never prints the key
 // unless --show asks for it.
 import { configDir } from "./config-dir.js";
-import { packageVersion, pasteCommand, serverUrl, serviceUrlSetting } from "./settings.js";
-import { keyStoreKind, storeKey, removeKeyFile, runCommand, CREDITS_SLOT } from "./key-store.js";
+import { packageVersion, pasteCommand, serverUrl, storeSettings, serviceUrlSetting } from "./settings.js";
+import { keyStoreKind, storeKey, fileReason, removeKeyFile, runCommand, CREDITS_SLOT } from "./key-store.js";
 
 const VERSION = packageVersion();
 const DEFAULT_URL = "https://agent402.tools";
@@ -218,11 +218,11 @@ export async function runLogin({ argv = [], input = process.stdin, output = proc
     await signOut();
     return 1;
   }
-  let saved = storeKey(key, { kind, dir, run, slot: CREDITS_SLOT });
+  let saved = storeKey(key, { kind, dir, run, slot: CREDITS_SLOT, why: fileReason({ env }) });
   if (!saved.stored && kind !== "file") {
     say(`Note: ${saved.reason}; storing it in a file instead.`);
     kind = "file";
-    saved = storeKey(key, { kind, dir, run, slot: CREDITS_SLOT });
+    saved = storeKey(key, { kind, dir, run, slot: CREDITS_SLOT, why: fileReason({ env, refused: true }) });
   } else if (saved.stored && kind !== "file") removeKeyFile(dir, CREDITS_SLOT);
   await signOut();
   if (!saved.stored) {
@@ -236,6 +236,8 @@ export async function runLogin({ argv = [], input = process.stdin, output = proc
   if (saved.warning) say(`Warning: ${saved.warning}.`);
   if (f.show) { say("The key, shown once because --show asked:"); say(key); }
   if (String(env.AGENT402_CREDITS_KEY || "").trim()) say("AGENT402_CREDITS_KEY is set in this environment and is read first; remove it from your client config to use the stored key.");
+  const own = Object.entries(storeSettings(env));
+  if (own.length) say(`So that the server looks for this key in the same place, put the same setting${own.length > 1 ? "s" : ""} in your MCP client's config (the env of its agent402 entry): ${own.map(([k, v]) => `${k}=${v}`).join(" and ")}.`);
   say("Restart your MCP client. The server reads the stored key whenever AGENT402_CREDITS_KEY is not set; a wallet key, when one is set, pays first.");
   say(`A credits call is charged only when it succeeds. Balance, limits and top-ups: ${balanceUrl}`);
   return 0;

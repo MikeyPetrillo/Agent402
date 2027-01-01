@@ -183,7 +183,7 @@
         },
         {
           "name": "AGENT402_PURCHASE_RECORD_URL",
-          "description": "The https address of a purchase record you choose. Before you approve an outside payment, pay.fetch sends it the URL it is about to call, without the query, and the HTTP method, and shows the last delivery date it has (default: none).",
+          "description": "The public https address of a purchase record you choose (never a private or local one). Before you approve an outside payment, pay.fetch sends it the URL it is about to call, without the query, and the HTTP method, and shows the last delivery date it has (default: none).",
           "isRequired": false,
           "isSecret": false
         },
@@ -226,7 +226,7 @@
         "server.describe",
         "weather.current"
       ],
-      "toolsDigest": "sha256:476b8e764b09cc95c4d29b9c7f77c3dfdad365bb0418f54a2df5f047e01e5223"
+      "toolsDigest": "sha256:5b9efebc0eb8bcd33f0d25643a4cb7846abacb09675209eddabbd6aa9dd58602"
     }
   }
 }

@@ -2072,7 +2072,7 @@ export function __leftListingForTest({ flush = false, forget = false } = {}) {
 // again is listed again at once; a "410" mark hides the route either way. Both
 // lapse after GONE_ROUTE_TTL_MS, and the route is probed afresh. While the
 // seller's own documents still list a route hidden by a 410 (one 410 can be a
-// bad deploy), it is asked again about once a day and listed again only on a
+// bad deploy), it is asked again about once a week and listed again only on a
 // live 402 (reaskDeclaredGone); a route nobody declares waits for the lapse.
 // A "withdrawn" mark is the seller's manifest taking a route back (see
 // manifestWithdrawalSteps): keyed by path under the verb "*", it hides every
@@ -2081,8 +2081,8 @@ export function __leftListingForTest({ flush = false, forget = false } = {}) {
 // path again.
 export const GONE_ROUTES_FILE = process.env.GONE_ROUTES_FILE || "/data/x402-gone-routes.json";
 export const GONE_ROUTE_TTL_MS = 30 * 24 * 3600 * 1000;
-/** How long after a 410, or after the last re-ask, a declared route is asked again. */
-export const GONE_REASK_AFTER_MS = 24 * 3600 * 1000;
+/** How long after a 410, or after the last re-ask, a declared route is asked again at the soonest (ROUTE_PROBE_MIN_INTERVAL_MS when that is longer). */
+export const GONE_REASK_AFTER_MS = 7 * 24 * 3600 * 1000;
 /** The most hidden routes one crawl of a seller asks again. */
 export const GONE_REASK_PER_CRAWL = 3;
 const GONE_ROUTES_MAX = 20_000;
@@ -2241,6 +2241,9 @@ function goneValueOf(v) {
   if (v.via === GONE_VIA_LIVE_PROOF && m.kind === "miss") m.via = GONE_VIA_LIVE_PROOF;
   // When a route hidden by a 410 was last asked again (reaskDeclaredGone).
   if (m.kind === "410" && Number(v.asked) > m.at) m.asked = Number(v.asked);
+  // The hold such a route earned with its answers (quoteProbeHeld): a hidden
+  // route has no row to keep it on.
+  if (m.kind === "410" && Number(v.refusals) > 0 && Number(v.refusedUntil) > 0) { m.refusals = Number(v.refusals); m.refusedUntil = Number(v.refusedUntil); }
   return m;
 }
 const GONE_ADAPTER = {
@@ -2312,16 +2315,16 @@ function makeWithdrawnRoom(origin) {
 }
 /** Set a mark. A new withdrawn mark is always set: room is made by
  *  makeWithdrawnRoom. Answers true. */
-function setGoneMark(origin, method, route, at, kind, via, asked) {
+function setGoneMark(origin, method, route, { at, kind, via, asked, refusals, refusedUntil }) {
   const k = goneKey(origin, method, route);
   if (goneKindOf(kind) === "withdrawn" && goneRoutes.get(k)?.kind !== "withdrawn") makeWithdrawnRoom(origin);
   goneRoutes.delete(k);
   while (goneRoutes.size >= GONE_ROUTES_MAX) goneRoutes.delete(goneRoutes.evictionKey());
-  goneRoutes.set(k, goneValueOf({ at, kind, via, asked }));
+  goneRoutes.set(k, goneValueOf({ at, kind, via, asked, refusals, refusedUntil }));
   return true;
 }
-export function markRouteGone(origin, method, route, { at = Date.now(), kind = "410", soon = false, via, asked } = {}) {
-  setGoneMark(origin, method, route, at, kind, via, asked);
+export function markRouteGone(origin, method, route, { at = Date.now(), kind = "410", soon = false, via, asked, refusals, refusedUntil } = {}) {
+  setGoneMark(origin, method, route, { at, kind, via, asked, refusals, refusedUntil });
   if (soon) persistGoneRoutesSoon(); else persistGoneRoutes();
 }
 
@@ -2371,12 +2374,18 @@ export function clearGoneMarks(origin) {
   return n;
 }
 
-/** The live mark for a route, or null. Expired marks are removed. */
+/** When a route hidden by a 410 was last asked, and the hold it earned, in
+ *  the fields a row keeps them in (routeHeldToInterval, quoteProbeHeld). */
+const goneAsk = (m) => ({ unpaidAskedAt: Math.max(m.asked || 0, m.at), ...(m.refusals ? { quoteRefusals: m.refusals, quoteRefusedUntil: m.refusedUntil } : {}) });
+const goneAskStands = (m, now) => { const ask = goneAsk(m); return routeHeldToInterval(ask, now) || quoteProbeHeld(ask, now); };
+/** The live mark for a route, or null. Expired marks are removed; one whose
+ *  last ask still holds its route is kept until it no longer does, and hides
+ *  nothing (rowDropped takes the ask onto the row). */
 export function goneMark(origin, method, route, now = Date.now()) {
   const k = goneKey(origin, method, route);
   const m = goneRoutes.get(k);
   if (!m) return null;
-  if (m.kind !== "withdrawn" && now - m.at > GONE_ROUTE_TTL_MS) { goneRoutes.delete(k); return null; }
+  if (m.kind !== "withdrawn" && now - m.at > GONE_ROUTE_TTL_MS) { if (m.kind !== "410" || !goneAskStands(m, now)) goneRoutes.delete(k); return null; }
   return m;
 }
 let withdrawnLookups = 0;
@@ -2397,9 +2406,17 @@ export function withdrawnMark(origin, route) {
   return m && m.kind === "withdrawn" ? m : null;
 }
 /** Whether a mark takes `t` out of the listing: a 410, a confirmed miss on a
- *  row the seller does not declare, or its path withdrawn by the manifest. */
+ *  row the seller does not declare, or its path withdrawn by the manifest. A
+ *  row back in the listing because its 410 lapsed takes over when the route
+ *  was last asked, so it is not asked sooner than any other. */
 function rowDropped(origin, t, now) {
   const m = goneMark(origin, t.method, t.route, now);
+  const lapsed = m ? null : goneRoutes.get(goneKey(origin, t.method, t.route));
+  if (lapsed) {
+    const ask = goneAsk(lapsed);
+    if (!(Number(t.unpaidAskedAt) >= ask.unpaidAskedAt)) t.unpaidAskedAt = ask.unpaidAskedAt;
+    if (ask.quoteRefusedUntil > (Number(t.quoteRefusedUntil) || 0)) { t.quoteRefusedUntil = ask.quoteRefusedUntil; t.quoteRefusals = ask.quoteRefusals; }
+  }
   if (m && (m.kind === "410" || (m.kind === "miss" && t.declared === false))) return true;
   return withdrawnMark(origin, t.route) != null;
 }
@@ -2607,7 +2624,7 @@ export function* manifestWithdrawalSteps(originUrl, prev, manifestRows, declared
   let n = 0;
   for (const p of candidates) {
     if (++n % FALLBACK_STEP_ROWS === 0) yield;
-    if (setGoneMark(originUrl, WITHDRAWN_VERB, p, now, "withdrawn")) withdrawn++; else capped++;
+    if (setGoneMark(originUrl, WITHDRAWN_VERB, p, { at: now, kind: "withdrawn" })) withdrawn++; else capped++;
   }
   if (lifted || withdrawn) yield;
   if (lifted || withdrawn) persistGoneRoutes();
@@ -2715,7 +2732,7 @@ export function needsLiveProof(t, now = Date.now()) {
 
 export function _resetGoneRoutes() { goneRoutes.clear(); }
 /** Test seam: set a mark as markRouteGone does, without the save (a test that fills the cap). */
-export function _setGoneMarkForTest(origin, method, route, at, kind) { setGoneMark(origin, method, route, at, kind); }
+export function _setGoneMarkForTest(origin, method, route, at, kind) { setGoneMark(origin, method, route, { at, kind }); }
 /** Test seam: how many marks are held, and the cap. */
 export function _goneMarksSize() { return { size: goneRoutes.size, max: GONE_ROUTES_MAX }; }
 
@@ -8292,15 +8309,19 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
 }
 /**
  * Ask again the routes of `tools` a 410 hid while the seller's own documents
- * still list them: each about once a day, at most GONE_REASK_PER_CRAWL a
+ * still list them: each about once a week, at most GONE_REASK_PER_CRAWL a
  * crawl, the longest unasked first, one after another and inside the crawl's
- * probe budget and the seller's load controls. Only a live 402 takes the mark
- * away (the row then stays and the ordinary pass reads its quote); another 410
- * renews it, and any other answer leaves the route hidden. Runs before the
- * marked rows are dropped.
+ * probe budget and the seller's load controls. A route is held to the same
+ * interval and the same longer wait after an answer with no 402 as a listed
+ * one (routeHeldToInterval, quoteProbeHeld), kept on its mark. Only a live 402
+ * takes the mark away: the row then stays, stamped as asked, and the 402 is
+ * handed to the ordinary pass, which reads its quote without asking again.
+ * Another 410 renews the mark, and any other answer leaves the route hidden.
+ * Runs before the marked rows are dropped. Answers the 402s, by verb and route.
  */
 async function reaskDeclaredGone(tools, originUrl, probeOrigin, { deadlineAt, probeExamples, gated, x402Listed, laneTurn }) {
-  if (!goneRoutes.size || !(liveQuoteBudget > 0)) return;
+  const answers = new Map();
+  if (!goneRoutes.size || !(liveQuoteBudget > 0)) return answers;
   const now = Date.now();
   const due = laneSpan("crawl-gone-reask", () => {
     const out = new Map();
@@ -8308,7 +8329,7 @@ async function reaskDeclaredGone(tools, originUrl, probeOrigin, { deadlineAt, pr
     for (const t of tools) {
       if (!t || t.declared !== true || typeof t.route !== "string" || !t.route.startsWith("/") || t.seller === LOCAL_SELLER) continue;
       const m = goneMark(originUrl, t.method, t.route, now);
-      if (m?.kind !== "410" || now - (m.asked || m.at) < GONE_REASK_AFTER_MS || withdrawnMark(originUrl, t.route) || sellerDeclaresFree(t)) continue;
+      if (m?.kind !== "410" || now - (m.asked || m.at) < GONE_REASK_AFTER_MS || goneAskStands(m, now) || withdrawnMark(originUrl, t.route) || sellerDeclaresFree(t)) continue;
       const own = String(t.method || "GET").toUpperCase();
       if (!quoteProbeVerbsFor(t, x402Listed, postMarks ||= postMarksOf(tools, x402Listed)).includes(own)) continue;
       const k = `${own} ${t.route}`;
@@ -8317,8 +8338,8 @@ async function reaskDeclaredGone(tools, originUrl, probeOrigin, { deadlineAt, pr
     return [...out.values()].sort((a, b) => (a.m.asked || a.m.at) - (b.m.asked || b.m.at)).slice(0, Math.min(GONE_REASK_PER_CRAWL, liveQuoteBudget));
   });
   for (const { t, m, own } of due) {
-    if (deadlineAt > 0 && Date.now() >= deadlineAt) return;
-    let said = null, live = false, asked = false;
+    if (deadlineAt > 0 && Date.now() >= deadlineAt) return answers;
+    let said = null, live = false, asked = false, itself = false, paywalled = false;
     for (const { target, method, body } of probeAttemptsFor(probeOrigin, t, { example: probeExampleFor(probeExamples, "POST", t.route) })) {
       if (method !== own) continue;
       if (deadlineAt > 0 && Date.now() >= deadlineAt) break;
@@ -8331,28 +8352,38 @@ async function reaskDeclaredGone(tools, originUrl, probeOrigin, { deadlineAt, pr
         });
         if (!asked) { asked = true; liveQuoteBudget--; }
         said = res.status;
+        if (routeAnsweredItself(res.status)) itself = true;
         if (res.status === 402) {
+          paywalled = true;
           const text = await readTextCapped(res, 64_000).catch(() => "");
           if (laneTurn) await laneTurn();
           live = isMppChallenge(res.headers.get("www-authenticate"))
             || Boolean(quoteFromAccepts(acceptsOfChallenge(challengeFromLive402({ header: res.headers.get("payment-required"), body: text }))));
-          if (!live) said = "402 with no readable quote";
+          if (live) answers.set(`${own} ${t.route}`, { method, target, text, headers: res.headers });
+          else said = "402 with no readable quote";
         } else await res.body?.cancel?.().catch?.(() => {});
       } catch (e) {
-        if (e?.sellerLoadSkip) { if (!asked) return; break; } // not sent: left for the next crawl
+        if (e?.sellerLoadSkip) { if (!asked) return answers; break; } // not sent: left for the next crawl
         if (!asked) { asked = true; liveQuoteBudget--; }
         said = probeFailureCode(e);
       }
       // One body at most, and nothing more after an answer that settles it.
       if (method === "POST" || said === 200 || said === 402 || said === 410) break;
     }
-    if (!asked) return;
+    if (!asked) return answers;
     const since = new Date(m.at).toISOString();
-    if (live) clearGoneMark(originUrl, own, t.route);
-    else if (said === 410) markRouteGone(originUrl, own, t.route, { kind: "410" });
-    else markRouteGone(originUrl, own, t.route, { kind: "410", at: m.at, asked: Date.now() });
+    const at = Date.now();
+    // The refusals count as they do on a row (the 410 that hid it was the first), and are forgotten as late.
+    const held = { quoteRefusals: m.refusals || 1 };
+    if (itself && !paywalled) holdRefusedRoute(held, at);
+    else if (m.refusedUntil > at - QUOTE_REFUSED_BACKOFF_MAX_MS) held.quoteRefusedUntil = m.refusedUntil;
+    const kept = { refusals: held.quoteRefusals, refusedUntil: held.quoteRefusedUntil };
+    if (live) { clearGoneMark(originUrl, own, t.route); stampRouteAsk(t, at); }
+    else if (said === 410) markRouteGone(originUrl, own, t.route, { kind: "410", at, ...kept });
+    else markRouteGone(originUrl, own, t.route, { kind: "410", at: m.at, asked: at, ...kept });
     console.log(`[x402-index] gone-reask: ${originUrl}${t.route} is in the seller's own documents and hidden since ${since} after ${own} 410; asked again, answered ${said}: ${live ? "listed again" : "still hidden"}`);
   }
+  return answers;
 }
 async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudget, maxProbes, onProbed, deadlineAt, redirectedTo, probeExamples, candidatePass, gated, x402Listed, laneTurn, copyOnWrite }) {
   // copyOnWrite: `tools` are rows a stored entry holds (a read that keeps its
@@ -8365,7 +8396,7 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
     tools = held === tools ? tools.slice() : tools.map((t) => (t && typeof t === "object" ? { ...t } : t));
   }
   // A re-registration or a re-price has its own rule (it clears the marks).
-  if (!ignoreBudget) await reaskDeclaredGone(tools, originUrl, probeOrigin, { deadlineAt, probeExamples, gated, x402Listed, laneTurn });
+  const reasked = ignoreBudget ? new Map() : await reaskDeclaredGone(tools, originUrl, probeOrigin, { deadlineAt, probeExamples, gated, x402Listed, laneTurn });
   // The passes over every row before the probes (the gone-route drop, the
   // hold and ask carries, the POST marks and, with no pass runner handed in,
   // the candidate pick) are one stretch, timed as the span `crawl-quote-prep`
@@ -8376,6 +8407,7 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
   // marking lengthens whatever turn it lands in, several times over.
   if (laneTurn) await laneTurn();
   const betweenPasses = laneTurn && tools.length > FALLBACK_PASS_TURN_ROWS ? laneTurn : null;
+  const reaskedOf = (t) => (reasked.size ? reasked.get(`${String(t?.method || "GET").toUpperCase()} ${t?.route}`) : undefined);
   let postMarks = null, declaredFree, isCandidate, picked;
   if (betweenPasses) {
     for (const pass of [
@@ -8410,7 +8442,8 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
         && (ignoreBudget || !quoteProbeHeld(t))
         // Asked inside the per-route interval, with no retry owed and no change
         // in the seller's own price since: not asked again by the scheduled crawl.
-        && (ignoreBudget || !routeHeldToInterval(t))
+        // (A 402 the re-ask of this crawl already holds is read, not asked for.)
+        && (ignoreBudget || reaskedOf(t) || !routeHeldToInterval(t))
         // Already priced: nothing to learn - UNLESS the amount we hold disagrees
         // with what the origin declared this crawl. That disagreement is exactly
         // how a price CUT used to be invisible: a priced route was never
@@ -8508,7 +8541,9 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
     // A caller-supplied ceiling (the re-registration's per-origin hourly
     // allowance) can only LOWER the cap, never raise it.
     if (maxProbes != null && Number.isFinite(Number(maxProbes))) cap = Math.min(cap, Math.max(0, Math.floor(Number(maxProbes))));
-    const ranked = Array.from(candidates, (t) => ({ t, rank: readRank(t) }))
+    // A 402 already in hand costs no request: it takes no place of the cap.
+    if (reasked.size) for (const t of candidates) if (reaskedOf(t)) cap++;
+    const ranked = Array.from(candidates, (t) => ({ t, rank: reaskedOf(t) ? -1 : readRank(t) }))
       .sort((a, b) => a.rank - b.rank)
       .slice(0, Math.max(0, cap))
       .map((x) => x.t);
@@ -8526,7 +8561,7 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
   });
   if (typeof onProbed === "function") { try { onProbed(rotated.length); } catch { /* accounting only */ } }
   if (!rotated.length) return tools;
-  if (!ignoreBudget) liveQuoteBudget -= rotated.length;
+  if (!ignoreBudget) liveQuoteBudget -= reasked.size ? rotated.filter((t) => !reaskedOf(t)).length : rotated.length;
 
   const dropped = new Set();
   // Past the caller's deadline (a registration answering in bounded time) no
@@ -8535,7 +8570,8 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
   const pastDeadline = () => deadlineAt > 0 && Date.now() >= deadlineAt;
   let loadSkipped = false;
   for (const tool of rotated) {
-    if (pastDeadline()) break;
+    const inHand = reaskedOf(tool); // first in the order, and read past the deadline too: nothing is sent
+    if (!inHand && pastDeadline()) break;
     let learned = null;
     let freeObserved = false;
     let gone = false;
@@ -8566,13 +8602,13 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
     // Did a request of this pass leave for the route (routeHeldToInterval)?
     let sent = false;
     probe: for (const { target, method, body: reqBody } of probeAttemptsFor(probeOrigin, tool, { example })) {
-      if (pastDeadline()) break;
+      if (inHand ? method !== inHand.method || target !== inHand.target : pastDeadline()) { if (inHand) continue; break; }
       if (!verbs.has(method)) continue;
       if (method === "POST" && postSpent) continue;
       try {
         // Crawled URLs are external data and could DNS-rebind between crawl and
         // now: validate then pin, exactly as probePaywall does.
-        const { res } = await probeSellerRoute(target, {
+        const { res } = inHand ? { res: new Response(inHand.text, { status: 402, headers: inHand.headers }) } : await probeSellerRoute(target, {
           method,
           headers: { Accept: "application/json", ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
           ...(method === "POST" ? { body: reqBody } : {}),
@@ -8689,7 +8725,8 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
     // The routes not reached stay candidates for the next crawl, as past a deadline.
     if (loadSkipped) break;
     if (gone) {
-      markRouteGone(originUrl, own, tool.route, { kind: "410" });
+      holdRefusedRoute(tool); // kept on the mark, since the row leaves (goneAsk)
+      markRouteGone(originUrl, own, tool.route, { kind: "410", refusals: tool.quoteRefusals, refusedUntil: tool.quoteRefusedUntil });
       dropped.add(tool);
       quoteProbeStats.probed++;
       console.log(`[x402-index] live-410: ${originUrl}${tool.route} answered ${own} 410 Gone; dropped the row`);
@@ -15754,7 +15791,7 @@ function sellerDetailOf(origin, v, rows = null) {
     healthWindow: HEALTH_WINDOW,
     priceLegend: PRICE_FIELDS_LEGEND,
     paywallEvidenceLegend: PAYWALL_EVIDENCE_LEGEND,
-    listingLegend: "Per tool: declared = your own manifest, OpenAPI, agents.json or llms.txt names the route; source = manifest, or registry for a row minted by a settled payment (omitted for rows read from your OpenAPI, agents.json or llms.txt); lastVerifiedAt = when the route last answered us live. A route you do not declare must answer a live 402 at least every 7 days: one that answers our reads without a 402 for 7 days leaves the listing (we read a route about once a week, so that takes about two weeks or more), as does one whose method answers 404 or 405 twice at least an hour apart, or 410 once. A 410 removes even a declared route; while your own documents still list it we usually ask it again about once a day, and it returns when it answers a live 402. A route your /.well-known/x402 listed and no longer lists leaves the listing at our next complete read of it, whatever else lists it, and returns when the manifest lists it again. Re-registering at /sell re-checks every route now.",
+    listingLegend: "Per tool: declared = your own manifest, OpenAPI, agents.json or llms.txt names the route; source = manifest, or registry for a row minted by a settled payment (omitted for rows read from your OpenAPI, agents.json or llms.txt); lastVerifiedAt = when the route last answered us live. A route you do not declare must answer a live 402 at least every 7 days: one that answers our reads without a 402 for 7 days leaves the listing (we read a route about once a week, so that takes about two weeks or more), as does one whose method answers 404 or 405 twice at least an hour apart, or 410 once. A 410 removes even a declared route; while your own documents still list it we usually ask it again about once a week, and it returns when it answers a live 402. A route your /.well-known/x402 listed and no longer lists leaves the listing at our next complete read of it, whatever else lists it, and returns when the manifest lists it again. Re-registering at /sell re-checks every route now.",
     historyLegend: `the last ${HEALTH_WINDOW} crawl outcomes, oldest first: 1 = the crawl found routes (the manifest parsed, or an OpenAPI, agents.json or llms.txt read listed them), 0 = it found none. Fewer than ${HEALTH_WINDOW} entries means we have crawled this origin that many times, not that entries were dropped. Paywall liveness is measured separately and reported as \`paywall\`.`,
     // THE CAP HAS TO ANNOUNCE ITSELF. This list has been cut at 500 with
     // nothing saying so, on the one surface we tell a seller to use to check

@@ -48,6 +48,26 @@ for (const flag of ["--help", "-h"]) {
     ok(r.out === `${version}\n`, `${flag} prints the package version ${version} and nothing else (got ${JSON.stringify(r.out.slice(0, 80))})`);
   }
 }
+// An argument a command does not know is named with its usage and exits 1,
+// and nothing is stored, read or printed in its place.
+{
+  const { mkdtempSync, rmSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const d = mkdtempSync(join(tmpdir(), "agent402-cli-args-"));
+  const env = { HOME: d, AGENT402_CONFIG_DIR: join(d, "agent402"), AGENT402_KEY_STORE: "file" };
+  for (const [args, named] of [
+    [["receipts", "--bogus"], "unknown option --bogus"], [["receipts", "foo"], "unknown option foo"],
+    [["receipts", "--limit", "abc"], "--limit needs a whole number"], [["receipts", "--limit"], "--limit needs a whole number"], [["receipts", "--limit=0"], "--limit needs a whole number"],
+    [["setup", "--bogus"], "unknown option --bogus"], [["wallet", "new", "--bogus"], "unknown option --bogus"], [["wallet", "export", "--bogus"], "unknown option --bogus"],
+    [["init", "--bogus"], "unknown option --bogus"], [["upgrade", "--bogus"], "unknown option --bogus"], [["login", "--bogus"], "unknown option --bogus"],
+  ]) {
+    const r = await run(args, { env, input: `0x${"11".repeat(32)}\n` });
+    ok(r.code === 1 && `${r.out}${r.err}`.includes(named) && /Usage:/.test(`${r.out}${r.err}`), `${args.join(" ")}: named with the usage, exit 1 (got ${r.code}: ${`${r.out}${r.err}`.slice(0, 200)})`);
+  }
+  ok(!existsSync(join(d, "agent402")), "none of them stored or made anything");
+  for (const args of [["receipts"], ["receipts", "--limit", "5"], ["receipts", "--limit=5"]]) ok((await run(args, { env })).code === 0, `control: ${args.join(" ")} runs`);
+  rmSync(d, { recursive: true, force: true });
+}
 // What a command prints is plain text for a terminal: no HTML entity in any of
 // it, on stdout or stderr. Each command runs as its own process, the way npx
 // runs it, with its config folder and home in a temp directory and the key
@@ -140,7 +160,7 @@ ok(hits === 0, `--help, --version and the setup commands reach no service (reque
         const args = [cmd, ...tail, flag];
         const r = await runIn(args);
         ok(r.code === 0, `${args.join(" ")} exits 0 (got ${r.code}; ${(r.err || r.out).slice(0, 160)})`);
-        ok(/^Usage: (?:AGENT402_URL=\S+ )?npx (-y )?agent402-mcp(@\d+\.\d+\.\d+)? /.test(r.out) && r.out.split("\n")[0].includes(` ${cmd}`), `${args.join(" ")} prints that command's usage (${JSON.stringify(r.out.slice(0, 70))})`);
+        ok(/^Usage: (?:AGENT402_(?:URL|CONFIG_DIR|KEY_STORE)=\S+ )*npx (-y )?agent402-mcp(@\d+\.\d+\.\d+)? /.test(r.out) && r.out.split("\n")[0].includes(` ${cmd}`), `${args.join(" ")} prints that command's usage (${JSON.stringify(r.out.slice(0, 70))})`);
         ok(!/Paste the private key|Agent402 setup:|Address: 0x|Wrote |No outside-seller payments/.test(r.out + r.err), `${args.join(" ")} asks for nothing and runs nothing`);
         ok(readdirSync(home).length === 0, `${args.join(" ")} writes nothing (${readdirSync(home).join(", ")})`);
       }

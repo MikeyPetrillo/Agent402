@@ -46,6 +46,7 @@ export const REASONS = Object.freeze({
   unexpected_record: "The payload is not an Agent402 receipt record of this version.",
   unknown_kid: "The receipt names a key id the pinned keys do not hold.",
   bad_signature: "The signature does not verify under the pinned key the receipt names.",
+  iat_not_a_date: "The receipt's iat is not a date string such as 2026-12-31T00:00:00.000Z, so its key's validity window cannot be checked. An offer's iat is a number; a receipt's is not.",
   key_not_valid_at_issue: "The key was not valid at the time the receipt says it was issued.",
   response_mismatch: "The answer given does not match the answer digest the receipt signs.",
   request_mismatch: "The request given does not match the request digest the receipt signs.",
@@ -137,8 +138,9 @@ export function verifyReceipt(receipt, { keys, body, bodySha256, request } = {})
   let sigOk = false;
   try { sigOk = edVerify(null, Buffer.from(`${parts[0]}.${parts[1]}`), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.x }, format: "jwk" }), Buffer.from(parts[2], "base64url")); } catch { sigOk = false; }
   if (!sigOk) return out(false, "bad_signature", { kid: head.kid, record });
-  const iat = Date.parse(record.iat);
-  const inWindow = Number.isFinite(iat) && (!key.validFrom || iat >= Date.parse(key.validFrom)) && (!key.validUntil || iat < Date.parse(key.validUntil));
+  const iat = typeof record.iat === "string" ? Date.parse(record.iat) : NaN;
+  if (!Number.isFinite(iat)) return out(false, "iat_not_a_date", { kid: head.kid, record, checks: { signature: true, keyValidAtIssue: false } });
+  const inWindow = (!key.validFrom || iat >= Date.parse(key.validFrom)) && (!key.validUntil || iat < Date.parse(key.validUntil));
   const checks = { signature: true, keyValidAtIssue: inWindow };
   if (!inWindow) return out(false, "key_not_valid_at_issue", { kid: head.kid, record, checks });
   // Every value given is checked: an empty one is a value and matches nothing it should not (only null and undefined mean "not given").
@@ -450,6 +452,8 @@ function reportText(v) {
   const safe = (s) => String(s).replace(/[^\x20-\x7e]/g, "?").slice(0, 120);
   const line = (t) => `${t.calls} call${t.calls === 1 ? "" : "s"}, $${t.usd}`;
   const table = (title, key, list) => ["", title, ...list.map((t) => `  ${safe(t[key])}: ${line(t)} (${t.provenCalls} with a receipt, $${t.provenUsd})`)];
+  // No file given is a report: there is no wallet, period or total to show.
+  if (!v.window) return ["NOT VALID: this is not a report.", ...v.problems.map((p) => `  ${p.reason} (page ${p.page}): ${p.detail}`)].join("\n");
   const where = (f) => [f.page && `page ${f.page}`, f.row && `row ${f.row}`, f.settlement && safe(f.settlement), f.receiptReason, f.fields?.join(", ")].filter(Boolean).join(", ");
   const groups = new Map();
   for (const u of v.unproven) { const g = groups.get(u.reason) || { detail: u.detail, calls: 0, usd: 0 }; g.calls += u.calls; g.usd = usd6(g.usd + u.usd); groups.set(u.reason, g); }
@@ -684,7 +688,8 @@ const USAGE = `Usage:
   agent402-receipt-verify --help | --version`;
 
 // What each command takes: the options that need a value, and the bare ones. An option given with no value, an empty one
-// or an unknown one stops the command: left out quietly, the check it asks for would be skipped and the rest pass.
+// or an unknown one stops the command: left out quietly, the check it asks for would be skipped and the rest pass. So
+// does any other argument that starts with a dash ("-body", or a dash an editor changed) or is one more than it takes.
 const OPTIONS = {
   pin: ["--keys-url", "--out"],
   check: ["--keys", "--body", "--body-sha256"],
@@ -694,16 +699,26 @@ const OPTIONS = {
   "read-root": ["--day", "--rpc", "--tx", "--from", "--entries-url"],
 };
 const BARE_OPTIONS = { "check-report": ["--json"] };
-/** A command's arguments: { values, bare, rest } or { problem }, one line that names the option. */
+// What else each command takes: how many arguments that are no option, and their name.
+const TAKES = { pin: [0], check: [1, "receipt"], "check-report": [Infinity, "file"], "check-offer": [1, "offer"], "check-inclusion": [1, "receipt"], "read-root": [0] };
+const STARTS_WITH_DASH = /^[\p{Pd}\u02d7\u2043\u207b\u208b\u2212\u2796]/u;
+/** An argument as an error line shows it: its first 40 characters, anything but plain ones and dashes as "?". */
+const shownArg = (a) => a.slice(0, 40).replace(/[^\x21-\x7e\p{Pd}\u02d7\u2043\u207b\u208b\u2212\u2796]/gu, "?");
+/** A command's arguments: { values, bare, rest } or { problem }, one line that names the option or argument. */
 function readArgs(cmd, argv) {
   const values = new Map(), bare = new Set(), rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (!a.startsWith("--")) { rest.push(a); continue; }
+    if (!STARTS_WITH_DASH.test(a)) {
+      const [most, name] = TAKES[cmd];
+      if (rest.length >= most) return { problem: `${cmd} takes ${most === 0 ? "options only" : `one ${name}`}, and ${shownArg(a) || "an empty argument"} is one argument too many.` };
+      rest.push(a);
+      continue;
+    }
     if (BARE_OPTIONS[cmd]?.includes(a)) { bare.add(a); continue; }
-    if (!OPTIONS[cmd].includes(a)) return { problem: `${cmd} has no option ${a.replace(/[^\x21-\x7e]/g, "?").slice(0, 40)}.` };
+    if (!OPTIONS[cmd].includes(a)) return { problem: `${cmd} has no option ${shownArg(a)}.` };
     const v = argv[i + 1];
-    if (v === undefined || v.trim() === "" || v.startsWith("--")) return { problem: `${a} needs a value.` };
+    if (v === undefined || v.trim() === "" || STARTS_WITH_DASH.test(v)) return { problem: `${a} needs a value.` };
     if (values.has(a)) return { problem: `${a} is given twice.` };
     values.set(a, v);
     i++;
@@ -719,13 +734,25 @@ function readJsonFile(file) {
   }
 }
 
+// The pin file a check reads. One that is not there yet is made by `pin`, so the error gives that command.
+const PIN_FILE = "agent402-receipt-keys.json", OFFER_PIN_FILE = "agent402-offer-keys.json";
+function pinFor(file, offers = false) {
+  const path = file || (offers ? OFFER_PIN_FILE : PIN_FILE);
+  try { return loadPin(path); } catch (e) {
+    if (e?.code !== "ENOENT") throw e;
+    const shown = /^[\w./~+-]+$/.test(path) ? path : JSON.stringify(path);
+    const more = `${offers ? ` --keys-url ${DEFAULT_OFFER_KEYS_URL}` : ""}${offers || path !== PIN_FILE ? ` --out ${shown}` : ""}`;
+    throw new Error(`there is no pinned key file ${shown}. Pin the keys first: agent402-receipt-verify pin${more}`, { cause: e });
+  }
+}
+
 export async function cli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, fetchImpl = globalThis.fetch } = {}) {
   const [cmd, ...rest] = argv;
   // A required value that is missing is named in one line before the usage text.
   const needs = (...lines) => { stderr.write(`${lines.join("\n")}\n${USAGE}\n`); return 2; };
   if (!cmd || cmd === "--help" || cmd === "-h") { stdout.write(`${USAGE}\n`); return cmd ? 0 : 2; }
   if (cmd === "--version" || cmd === "-v") { stdout.write(`${JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version}\n`); return 0; }
-  if (!Object.hasOwn(OPTIONS, cmd)) { stderr.write(`${USAGE}\n`); return 2; }
+  if (!Object.hasOwn(OPTIONS, cmd)) return needs(`there is no command ${shownArg(cmd)}.`);
   // "<command> --help", with nothing beside it, prints the same usage. A check command still exits 2: a script can pass
   // someone else's text where the receipt goes, and exit 0 there means "checked and valid".
   if (rest.length === 1 && (rest[0] === "--help" || rest[0] === "-h")) { stdout.write(`${USAGE}\n`); return cmd.startsWith("check") ? 2 : 0; }
@@ -734,7 +761,7 @@ export async function cli(argv = process.argv.slice(2), { stdout = process.stdou
   const arg = (name) => args.values.get(name);
   if (cmd === "pin") {
     const url = arg("--keys-url") || DEFAULT_KEYS_URL;
-    const out = arg("--out") || "agent402-receipt-keys.json";
+    const out = arg("--out") || PIN_FILE;
     const pin = await fetchAndPin(url, { fetchImpl });
     savePin(out, pin);
     stdout.write(`pinned ${pin.keys.length} key(s) from ${url} to ${out}: ${pin.keys.map((k) => k.kid).join(", ")}\n`);
@@ -743,7 +770,7 @@ export async function cli(argv = process.argv.slice(2), { stdout = process.stdou
   if (cmd === "check") {
     const receipt = args.rest[0];
     if (!receipt) return needs("check needs a receipt.");
-    const pin = loadPin(arg("--keys") || "agent402-receipt-keys.json");
+    const pin = pinFor(arg("--keys"));
     const bodyFile = arg("--body");
     const v = verifyReceipt(receipt, { keys: pin, ...(bodyFile !== undefined ? { body: readFileSync(bodyFile) } : {}), ...(arg("--body-sha256") !== undefined ? { bodySha256: arg("--body-sha256") } : {}) });
     stdout.write(`${JSON.stringify({ valid: v.valid, reason: v.reason, detail: v.detail, kid: v.kid ?? null, record: v.record ?? null }, null, 2)}\n`);
@@ -752,7 +779,7 @@ export async function cli(argv = process.argv.slice(2), { stdout = process.stdou
   if (cmd === "check-report") {
     const files = args.rest;
     if (!files.length) { stderr.write(`${USAGE}\n`); return 2; }
-    const pin = loadPin(arg("--keys") || "agent402-receipt-keys.json");
+    const pin = pinFor(arg("--keys"));
     const v = verifyReport(files.map((f) => readJsonFile(f)), { keys: pin });
     stdout.write(`${args.bare.has("--json") ? JSON.stringify(v, null, 2) : reportText(v)}\n`);
     return v.proven ? 0 : v.valid ? 3 : 1;
@@ -760,7 +787,7 @@ export async function cli(argv = process.argv.slice(2), { stdout = process.stdou
   if (cmd === "check-offer") {
     const offer = args.rest[0];
     if (!offer) { stderr.write(`${USAGE}\n`); return 2; }
-    const pin = loadPin(arg("--keys") || "agent402-offer-keys.json");
+    const pin = pinFor(arg("--keys"), true);
     const v = verifyOffer(offer, { keys: pin, ...(arg("--method") ? { method: arg("--method") } : {}), ...(arg("--resource") ? { resource: arg("--resource") } : {}) });
     stdout.write(`${JSON.stringify({ valid: v.valid, reason: v.reason, detail: v.detail, kid: v.kid ?? null, record: v.record ?? null }, null, 2)}\n`);
     return v.valid ? 0 : 1;
@@ -769,7 +796,7 @@ export async function cli(argv = process.argv.slice(2), { stdout = process.stdou
     const receipt = args.rest[0];
     const proofFile = arg("--proof");
     if (!receipt || !proofFile) return needs(...(proofFile ? [] : ["check-inclusion needs --proof <file>."]), ...(receipt ? [] : ["check-inclusion needs a receipt."]));
-    const pin = loadPin(arg("--keys") || "agent402-receipt-keys.json");
+    const pin = pinFor(arg("--keys"));
     const saved = readJsonFile(proofFile);
     const entryFile = arg("--entry");
     if (entryFile !== undefined && arg("--commitment") !== undefined) return needs("give --commitment or --entry, not both.");

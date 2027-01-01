@@ -24,6 +24,7 @@ export type ReceiptReason =
   | "unexpected_record"
   | "unknown_kid"
   | "bad_signature"
+  | "iat_not_a_date"
   | "key_not_valid_at_issue"
   | "response_mismatch"
   | "request_mismatch";

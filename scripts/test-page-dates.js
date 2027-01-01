@@ -17,9 +17,8 @@ import { entrySpans } from "./gen-page-dates.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-// The local calendar day, as git's `%cs` and scripts/gen-page-dates.js read it.
-const now = new Date();
-const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+// The UTC day, as the generator's run in CI reads it, so a table written there is not ahead of a machine west of it.
+const today = new Date().toISOString().slice(0, 10);
 
 // --- the committed table against history ---------------------------------------
 ok(!isShallow(), "the clone carries full history (a shallow clone cannot date a file)");
