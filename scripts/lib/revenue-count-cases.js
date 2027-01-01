@@ -407,6 +407,23 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
     reset();
     await until({ maxTx: 20_000, now: when + 120_000 });
   }
+  // Two wrong empty lists at the same place do not add up with a failed tick between them.
+  for (const [i, [what, fails]] of [["every node", () => true], ["the node with the full history", (url) => !other(url)]].entries()) {
+    const when = t1 + 2 * day + 960_000 + i * 8_000;
+    await fresh();
+    await sync({ maxTx: 3, now: when });
+    let place = null;
+    const wrongTick = { ...shortOther, hide: (x, url) => (other(url) ? x.slot < recentOnly : wrong === 1), failPage: (url, o) => { if (!other(url)) wrong = o.before ? 1 : 0; return false; } };
+    for (const [j, set] of [wrongTick, { hide: (x, url) => other(url) && x.slot < recentOnly, failPage: (url, o) => !!o.before && fails(url) }, wrongTick].entries()) {
+      Object.assign(chain, set);
+      await failing({ maxTx: 20_000, now: when + 1000 * (j + 1) });
+      place ||= (await state()).past.endOnce;
+    }
+    const { past } = await state();
+    ok(!!place && past.endOnce === place && past.done === false && page() === false, `two wrong empty lists with a tick between them in which ${what} failed do not end the walk`);
+    reset();
+    await until({ maxTx: 20_000, now: when + 5000 });
+  }
   // The older walk's first list (the second full one without a position) comes back empty once.
   await fresh();
   let firsts = 0;
@@ -478,6 +495,32 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
   ok((await state()).past.done === false && page() === false, "a day in which nothing was asked does not end the walk");
   reset();
   await until({ now: t1 + 12 * day });
+  // An account that was empty at first: its first payments come in one batch,
+  // and the node that has them all times out once while they are read.
+  const kept = [...chain.sigs];
+  await fresh(); chain.sigs.length = 0;
+  for (let i = 0; i < 3; i++) await sync({ now: t1 + 13 * day });
+  ok((await state()).anchor === null && page() === true, "an account with no transactions reads as caught up");
+  chain.add(400, { perSlot: 4 });
+  const newest = chain.sigs.at(-300).slot;
+  let timeouts = 0;
+  Object.assign(chain, { refuses: (url, x) => other(url) && x.slot < newest, hide: (x, url) => other(url) && x.slot < newest });
+  await sync({ maxTx: 150, now: t1 + 13 * day });
+  chain.failPage = (url, { before: b }) => !other(url) && !!b && ++timeouts === 1;
+  await failing({ maxTx: 1000, now: t1 + 13 * day });
+  ok(timeouts >= 1 && page() === false, "a timeout in its first batch does not read as caught up");
+  reset();
+  await until({ now: t1 + 13 * day });
+  await all(400, "the first payments of an empty account are all stored");
+  // Nodes order one slot differently: the same end is recognized by its slot.
+  await setCursor({ wallet: STATE, newest_sig: JSON.stringify({ ...(await state()), past: { at: null, atSlot: null, done: false } }) });
+  let asks = 0;
+  chain.order = (list) => (asks % 2 ? turned(list) : list);
+  while (asks < 8 && !(await state()).past.done) { await sync({ now: t1 + 13 * day }); asks++; }
+  ok(asks === 2, `nodes that order a slot differently agree on the end (${asks} ticks)`);
+  chain.order = null;
+  await fresh(); chain.sigs.length = 0; chain.sigs.push(...kept);
+  await until({ maxTx: 20_000, now: t1 + 14 * day });
   await until({ now: at + 3_600_001 });
   await all(2342, "every payment is stored once after all of it");
   ok(page() === true, "and the chain reads as caught up");

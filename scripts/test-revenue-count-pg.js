@@ -60,7 +60,11 @@ try {
       const f = new Database(join(dir, "agent402-revenue.db")); f.prepare("DELETE FROM cursors WHERE chain = 'solana' AND wallet = ?").run(c.wallet); f.close();
       return q(`DELETE FROM ${DB}.revenue_cursors WHERE chain = 'solana' AND wallet = $1`, [c.wallet]);
     },
-    drop: (ids) => q(`DELETE FROM ${DB}.revenue_transfers WHERE txid = ANY($1::text[])`, [ids]),
+    drop: (ids) => {
+      // Nor does it ever delete a transfer: the readers' mirror is cleared here as well.
+      const f = new Database(join(dir, "agent402-revenue.db")); f.prepare("DELETE FROM transfers WHERE txid IN (SELECT value FROM json_each(?))").run(JSON.stringify(ids)); f.close();
+      return q(`DELETE FROM ${DB}.revenue_transfers WHERE txid = ANY($1::text[])`, [ids]);
+    },
     stored: async () => (await q(`SELECT txid FROM ${DB}.revenue_transfers WHERE chain = 'solana' AND wallet = $1`, [SOL_WALLET])).map((r) => r.txid),
   });
   await purchaseCases({ ok, L, S, ours: [...OUR_EVM_WALLETS][0] });

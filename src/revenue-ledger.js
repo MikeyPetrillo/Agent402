@@ -465,7 +465,7 @@ export function recordTransfer(row) {
     .then(() => { mirror(() => upsertTransfer.run(r)); });
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 /** Where a NEW cursor starts: the first block at or after the ledger epoch,
  *  found by block timestamp (src/block-clock.js). A block count at an assumed
  *  rate starts too late once a chain's blocks get faster (Base Denim: 2 s to
@@ -988,6 +988,9 @@ async function solanaTick(wallet, { maxTx = SOLANA_TICK_MAX_TX, maxMs = SOLANA_T
   // The anchor is on the chain, so a list that ends before it came from a node
   // that lacks part of the history: nothing newer is claimed over that part.
   if (outcome === "end" && state.anchor) throw new Error("solana: the signature list ended before the last one handled");
+  // The first transactions of an account that had none: one answer said where
+  // they begin, so the older walk checks it.
+  if (live.top && !state.anchor) state.past = { at: null, atSlot: null, done: false };
   if (live.top && live.top !== state.anchor) { state.prev = state.anchor; state.anchor = live.top; state.anchorSlot = live.topSlot; }
   state.live = null;
   await save();
@@ -1034,7 +1037,7 @@ async function solanaTick(wallet, { maxTx = SOLANA_TICK_MAX_TX, maxMs = SOLANA_T
     if (now - (state.past.endSince ||= now) < SOLANA_END_WAIT_MS) return miss("a node that may hold more did not answer");
   }
   solanaPastMisses = 0; solanaPastUntil = 0;
-  const here = state.past.at ?? "top";
+  const here = state.past.atSlot ?? "top"; // the slot: nodes order one slot's signatures differently
   if (!unasked && state.past.endOnce !== here) { state.past.endOnce = here; await save(); return { caughtUp: false }; }
   state.past = { at: null, atSlot: null, done: true };
   await save();
