@@ -171,8 +171,8 @@ try {
       const r = (await (await fetch(`${bare.url}/api/${path}?q=${encodeURIComponent(q)}`)).json()).results?.[0];
       ok(r?.slug === "screenshot" && r.available === false, `with no browser installed, /api/${path} "${q}" names screenshot and marks it unavailable (got ${r?.slug || "none"}, ${r?.available})`);
     }
-    const plain = (await (await fetch(`${bare.url}/api/route?q=convert%20png%20to%20jpg`)).json()).results?.[0];
-    ok(plain && !("available" in plain), "CONTROL a tool this server can run carries no such mark");
+    const plain = (await (await fetch(`${bare.url}/api/route?q=pounds%20to%20kilograms`)).json()).results?.[0]; // plain arithmetic: no program or package a host can lack
+    ok(plain?.slug === "unit-convert" && !("available" in plain), `CONTROL a tool this server can run carries no such mark (got ${plain?.slug || "none"}, ${plain?.available})`);
   } finally { await bare.stop(); rmSync(empty, { recursive: true, force: true }); }
 }
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
