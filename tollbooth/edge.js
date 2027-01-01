@@ -476,12 +476,14 @@ export function createEdgeTollbooth(given = {}) {
     if (r.timedOut) {
       const out = leftUnknown("pending");
       const { turn } = entry;
+      // A late no says nothing once an earlier check has settled it.
+      const open = () => entry.turn === turn && entry.state === "pending";
       work.then((ok) => {
         // Asked again since: only the news that it was taken still matters.
         if (ok && !outcomes.take(entry)) return void second();
         if (ok) { if (entry.state === "pending" || entry.state === "unknown") { settledOnce(); entry.end("settled"); } else if (entry.state === "checking") entry.landed = true; return; }
-        if (entry.turn === turn) entry.end("unknown");
-      }, () => { if (entry.turn === turn) entry.end("unknown"); });
+        if (open()) entry.end("unknown");
+      }, () => { if (open()) entry.end("unknown"); });
       return out;
     }
     if (!r.value) {

@@ -1871,14 +1871,16 @@ export function createTollbooth(given = {}) {
             if (!r.value && landed()) return serveOwed(entry, key, "x402");
             if (r.timedOut) {
               entry.pend();
+              // A late no says nothing once an earlier check has settled it.
+              const open = () => entry.turn === turn && entry.state === "pending";
               work.then((ok) => {
                 if (ok) payment.settled(null);
                 if (ok && !outcomes.take(entry)) entry.end("used"); // its page went to a copy with another signature
                 else if (ok && (entry.state === "unknown" || entry.state === "pending")) entry.end("settled");
                 else if (ok && entry.state === "checking") entry.landed = true;
-                else if (!ok && entry.turn === turn) entry.end("unknown");
+                else if (!ok && open()) entry.end("unknown");
                 writeDown();
-              }, () => { if (entry.turn === turn) entry.end("unknown"); });
+              }, () => { if (open()) entry.end("unknown"); });
               return outcomeUnknown("x402", payment, `no answer in ${verifyLimit} ms`, entry);
             }
             if (r.value) {

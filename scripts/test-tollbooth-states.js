@@ -424,6 +424,36 @@ if (ONLY === "late") {
   }
 }
 
+// Two checks run out of time, the first then lands, and the second fails later still, before or after the
+// page went out. One payment, one page: a late no or error never undoes what the first one settled.
+if (ONLY === "late") {
+  for (const gateName of ["node", "edge"]) for (const fails of ["says no", "throws"]) for (const then of ["says no", "says yes again"]) for (const collected of [false, true]) {
+    const held = [], payer = `0x${randomBytes(20).toString("hex")}`;
+    let n = 0;
+    const verifyX402 = () => (++n <= 2 ? new Promise((yes, no) => held.push({ yes, no })) : Promise.resolve(then === "says yes again"));
+    const opts = { ...base, mode: "all", verifyX402, verifyTimeoutMs: 60 }, id = `twice-${gateName}-${fails}-${then}-${collected}`;
+    const headers = { "user-agent": BOT, "payment-signature": b64({ x402Version: 2, accepted: TERMS, payload: { signature: `0x${randomBytes(65).toString("hex")}`, authorization: { from: payer, to: PAYTO, value: TERMS.amount, validAfter: "0", validBefore: String(Math.floor(Date.now() / 1000) + 600), nonce: `0x${randomBytes(32).toString("hex")}` } } }) };
+    let pages = 0, send;
+    if (gateName === "node") {
+      const gate = createTollbooth(opts);
+      live.set(id, (req, res) => gate(req, res, () => { pages++; answer(id, req.url, res); }));
+      send = async () => (await ask(id, "/a", headers)).status;
+    } else {
+      const gate = createEdgeTollbooth({ payTo: PAYTO, secret: SECRET, powDifficulty: 6, mode: "all", verifyTimeoutMs: 60, verifyX402 });
+      send = async () => { const r = await gate(new Request("https://site.example/a", { headers })); if (r === null) { pages++; return 200; } return r.status; };
+    }
+    const got = [await send()]; ahead += 31_000;
+    got.push(await send()); ahead += 31_000;
+    const ranOut = held.length === 2 && got.every((s) => s === 503);
+    held[0].yes(true); await new Promise((r) => setTimeout(r, 20));
+    if (collected) got.push(await send());
+    if (fails === "throws") held[1].no(new Error("upstream failed")); else held[1].yes(false);
+    await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 3; i++) { ahead += 31_000; got.push(await send()); }
+    ok(ranOut && pages === 1, `${gateName}: both checks run out of time, the first lands, the second ${fails} ${collected ? "after" : "before"} the page, and a later check ${then}: one page (${got.join()}, ${pages})`);
+  }
+}
+
 // A gate stopped between the landing and the page: the next one owes the page.
 if (ONLY === "late") {
   const one = createOutcomes(), e = one.open("x402 k", "checking", { request: "r", proof: "p", keepUntil: Date.now() + 600_000 });

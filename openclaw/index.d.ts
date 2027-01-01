@@ -45,7 +45,7 @@ export function signedValidityProblem(paymentPayload: unknown, opts?: { maxSecon
 /** Why a signed payment does not match the priced option or the cap, or null. */
 export function signedPaymentProblem(paymentPayload: unknown, requirements: PaymentAccept, x402Version: number, cap?: number): Promise<string | null>;
 
-/** Whether a value reads as a key, a recovery phrase or an address, so it is never printed. */
+/** Whether a value reads as a key, a recovery phrase or an address. */
 export function readsAsKey(value: unknown): boolean;
 /** Whether the value of a folder setting reads as a key or an address set in the wrong place. */
 export function looksMisplaced(value: unknown): boolean;
