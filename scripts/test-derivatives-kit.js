@@ -265,6 +265,30 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
   ok(near(out.funding.hourly, 0.0000125) && near(out.impactPremiumPct, 0.038842, 1e-5), "perp-basis: funding + impact premium");
 }
 
+{
+  // A funding time the feed states after it has passed.
+  const { nextFundingAt } = await import("../src/tools/derivatives-kit.js");
+  const H = 3_600_000, t = (s) => Date.parse(s), now = t("2027-01-01T05:27:00Z");
+  ok(nextFundingAt(t("2027-01-01T05:00:00Z"), 1, now) === "2027-01-01T06:00:00.000Z", "a passed hourly time rolls to the next hour");
+  ok(nextFundingAt(t("2027-01-01T00:00:00Z"), 8, now) === "2027-01-01T08:00:00.000Z" && nextFundingAt(now - 4 * H, 4, now) === "2027-01-01T09:27:00.000Z", "a passed time is moved on by the venue's own interval");
+  ok(nextFundingAt(t("2026-12-29T05:00:00Z"), 1, now) === null && nextFundingAt(now - H - 1, 1, now) === null && nextFundingAt(Math.floor((now + H) / 1000), 1, now) === null, "a time more than one interval old, or sent in seconds, is null: the feed is stale, so the next payment is not known");
+  ok(nextFundingAt(now, 1, now) === "2027-01-01T06:27:00.000Z", "a payment due this instant is not the next one");
+  ok(nextFundingAt(now + H, null, now) === "2027-01-01T06:27:00.000Z", "a time still ahead is served as stated, interval or not");
+  ok(nextFundingAt(now - 1, null, now) === null && nextFundingAt(now - 1, 0, now) === null, "a passed time with no interval is null, never a guess");
+  ok([undefined, null, "", "x", 0, -5, 1e300].every((v) => nextFundingAt(v, 1, now) === null), "a time that cannot be read is null");
+  const held = PREDICTED[1][1][0][1].nextFundingTime, stated = PREDICTED[0][1][0][1].nextFundingTime;
+  PREDICTED[1][1][0][1].nextFundingTime = NOW - 30 * 60_000;
+  PREDICTED[0][1][0][1].nextFundingTime = NOW - 1;
+  __test.resetMetaCache();
+  const eth = (await h("perp-basis")({ coin: "ETH" })).predictedFunding[0];
+  ok(eth.nextFundingTime === new Date(NOW + 30 * 60_000).toISOString(), `perp-basis never gives a passed funding time (${eth.nextFundingTime})`);
+  const btc = (await h("perp-basis")({ coin: "BTC" })).predictedFunding.find((v) => v.venue === "VenueB");
+  ok(btc.nextFundingTime === null, "and null for a venue that states no interval");
+  PREDICTED[1][1][0][1].nextFundingTime = held; PREDICTED[0][1][0][1].nextFundingTime = stated;
+  const said = (slug) => DERIVATIVES_TOOLS.find((x) => x.slug === slug).description;
+  ok(/current hourly rate \(not the last settled one\)/.test(said("perp-basis")) && /settled hourly rates/.test(said("perp-funding")) && /current funding rate/.test(said("perp-funding-screener")), "each funding tool says which rate it gives");
+}
+
 // ----------------------------------------------------------------------------
 // HIP-3 builder-deployed perp dexs (2026-09-18)
 // ----------------------------------------------------------------------------

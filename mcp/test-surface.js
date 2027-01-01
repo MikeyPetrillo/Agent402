@@ -478,7 +478,7 @@ try {
   reset();
   for (const args of [["frobnicate"], ["--frob"], ["wallet", "frob"], ["Init"], ["help"]]) {
     const r = await run(args);
-    ok(r.code === 1 && r.err.startsWith(`unknown command ${args.join(" ")}\n`) && /--help for the commands/.test(r.err) && r.out === "", `${args.join(" ")}: an unknown command is named with the help hint and exits 1 (code ${r.code}: ${r.err.slice(0, 120)})`);
+    ok(r.code === 1 && r.err.startsWith(args[0].startsWith("-") ? `unknown option ${args[0]}\n` : "unexpected argument (not shown)\n") && /--help for the commands/.test(r.err) && r.out === "", `${args.join(" ")}: an unknown command gets the help hint and exits 1 (code ${r.code}: ${r.err.slice(0, 120)})`);
   }
   ok(hits.other.length === 0 && hits.pow === 0, "an unknown command starts no server and calls no service");
   {

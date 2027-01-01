@@ -597,6 +597,18 @@ await p.close();
     const row = (id, endpoint) => [id, { id, endpoint, priceUsd: 0.01, metered: false, maxTokens: 100, maxInputChars: 4000, stealth: false }];
     ok(openclawModels(new Map([row("a/chat", "/v1/chat/completions"), row("b/pic", "/v1/images/generations"), row("c/vec", "/v1/embeddings")])).map((m) => m.id).join() === "a/chat", "only chat models are listed as OpenClaw models");
   }
+  // A key typed where a command or an amount goes is not printed.
+  {
+    const typed = `0x${"a7c3".repeat(16)}`, said = [];
+    for (const args of [[typed], [`-${typed}`], [`--${typed}`], [`--key=${typed}`], ["start", "--max-per-call", typed], ["start", "--daily-limit", typed]]) {
+      const r = await run(["cli.js", ...args], env);
+      if (r.status !== 2 || `${r.stdout}${r.stderr}`.includes("a7c3")) said.push(`${args[0].slice(0, 10)} ${args[1] || ""} (exit ${r.status})`);
+    }
+    ok(said.length === 0, `a key typed as a command or an amount exits 2 and is not printed (${said.join("; ") || "none printed"})`);
+    ok([maxPerCallUsd({ maxPerCallUsd: typed }), maxPerCallUsd({ maxPerCallUsd: "0x10" })].every((n) => n === maxPerCallUsd({})) && /not shown/.test(maxPerCallProblem({ maxPerCallUsd: typed }) || ""), `a key set as the per-call cap is no cap of its own: the default stays (${maxPerCallUsd({ maxPerCallUsd: typed })})`);
+    const word = await run(["cli.js", "stup"], env), option = await run(["cli.js", "--verison"], env), noAmount = await run(["cli.js", "start", "--daily-limit"], env);
+    ok(/^unknown command \(not shown\)\. Run agent402-model-provider help/.test(word.stderr) && /^unknown option --verison\./.test(option.stderr) && /--daily-limit needs a value: a USD amount/.test(noAmount.stderr), "the error names an option of plain letters and points to help");
+  }
   const dry = await run(["cli.js", "setup"], env);
   ok(dry.status === 0 && /"primary": "agent402\/openai\/gpt-5"/.test(dry.stdout), "setup without --write prints the block");
   const flat = await run(["cli.js", "setup", "--flat"], env);
@@ -849,8 +861,8 @@ if (process.platform !== "win32") {
   ok(CONFIG_DIR({ APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, "win32").endsWith("agent402") && CONFIG_DIR({ APPDATA: "C:\\Roaming" }, "win32").startsWith("C:\\Roaming"), "else %APPDATA%\\agent402 on Windows");
   ok(CONFIG_DIR({}, "linux").endsWith(join(".config", "agent402")), "else ~/.config/agent402");
   ok(capValue("off") === Infinity && capValue(0) === Infinity && capValue(null) === Infinity && capValue("2.5") === 2.5, "a cap reads a USD amount, 0 or off");
-  let threw = 0; for (const bad of ["abc", "-1", ""]) { try { capValue(bad); } catch { threw++; } }
-  ok(threw === 3, "a cap that is not a USD amount throws, never reads as off");
+  let threw = 0; for (const bad of ["abc", "-1", "", `0x${"ab".repeat(32)}`]) { try { capValue(bad); } catch { threw++; } }
+  ok(threw === 4, "a cap that is not a USD amount throws, never reads as off");
   const prevDaily = process.env.AGENT402_DAILY_LIMIT_USD;
   delete process.env.AGENT402_DAILY_LIMIT_USD;
   ok(dailyLimitUsd({}, DEFAULT_DAILY_LIMIT_USD) === DEFAULT_DAILY_LIMIT_USD && dailyLimitUsd({}) === Infinity && dailyLimitUsd({ dailyLimitUsd: 3 }) === 3 && dailyLimitUsd({ dailyLimitUsd: "off" }, 10) === Infinity, "the daily cap: the start default, off elsewhere unless set, a set value, off");

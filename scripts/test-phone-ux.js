@@ -89,8 +89,41 @@ if (CPU_THROTTLE > 1) {
   const newPage = browser.newPage.bind(browser);
   browser.newPage = async (...a) => { const pg = await newPage(...a); const s = await pg.context().newCDPSession(pg); await s.send("Emulation.setCPUThrottlingRate", { rate: CPU_THROTTLE }); return pg; };
 }
+// A page rendered here (a seller's page, a self-hosted copy's footer) in the chrome this server serves.
+const openHtml = async (html, width) => { const p = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: true }); await p.route("**/phone-ux-fixture", (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body: html })); await p.goto(`${BASE}/phone-ux-fixture`, { waitUntil: "load" }); return p; };
 const open = async (path, width = 375) => { const p = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: true }); await p.goto(`${BASE}${path}`, { waitUntil: "load" }); return p; };
 try {
+  // Stacked tables (.ml-rowlist) and the footer's sentence on a self-hosted copy.
+  {
+    const { sellerStatusPage } = await import("../src/seller-status-page.js");
+    const metrics = Object.fromEntries(["manifestUptime", "paywallUptime", "delivery"].map((k, i) => [k, { status: "insufficient", lastMeasuredAt: i ? Date.UTC(2027, 0, 1, 5, 28) : null }]));
+    const record = { origin: "https://seller-a.example", routable: true, fetchedAt: Date.UTC(2027, 0, 1), toolCount: 1, networks: ["eip155:8453"], routerDispatchReason: "listed_only", tools: [{ method: "GET", route: "/v1/tides", price: 0.01 }], reputation: { verdict: "not-enough-data", windowDays: 30, metrics } };
+    const was = process.env.TEST_RENDER_AS_HOSTED;
+    process.env.TEST_RENDER_AS_HOSTED = "";
+    const selfHosted = sellerStatusPage("https://host.example", record);
+    process.env.TEST_RENDER_AS_HOSTED = was;
+    const tablesOf = () => [...document.querySelectorAll(".ml-rowlist")].filter((w) => w.offsetParent).map((w) => {
+      // A rule drawn across text: any border of a cell, or of a row, inside another cell's line box.
+      const cells = [...w.querySelectorAll("tbody th, tbody td")].filter((c) => c.offsetHeight);
+      const textOf = (c) => { const r = document.createRange(); r.selectNodeContents(c); return [...r.getClientRects()]; };
+      const rules = cells.concat([...w.querySelectorAll("tbody tr")]).flatMap((e) => { const s = getComputedStyle(e), b = e.getBoundingClientRect(); return [parseFloat(s.borderTopWidth) ? b.top : null, parseFloat(s.borderBottomWidth) ? b.bottom : null].filter((y) => y !== null); });
+      return { cells: cells.length, rows: w.querySelectorAll("tbody tr").length, rules: rules.length, crossed: cells.flatMap(textOf).filter((t) => rules.some((y) => y > t.top + 1 && y < t.bottom - 1)).length, wide: w.scrollWidth - w.clientWidth, label: (() => { const c = w.querySelector("td[data-col]"); return c ? getComputedStyle(c, "::before").content : ""; })() };
+    });
+    for (const width of [360, 390]) {
+      for (const [name, get] of [["a seller's status page", () => openHtml(selfHosted, width)], ["/sell/status-words", () => open("/sell/status-words", width)], ["/sell", () => open("/sell", width)], ["/guides/buying-at-volume", () => open("/guides/buying-at-volume", width)]]) {
+        const p = await get();
+        if (name === "/sell") await p.evaluate(() => document.querySelectorAll("details").forEach((d) => { d.open = true; }));
+        const t = await p.evaluate(tablesOf), side = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        ok(t.length > 0 && t.every((x) => x.crossed === 0 && x.wide <= 0 && x.rules <= x.rows * 2) && side <= 0, `${name} at ${width}: every table stacks with a rule between rows only, none through its text, and nothing scrolls sideways (${t.length} tables, ${t.reduce((n, x) => n + x.crossed, 0)} lines crossed, ${Math.max(...t.map((x) => x.wide))}px over)`);
+        if (name.startsWith("/guides") || name.startsWith("a seller")) ok(t.some((x) => /[a-z]/i.test(x.label) && x.label !== "none"), `${name} at ${width}: a stacked value carries its column's label`);
+        if (name.startsWith("a seller")) {
+          const f = await p.evaluate(() => { const e = document.querySelector(".ml-foot-legal"), r = document.createRange(); r.selectNodeContents(e); return { text: e.textContent, right: Math.max(...[...r.getClientRects()].map((x) => x.right)) }; });
+          ok(/is not the hosted service at/.test(f.text) && f.right <= width, `a self-hosted copy's footer line wraps inside the page at ${width} (ends at ${Math.round(f.right)})`);
+        }
+        await p.close();
+      }
+    }
+  }
   ok(startMarker !== null && startMarker === toolsMarker, `/start and /tools name one credits connector state (${startMarker}, ${toolsMarker}); MPP ${MPP_ON ? "on" : "off"}`);
   {
     const p = await open("/pricing");

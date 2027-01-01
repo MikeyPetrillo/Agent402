@@ -58,7 +58,7 @@ Sign with an ordinary EOA key.
 
 ## Find other sellers on the chain
 
-The neutral router takes a network filter:
+The router takes a network filter:
 `GET /api/route?q=<task>&network=arc`: only sellers whose crawled 402
 advertises `eip155:5042` are ranked (sellers with unknown accepts are kept;
 the filter excludes sellers known *not* to settle there).

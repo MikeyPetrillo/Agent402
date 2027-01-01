@@ -702,8 +702,17 @@ const BARE_OPTIONS = { "check-report": ["--json"] };
 // What else each command takes: how many arguments that are no option, and their name.
 const TAKES = { pin: [0], check: [1, "receipt"], "check-report": [Infinity, "file"], "check-offer": [1, "offer"], "check-inclusion": [1, "receipt"], "read-root": [0] };
 const STARTS_WITH_DASH = /^[\p{Pd}\u02d7\u2043\u207b\u208b\u2212\u2796]/u;
-/** An argument as an error line shows it: its first 40 characters, anything but plain ones and dashes as "?". */
-const shownArg = (a) => a.slice(0, 40).replace(/[^\x21-\x7e\p{Pd}\u02d7\u2043\u207b\u208b\u2212\u2796]/gu, "?");
+/** An option's name when an error line may show it: letters and hyphens, up to 40 characters. Any other argument is
+ *  never printed, since it may be a key typed in the wrong place. */
+const shownName = (a) => { const name = a.split("=", 1)[0]; return name.length <= 40 && /^--?[A-Za-z][A-Za-z-]*$/.test(name) ? name : null; };
+/** The line for an option the command does not have, with its own option when only dashes, case or "=" differ. */
+function noOption(cmd, a) {
+  const plain = (s) => s.split("=", 1)[0].toLowerCase().replace(/[^a-z0-9]/g, "");
+  const own = [...OPTIONS[cmd], ...(BARE_OPTIONS[cmd] || [])], name = shownName(a);
+  if (own.includes(name)) return `${name} is written without "="${OPTIONS[cmd].includes(name) ? ": its value goes after a space" : ""}.`;
+  const meant = own.find((o) => plain(o) === plain(a));
+  return `${name ? `${cmd} has no option ${name}.` : `${cmd} has no such option (not shown).`}${meant ? ` Did you mean ${meant}?` : ""}`;
+}
 /** A command's arguments: { values, bare, rest } or { problem }, one line that names the option or argument. */
 function readArgs(cmd, argv) {
   const values = new Map(), bare = new Set(), rest = [];
@@ -711,12 +720,12 @@ function readArgs(cmd, argv) {
     const a = argv[i];
     if (!STARTS_WITH_DASH.test(a)) {
       const [most, name] = TAKES[cmd];
-      if (rest.length >= most) return { problem: `${cmd} takes ${most === 0 ? "options only" : `one ${name}`}, and ${shownArg(a) || "an empty argument"} is one argument too many.` };
+      if (rest.length >= most) return { problem: `${cmd} takes ${most === 0 ? "options only" : `one ${name}`}, and ${a ? "one argument too many was given (not shown)" : "an empty argument is one argument too many"}.` };
       rest.push(a);
       continue;
     }
     if (BARE_OPTIONS[cmd]?.includes(a)) { bare.add(a); continue; }
-    if (!OPTIONS[cmd].includes(a)) return { problem: `${cmd} has no option ${shownArg(a)}.` };
+    if (!OPTIONS[cmd].includes(a)) return { problem: noOption(cmd, a) };
     const v = argv[i + 1];
     if (v === undefined || v.trim() === "" || STARTS_WITH_DASH.test(v)) return { problem: `${a} needs a value.` };
     if (values.has(a)) return { problem: `${a} is given twice.` };
@@ -752,7 +761,7 @@ export async function cli(argv = process.argv.slice(2), { stdout = process.stdou
   const needs = (...lines) => { stderr.write(`${lines.join("\n")}\n${USAGE}\n`); return 2; };
   if (!cmd || cmd === "--help" || cmd === "-h") { stdout.write(`${USAGE}\n`); return cmd ? 0 : 2; }
   if (cmd === "--version" || cmd === "-v") { stdout.write(`${JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version}\n`); return 0; }
-  if (!Object.hasOwn(OPTIONS, cmd)) return needs(`there is no command ${shownArg(cmd)}.`);
+  if (!Object.hasOwn(OPTIONS, cmd)) return needs(shownName(cmd) ? `there is no command ${shownName(cmd)}.` : "there is no such command (not shown).");
   // "<command> --help", with nothing beside it, prints the same usage. A check command still exits 2: a script can pass
   // someone else's text where the receipt goes, and exit 0 there means "checked and valid".
   if (rest.length === 1 && (rest[0] === "--help" || rest[0] === "-h")) { stdout.write(`${USAGE}\n`); return cmd.startsWith("check") ? 2 : 0; }
@@ -778,7 +787,7 @@ export async function cli(argv = process.argv.slice(2), { stdout = process.stdou
   }
   if (cmd === "check-report") {
     const files = args.rest;
-    if (!files.length) { stderr.write(`${USAGE}\n`); return 2; }
+    if (!files.length) return needs("check-report needs a file.");
     const pin = pinFor(arg("--keys"));
     const v = verifyReport(files.map((f) => readJsonFile(f)), { keys: pin });
     stdout.write(`${args.bare.has("--json") ? JSON.stringify(v, null, 2) : reportText(v)}\n`);
@@ -786,7 +795,7 @@ export async function cli(argv = process.argv.slice(2), { stdout = process.stdou
   }
   if (cmd === "check-offer") {
     const offer = args.rest[0];
-    if (!offer) { stderr.write(`${USAGE}\n`); return 2; }
+    if (!offer) return needs("check-offer needs an offer.");
     const pin = pinFor(arg("--keys"), true);
     const v = verifyOffer(offer, { keys: pin, ...(arg("--method") ? { method: arg("--method") } : {}), ...(arg("--resource") ? { resource: arg("--resource") } : {}) });
     stdout.write(`${JSON.stringify({ valid: v.valid, reason: v.reason, detail: v.detail, kid: v.kid ?? null, record: v.record ?? null }, null, 2)}\n`);

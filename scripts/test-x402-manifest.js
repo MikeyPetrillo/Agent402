@@ -96,6 +96,7 @@ try {
   // discovery contract — versioned, and downstream services pin against the
   // spec string. A version bump should be deliberate.
   ok(m.discovery?.spec === "x402-discovery/1", `discovery.spec='x402-discovery/1' (got ${m.discovery?.spec})`);
+  ok(/neutrality field says where our own rows are treated differently/.test(m.discovery?.routerNote || ""), "and says beside it where our own rows are treated differently");
   ok(typeof m.discovery?.neutralRouter === "string" && m.discovery.neutralRouter.endsWith("/api/route"), `discovery.neutralRouter points at /api/route (got ${m.discovery?.neutralRouter})`);
   ok(typeof m.discovery?.leaderboard === "string" && m.discovery.leaderboard.endsWith("/api/leaderboard"), `discovery.leaderboard points at /api/leaderboard (got ${m.discovery?.leaderboard})`);
 

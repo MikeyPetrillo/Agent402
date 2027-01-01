@@ -247,6 +247,10 @@ ok(code === 0 && /check <receipt>/.test(lines.join("")), "--help prints the usag
     ok(h.c === want && h.out.startsWith("Usage:") && h.out.includes(`agent402-receipt-verify ${cmd}`) && h.err === "" && h.thrown === null, `${cmd} --help prints the usage and exits ${want}, with no request`);
   }
   ok((await run(["check", "-h"])).c === 2 && (await run(["pin", "-h"])).c === 0 && (await run(["no-such-command"])).c === 2 && (await run(["check"])).c === 2, "-h works after a command too, and is never a pass where a receipt goes; an unknown command and a missing receipt are still usage errors");
+  for (const [cmd, line] of [["check-report", "check-report needs a file."], ["check-offer", "check-offer needs an offer."]]) {
+    const r = await run([cmd]);
+    ok(r.c === 2 && r.out === "" && r.err.startsWith(`${line}\nUsage:`), `${cmd} with nothing to check names what is missing, before the usage text (${r.err.split("\n")[0]})`);
+  }
   writeFileSync(`${dir}/k.json`, JSON.stringify(pin));
   writeFileSync(`${dir}/bad.json`, "{ not json");
   const bad = await run(["check-inclusion", good, "--proof", `${dir}/bad.json`, "--root", "ab".repeat(32), "--keys", `${dir}/k.json`]);
@@ -279,20 +283,35 @@ ok(code === 0 && /check <receipt>/.test(lines.join("")), "--help prints the usag
     }
     missed.push(await named(["check", good, ...K, "--body", ""], "--body needs a value."), await named(["check", good, "--body", ...K], "--body needs a value."));
     missed.push(await named(["check-inclusion", good, "--proof", `${dir}/k.json`, "--commitment", `agent402-receipt-log:v1:2026-11-21:${D}`, "--root", "", ...K], "--root needs a value."));
-    missed.push(await named(["check", good, ...K, `--body=${dir}/other.json`], `check has no option ${`--body=${dir}/other.json`.slice(0, 40)}.`), await named(["check", good, ...K, "--bodysha256", D], "check has no option --bodysha256."));
+    missed.push(await named(["check", good, ...K, `--body=${dir}/other.json`], `--body is written without "=": its value goes after a space.`), await named(["check", good, ...K, "--bodysha256", D], "check has no such option (not shown). Did you mean --body-sha256?"));
     missed.push(await named(["check", good, ...K, "--body", `${dir}/answer.json`, "--body", `${dir}/other.json`], "--body is given twice."));
     missed.push(await named(["check-inclusion", good, ...K, "--proof", `${dir}/k.json`, "--commitment", "x", "--entry", `${dir}/noentry.json`], "give --commitment or --entry, not both."));
     ok(missed.filter(Boolean).length === 0, `an option with no value, an empty one, an unknown one or one given twice exits 2 and is named (${missed.filter(Boolean).slice(0, 3).join("; ") || "none missed"})`);
     // An option typed with one dash or another dash, and an argument too many, never leave a check out quietly.
     {
       const { DEFAULT_KEYS_URL } = await import("./index.js");
-      const wrongFile = `${dir}/other.json`, short = (x) => x.slice(0, 40), left = [];
+      const wrongFile = `${dir}/other.json`, left = [], tooMany = "one argument too many was given (not shown).";
+      const takes = { check: ["--body", "--body-sha256"] };
+      const line = (cmd, dash) => {
+        const own = (takes[cmd] || []).find((o) => o.replace(/-/g, "") === dash.replace(/[^a-z0-9]/g, ""));
+        return `${dash === "-body" ? `${cmd} has no option -body.` : `${cmd} has no such option (not shown).`}${own ? ` Did you mean ${own}?` : ""}`;
+      };
       const base = { pin: [], check: [good, ...K], "check-report": [wrongFile, ...K], "check-offer": ["offer", ...K], "check-inclusion": [good, "--proof", `${dir}/k.json`, "--root", D, ...K], "read-root": ["--day", "2026-11-21"] };
-      for (const [cmd, args] of Object.entries(base)) for (const dash of ["-body", "-body-sha256", "-", "\u2014body", "\u2013body", "\u2212body", "\uff0d\uff0dbody"]) left.push(await named([cmd, ...args, dash, wrongFile], `${cmd} has no option ${dash}.`), await named([cmd, dash, wrongFile, ...args], `${cmd} has no option ${dash}.`));
-      for (const cmd of ["check", "check-offer", "check-inclusion"]) for (const extra of [wrongFile, good, D]) left.push(await named([cmd, ...base[cmd], extra], `${cmd} takes one ${cmd === "check-offer" ? "offer" : "receipt"}, and ${short(extra)} is one argument too many.`));
-      for (const cmd of ["pin", "read-root"]) left.push(await named([cmd, ...base[cmd], DEFAULT_KEYS_URL], `${cmd} takes options only, and ${short(DEFAULT_KEYS_URL)} is one argument too many.`));
+      for (const [cmd, args] of Object.entries(base)) for (const dash of ["-body", "-body-sha256", "-", "\u2014body", "\u2013body", "\u2212body", "\uff0d\uff0dbody"]) left.push(await named([cmd, ...args, dash, wrongFile], line(cmd, dash)), await named([cmd, dash, wrongFile, ...args], line(cmd, dash)));
+      for (const cmd of ["check", "check-offer", "check-inclusion"]) for (const extra of [wrongFile, good, D]) left.push(await named([cmd, ...base[cmd], extra], `${cmd} takes one ${cmd === "check-offer" ? "offer" : "receipt"}, and ${tooMany}`));
+      for (const cmd of ["pin", "read-root"]) left.push(await named([cmd, ...base[cmd], DEFAULT_KEYS_URL], `${cmd} takes options only, and ${tooMany}`));
       left.push(await named(["check", good, ...K, "--body", "-body-sha256"], "--body needs a value."), await named(["check", good, ...K, ""], "check takes one receipt, and an empty argument is one argument too many."), await named(["-check", good], "there is no command -check."));
       ok(left.filter(Boolean).length === 0, `on every command an argument that starts with any dash and is no option, and one argument too many, exit 2 and are named (${left.filter(Boolean).slice(0, 3).join("; ") || "none missed"})`);
+      // A key typed in the wrong place is never printed; a mistyped option of letters and hyphens is, up to 40 characters.
+      const key = "a7c3".repeat(16), forty = `--${"b".repeat(38)}`, shown = [];
+      for (const typed of [key, `0x${key}`, `-${key}`, `--${key}`, `--key=${key}`]) for (const args of [[typed], ...Object.entries(base).map(([cmd, a]) => [cmd, ...a, typed])]) {
+        const r = await run(args);
+        if (r.c !== 2 && !(args[0] === "check-report" && !typed.startsWith("-"))) shown.push(`${args[0].slice(0, 15)} exit ${r.c}`);
+        if (r.c === 2 && `${r.out}${r.err}${r.thrown || ""}`.includes("a7c3")) shown.push(args[0].slice(0, 15));
+      }
+      ok(shown.length === 0, `a key typed as a command, an option or one argument too many is not printed (${shown.slice(0, 3).join("; ") || "none printed"})`);
+      const names = [await named(["check", good, ...K, "--boddy", wrongFile], "check has no option --boddy."), await named(["check", good, ...K, forty], `check has no option ${forty}.`), await named(["check", good, ...K, `${forty}b`], "check has no such option (not shown).")];
+      ok(!names.some(Boolean), `a mistyped option of letters and hyphens is named, up to 40 characters (${names.filter(Boolean).join("; ") || "as written"})`);
       const two = await run(["check-report", `${dir}/k.json`, `${dir}/k.json`, ...K]);
       ok(two.c === 1 && two.err === "", "control: check-report still takes several files");
     }
@@ -331,7 +350,7 @@ ok(code === 0 && /check <receipt>/.test(lines.join("")), "--help prints the usag
   }
   {
     const r = await run(["bogus"]);
-    ok(r.c === 2 && r.err.startsWith("there is no command bogus.\nUsage:"), "an unknown command is named before the usage");
+    ok(r.c === 2 && r.err.startsWith("there is no such command (not shown).\nUsage:"), "an unknown command gets one line before the usage");
   }
   // The sample passes with its own key and answer, and with no other key.
   {

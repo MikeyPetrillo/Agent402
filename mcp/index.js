@@ -91,6 +91,7 @@ import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.j
 import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, FOLDER_CHANGED, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 import { mintFundLink, FUND_CAIP_BY_NETWORK } from "./fund-link.js";
 import { serviceUrlSetting, usageText, unknownCommandText, powSetting, pasteCommand, creditsKeyText, walletKeyAlias, packageVersion, COMMAND_NAMES, FIRST_FLAGS } from "./settings.js";
+import { shownNetwork, withoutSellerText } from "./seller-words.js";
 import { createBalanceReader, balanceLine, knownShort, usdLabel, BASE_CAIP2, SOLANA_CAIP2, createCoinReader, withCoveredNetwork, shortText, coveredOption, coveredText, networkName } from "./wallet-balance.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
@@ -202,7 +203,7 @@ if (process.argv[2] === "wallet") {
   // `wallet export` prints the stored key for a backup, only when asked for
   // by name, with a warning and a yes; never to a pipe or a file unless --force.
   if (process.argv[3] === "export") process.exit(await runWalletExport({ argv: process.argv.slice(4) }));
-  if (process.argv[3] !== undefined) process.stderr.write(`${unknownCommandText(`wallet ${process.argv[3]}`, AGENT402_MCP_VERSION)}\n`);
+  if (process.argv[3] !== undefined) process.stderr.write(`${unknownCommandText(process.argv[3], AGENT402_MCP_VERSION)}\n`);
   process.stderr.write(`${WALLET_USAGE}\n`);
   process.exit(1);
 }
@@ -765,7 +766,8 @@ function getPayFetch() {
     client.createPaymentPayload = async (paymentRequired) => {
       const why = unpayableSchemes(paymentRequired?.accepts, WALLETS, { version: AGENT402_MCP_VERSION });
       if (why) { const e = signCtx.getStore(); if (e) e.unpayable = why; throw new Error(why.text); }
-      return create(paymentRequired);
+      // An error that quotes the offer's own text is not repeated as ours.
+      try { return await create(paymentRequired); } catch (e) { if (e instanceof Error) e.message = withoutSellerText(e.message, paymentRequired); throw e; }
     };
     // AGENT402_NETWORKS limits which chains this buyer pays on; its order breaks price ties.
     withNetworkPreference(client, parseNetworkPrefs(process.env.AGENT402_NETWORKS));
@@ -2074,10 +2076,11 @@ async function noteRefusedBalance(refusal) {
 async function fundingRefusalResult(tool, refusal, { fund = null, heldNote = "", paymentSent = false, origin = null, accept = null } = {}) {
   await noteRefusedBalance(refusal);
   const w = await walletAddresses().catch(() => ({ evm: null, solana: null }));
-  const net = String(refusal?.needs?.network || "");
+  // The network the refusal names, printed only in the shape of one.
+  const net = refusal?.needs?.network ? shownNetwork(refusal.needs.network) : "";
   const onSolana = net.startsWith("solana:");
   const address = onSolana ? w.solana : w.evm;
-  const where = onSolana ? "Solana" : net === BASE_CAIP2 || !net ? "Base" : net;
+  const where = onSolana ? "Solana" : net === BASE_CAIP2 || !net ? "Base" : networkName(net);
   const priceUsd = typeof refusal?.needs?.usd === "number" ? refusal.needs.usd : listUsdOf(tool);
   let balanceUsd = !onSolana && typeof refusal.payerUsdcOnBase === "number" ? refusal.payerUsdcOnBase : null;
   if (balanceUsd === null) {

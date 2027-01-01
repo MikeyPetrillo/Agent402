@@ -39,7 +39,7 @@ import { runCommand } from "./key-store.js";
 import { writeFileStaged, readPlainFile } from "./staged-write.js";
 import { makeWallet, storedWalletAddress, untrustedKeyText, EMPTY_WALLET_LINE } from "./wallet-new.js";
 import { DAY_CAP_HOW } from "./spend-ledger.js";
-import { entrySettings, ownServerUrl, shellWord, storeSettings, WALLET_KEY_ALIASES, packageVersion, pasteCommand, serverUrl } from "./settings.js";
+import { entrySettings, ownServerUrl, shellWord, shownArgument, storeSettings, WALLET_KEY_ALIASES, packageVersion, pasteCommand, serverUrl } from "./settings.js";
 import { openStdioSession, resultText } from "./stdio-call.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -76,9 +76,9 @@ export function parseInitArgs(argv) {
     else if (a.startsWith("--clients=")) {
       const list = a.slice("--clients=".length).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean).map((c) => CLIENT_ALIASES[c] || c);
       const bad = list.filter((c) => !CLIENTS.includes(c));
-      if (bad.length || !list.length) return { ok: false, error: `--clients takes any of ${CLIENTS.join(", ")}${bad.length ? ` (not ${bad.join(", ")})` : ""}` };
+      if (bad.length || !list.length) return { ok: false, error: `--clients takes any of ${CLIENTS.join(", ")}${bad.length ? " (one of those given is not in this list)" : ""}` };
       opts.clients = [...new Set(list)];
-    } else return { ok: false, error: `unknown option ${a.slice(0, 40)}` };
+    } else return { ok: false, error: shownArgument(a) };
   }
   return { ok: true, opts };
 }
@@ -522,7 +522,7 @@ export async function runUpgrade({ argv = [], input = process.stdin, output = pr
     if (a === "--help" || a === "-h") o.help = true;
     else if (a === "--yes" || a === "-y") o.yes = true;
     else if (a === "--no-warm") o.warm = false;
-    else { say(`unknown option ${String(a).slice(0, 40)}`); say(UPGRADE_USAGE); return 1; }
+    else { say(shownArgument(a)); say(UPGRADE_USAGE); return 1; }
   }
   if (o.help) { say(UPGRADE_USAGE); return 0; }
   const interactive = !!input.isTTY && !o.yes;

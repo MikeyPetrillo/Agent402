@@ -11,6 +11,7 @@
 // credits-only setup, elicitation, quotes, the receipts log and the install id.
 //
 //   node mcp/test-pay-any.js   (also run by mcp/test.js)
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, statSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -246,6 +247,20 @@ routes.set("/free", { free: "hello​world\u{E0041}" });
   ok((await strict.payFetch({ url: "https://127.0.0.1/x" })).reason === "url-refused", "a loopback address is refused");
   const rebind = payer({ env: { AGENT402_ALLOW_PRIVATE_URLS: "" }, resolve: async () => ["10.1.2.3"] });
   ok((await rebind.payFetch({ url: "https://seller.example/x" })).reason === "url-refused", "a name that resolves to a private address is refused");
+  // Every way to write an address is judged as the server's own guard judges it.
+  const forms = (v4) => { const [a, b, c, d] = v4.split(".").map(Number), hi = ((a << 8) | b).toString(16), lo = ((c << 8) | d).toString(16); return [v4, `::ffff:${v4}`, `::ffff:${hi}:${lo}`, `0:0:0:0:0:ffff:${hi}:${lo}`, `::${hi}:${lo}`, `::${v4}`, `::ffff:0:${hi}:${lo}`, `64:ff9b::${hi}:${lo}`, `64:ff9b::${v4}`, `64:ff9b:1::${hi}:${lo}`, `2002:${hi}:${lo}::1`]; };
+  for (const v4 of ["127.0.0.1", "10.0.0.7", "169.254.169.254", "192.168.1.1", "172.16.0.1", "100.64.0.1"]) for (const ip of forms(v4)) ok(privateAddress(ip), `${ip} is private`);
+  for (const ip of forms("8.8.8.8")) ok(!privateAddress(ip), `${ip} is public`);
+  for (const ip of ["::", "::1", "fc00::1", "fd12::1", "fe80::1", "fe80::1%eth0", "fec0::1", "feff::1", "ff02::1", "64:ff9b:1:7f00:1::", "not an address"]) ok(privateAddress(ip), `${ip} is refused`);
+  for (const ip of ["2606:4700::1111", "2001:4860:4860::8888"]) ok(!privateAddress(ip), `${ip} is public`);
+  {
+    const { isPrivateIp } = await import("../src/tools/fetch-guard.js");
+    const edges = ["0.0.0.0", "9.255.255.255", "11.0.0.0", "100.63.0.1", "100.127.0.1", "100.128.0.1", "172.15.0.1", "172.31.0.1", "172.32.0.1", "192.0.0.1", "192.0.1.1", "192.0.2.1", "192.31.196.1", "192.52.193.1", "192.88.99.1", "192.88.98.1", "192.175.48.1", "198.17.0.1", "198.18.0.1", "198.19.0.1", "198.51.100.1", "203.0.113.5", "203.114.0.1", "223.255.255.255", "224.0.0.1", "255.255.255.255"];
+    const six = ["2001::1", "2001:1ff::1", "2001:200::1", "2001:db8::1", "2620:4f:8000::1", "2620:4f:8001::1", "3fff::1", "3fff:fff::1", "3fff:1000::1", "100::1", "5f00::1", "1fff::1", "2000::1", "3ffe::1", "4000::1", "64:ff9b:2::1", "64:ff9b:0:1::808:808"];
+    const bytes = Array.from({ length: 4000 }, (_, i) => { const g = Array.from({ length: 8 }, (_x, j) => createHash("sha256").update(`${i}.${j}`).digest().readUInt16BE(0)); if (i % 4 === 0) g[0] = 0x2001; if (i % 4 === 1) g.fill(0, 0, 5); if (i % 8 === 1) g[5] = 0xffff; if (i % 4 === 2) g[0] = 0x2002; return g.map((x) => x.toString(16)).join(":"); });
+    const apart = [...edges.flatMap(forms), ...six, ...bytes].filter((ip) => privateAddress(ip) !== isPrivateIp(ip));
+    ok(apart.length === 0, `pay.fetch and the server's fetch guard give one verdict (${apart.slice(0, 5).join(", ")})`);
+  }
   ok(privateAddress("::ffff:192.168.1.1") && privateAddress("169.254.169.254") && !privateAddress("8.8.8.8"), "private address table");
   const credits = payer({ wallets: { evm: false, solana: false } });
   const cr = await credits.payFetch({ url: `${SELLER}/v2` });

@@ -19,7 +19,7 @@
 //   const a = new Agent402({ fetch: payFetch, x402Client });
 import { createHash, randomBytes } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { quoteOf, guardSigning, networkIdsOf, acceptUsd, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
+import { quoteOf, guardSigning, NETWORK_NAMES, networkIdsOf, acceptUsd, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
 export { KNOWN_ASSETS, NETWORK_NAMES, knownAsset, acceptUsd, networkIdsOf, MAX_VALIDITY_SECONDS } from "./known-assets.js";
 import { distrustFetch } from "./tls-distrust.js";
 import { payMppChallenge, mppChallengesOf, mppOption, isMppClient, TEMPO_DOLLAR_TOKENS, mppChallengeUsd } from "./mpp-guard.js";
@@ -2487,6 +2487,17 @@ export const NETWORK_CAIP2 = {
   algorand: "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k",
 };
 
+// What a seller wrote in its 402, as this package's own errors may repeat it: a
+// network or an address is printed only when it has the shape of one, once
+// each, and the list is cut.
+const MAX_LISTED = 12;
+const KNOWN_NETWORKS = new Set(Object.entries(NETWORK_NAMES).flatMap(([name, ids]) => [name, ...ids]));
+const shownNetwork = (n) => (typeof n === "string" && (KNOWN_NETWORKS.has(n) || /^[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}$/.test(n)) ? n : "an unrecognized network");
+// EVM, Solana, Stellar (an account or a contract) and Algorand.
+const ADDRESS = /^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44}|[GC][A-Z2-7]{55}|[A-Z2-7]{58})$/;
+const shownPayee = (a) => (typeof a === "string" && ADDRESS.test(a) ? a : "an unrecognized address");
+const listed = (values, shown) => [...new Set(values.filter(Boolean).map(shown))].slice(0, MAX_LISTED).join(", ");
+
 export function withNetworkPreference(client, networks) {
   // Every id each preference names, in preference order, once each.
   const prefs = [...new Set((networks || []).flatMap((n) => networkIdsOf(n)))];
@@ -2497,8 +2508,7 @@ export function withNetworkPreference(client, networks) {
     const list = Array.isArray(paymentRequired?.accepts) ? paymentRequired.accepts : [];
     const picked = prefs.flatMap((id) => list.filter((a) => String(a?.network || "").toLowerCase() === id.toLowerCase()));
     if (!picked.length) {
-      const offered = [...new Set(list.map((a) => a?.network).filter(Boolean))];
-      throw new Error(`network preference [${prefs.join(", ")}] matched none of the seller's payment options [${offered.join(", ")}]`);
+      throw new Error(`network preference [${prefs.join(", ")}] matched none of the seller's payment options [${listed(list.map((a) => a?.network), shownNetwork)}]`);
     }
     return orig({ ...paymentRequired, accepts: picked });
   };
@@ -2525,8 +2535,7 @@ export function withPayeeAllowlist(client, payees) {
     const list = Array.isArray(paymentRequired?.accepts) ? paymentRequired.accepts : [];
     const picked = list.filter((a) => allowed.has(norm(a?.payTo)));
     if (!picked.length) {
-      const offered = [...new Set(list.map((a) => a?.payTo).filter(Boolean))];
-      throw new Error(`payee allowlist refused this quote: the seller asks to be paid at [${offered.join(", ")}], none of which is allowlisted`);
+      throw new Error(`payee allowlist refused this quote: the seller asks to be paid at [${listed(list.map((a) => a?.payTo), shownPayee)}], none of which is allowlisted`);
     }
     return orig({ ...paymentRequired, accepts: picked });
   };

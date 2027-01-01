@@ -45,6 +45,7 @@
     "spread-safe.js",
     "hidden-chars.js",
     "seller-text.js",
+    "seller-words.js",
     "tool-fingerprint.js",
     "required-fields.js",
     "quoted-from.js",

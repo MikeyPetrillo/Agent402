@@ -129,7 +129,7 @@ for (const boot of BOOTS) {
       const r = await get(p);
       const block = (r.text.split("## Connect via MCP")[1] || "").split("\n## ")[0];
       const line = block.split("\n").find((l) => /payable in the call|free mode/.test(l)) || "";
-      ok(r.status === 200 && (wires0(boot) ? line === `  - Paid tools are payable in the call over ${wires0(boot)} (how: /agents.md)` : line === "  - This instance runs in free mode: its connector takes no payment"), `${boot.label}: ${p}'s MCP block names ${want} (${line.trim()})`);
+      ok(r.status === 200 && (wires0(boot) ? line === `  - Paid tools are payable in the call over ${wires0(boot)} (how: /agents.md)` : line === "  - This instance runs in free mode: no HTTP route asks for payment, and its connector runs the free tools and refuses a paid one"), `${boot.label}: ${p}'s MCP block names ${want} (${line.trim()})`);
       const all = connectorLines(r.text);
       ok((boot.mpp || !claimsMpp(all)) && (boot.x402 || !claimsX402(all)), `${boot.label}: no connector line on ${p} offers a wire that is off`);
     }

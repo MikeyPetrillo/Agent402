@@ -98,6 +98,9 @@ const ROUTER_DO = {
   settlement_checked_at_pay_time: "Nothing to fix on the listing. On this chain the router reads your payTo's recent inbound USDC when a buyer's call reaches you; payments from real outside buyers are what it reads.",
   delivery_failing: "Recent paid calls from the router to you, for different requests, did not deliver. It tries you again once a paid call to you delivers or the memo of those calls expires; fix the failing route first.",
 };
+// A priced route we hold no 402 from (src/server.js PAYWALL_UNVERIFIED, whose
+// legend is longer): the routes table of a status page links here.
+const PAYWALL_UNVERIFIED_ENTRY = ["this route has a listed price, and none of our unpaid requests to it has been answered with a 402 yet", "Check that the route answers an unpaid request with its 402. The crawl reads it on its own; registering the origin again at /sell reads it at once."];
 // The detail a settlement_required verdict may carry (routerDispatchByChain.<chain>.detail).
 const ROUTER_DETAIL_DO = {
   licensed_market_data: `Nothing to fix on the listing, and nothing here changes it: the route stays in the index and buyers can pay you directly. ${LICENSED_MARKET_DATA_NEEDS} Write to ${COMPANY_MAILBOXES.operator} with both, from an address at the listed domain. What your own documents state about a route, such as a documentation link, is shown on your status page as ${SELLER_STATED_LABEL}; it does not change this verdict.`,
@@ -194,6 +197,7 @@ export const STATUS_WORD_GROUPS = Object.freeze([
     intro: "Listing and routing are separate: a listed seller can be paid directly by a buyer whether or not our router buys from it, as long as its 402 can be paid. These words say whether our router also buys from you, per chain.",
     words: [
       ...Object.keys(DISPATCH_REASONS).map((w) => entry(w, DISPATCH_REASONS[w], ROUTER_DO[w], { source: "DISPATCH_REASONS" })),
+      entry("paywall_unverified", ...PAYWALL_UNVERIFIED_ENTRY),
       ...Object.keys(DISPATCH_DETAILS).map((w) => entry(w, DISPATCH_DETAILS[w], ROUTER_DETAIL_DO[w], { source: "DISPATCH_DETAILS" })),
     ],
   },

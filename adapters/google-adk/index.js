@@ -462,7 +462,7 @@ export function agent402ToolSpecs({ baseUrl, fetch: payFetch, fetchImpl = global
     {
       name: "agent402_about",
       description:
-        "Return the Agent402 service manifest (/.well-known/x402): identity, payment options (x402 networks + proof-of-work), capability map, MCP connector, the neutral cross-seller discovery surface, and trust signals.",
+        "Return the Agent402 service manifest (/.well-known/x402): identity, payment options (x402 networks + proof-of-work), capability map, MCP connector, the cross-seller discovery surface, and trust signals.",
       parametersJsonSchema: { type: "object", properties: {} },
       execute: () => getJSON(`/.well-known/x402`),
     },

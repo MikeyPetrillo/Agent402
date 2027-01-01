@@ -91,7 +91,7 @@ Operated by [Havok Holdings LLC](https://havok.holdings) · [Live](https://agent
 > ecosystem**:
 >
 > - **Find** - [`/api/find?q={task}`](https://agent402.tools/api/find) resolves a task description to the best-matching tools (route, price, schema, ready example).
-> - **Route** - [`POST /api/route`](https://agent402.tools/api/route) is the **neutral Smart Order Router**: rank tools across every x402 seller crawled (auto-discovered from the x402 Bazaar on the Coinbase Developer Platform), health-aware, with `include=external` to exclude us. The response returns the top N and carries `matched` for how many scored.
+> - **Route** - [`POST /api/route`](https://agent402.tools/api/route) is the **Smart Order Router**: rank tools across every x402 seller crawled (auto-discovered from the x402 Bazaar on the Coinbase Developer Platform), health-aware, with `include=external` to exclude us; with our catalog included, the answer's `neutrality` field says where our own rows are treated differently. The response returns the top N and carries `matched` for how many scored.
 > - **Leaderboard** - [`GET /api/leaderboard`](https://agent402.tools/api/leaderboard) is the **public on-chain ranking** of x402 sellers by **Base USDC settled volume** - calls served, totalUsd, unique buyers per seller. It returns the **top N, never the whole board** (25 by default, 50 the ceiling; `totalSellers` carries the full count). Pipeline: Bazaar → `eth_getLogs` → per-call ceiling → aggregate by `payTo`. The snapshot refreshes every 12 hours.
 >
 > Plus the catalog: **500+ tools and curated skill packs** (multi-tool

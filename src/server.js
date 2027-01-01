@@ -845,14 +845,15 @@ import { registerConvertedPage } from "./page-markdown.js";
 import { OWNER_CHOICE_API, OWNER_CHOICE_PATH, OWNER_CHOICE_MEANING, startOwnerListOnly } from "./owner-listing-choice.js";
 import { applyOwnerChoice } from "./owner-choice-apply.js";
 import { routerProbeExample, sellerCheckReads, strictOriginKey, removalsKnown, REMOVALS_NOT_LOADED_ERROR } from "./x402-index.js";
+import { REGISTER_PER_HOUR } from "./seller-validate-path.js";
 import { INDEX_CHECK_PATH, INDEX_VALIDATE_PATH, validateSellerDocuments, VALIDATE_BODY_MAX_BYTES, VALIDATE_PER_MIN, VALIDATE_PER_HOUR } from "./seller-validate.js";
 import { checkSellerLive, LIVE_CHECK_GLOBAL_PER_HOUR, LIVE_CHECK_PER_HOUR } from "./seller-live-check.js";
-import { FIND_WEAK_SCORE, flushSearchCounts, noteSearch, readSearchCounts, searchMatched, startSearchCounts } from "./search-counts.js";
+import { FIND_WEAK_SCORE, flushSearchCounts, noteSearch, readSearchCounts, SEARCH_NEAR_MAX, searchLeadOf, searchMatched, startSearchCounts } from "./search-counts.js";
 import { bindDemandRadar, namedFor, requestTerms, toolNames, warmDemandRadar } from "./demand-radar.js";
 import { recordWish, getWishesAggregate, annotateServedAsync, WISH_SERVED_MIN_SCORE, startWishRotation, isWording, onWordingRemoved } from "./wish.js";
 import { recordOptOut, recordedFields, searchNotice } from "./demand-notices.js";
 import { setAlgorandCrawlSources, makeIndexerInboundCount, startAlgorandCatalogRefresh } from "./algorand-sellers.js";
-import { priceToMicroUsd, sellerRouteUrl, isUrlTemplateRoute, indexedRoutesAt } from "./x402-index.js";
+import { listedSellerKey, priceToMicroUsd, sellerRouteUrl, isUrlTemplateRoute, indexedRoutesAt } from "./x402-index.js";
 import { priceUsdOf } from "./price-usd.js";
 import { markPaymentRefusal } from "./refusal-mark.js";
 import { directorySavingStatus, submissionSlotStatus, submissionSlotsStatus, NETWORK_VALUE_MAX } from "./x402-index.js";
@@ -1277,7 +1278,7 @@ import { markAiGenerated, AI_GENERATED_HEADER, withReportAiMark } from "./ai-gen
 import { ledgerDeadLetterStatus, flushJournals } from "./ledger-mirror.js";
 import { startRedisPersistenceMonitor, redisPersistenceStatus } from "./redis-persistence.js";
 import { sharedLimitsStatus, startSharedLimitsProbe, shared as sharedLimits, sharedLimitsEnabled, sharedWrite as sharedLimitsWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
-import { createRegistrationLimiter } from "./registration-limits.js";
+import { createRegistrationLimiter, registrationLimitError } from "./registration-limits.js";
 import { flushJsonDocuments } from "./json-document.js";
 import { flushSqlQueryStats, sqlQueryStatsReport, noteSqlBusy } from "./sql-query-stats.js";
 import { loadSolanaActivityState, noteSolanaActivityState, flushSolanaActivityStore, solanaActivityStoreStatus } from "./solana-activity-store.js";
@@ -8702,9 +8703,13 @@ const planSketchFor = (q) => {
     });
   } catch { return null; } // a sketch is an extra; find and route answer regardless
 };
+// A search sent with no task: an empty answer, as always, that names the missing
+// field (an unknown field name, `search` say, reads as none).
+const missingQuery = (path) => ({ missing: ["q"], hint: `"q" is missing: send the task in plain words, for example ${BASE_URL}${path}?q=convert+100+USD+to+EUR` });
 // `quiet` records nothing; `onRecorded` is called once the caller's own words were kept.
 const computeFind = async (q, k, meter = null, ip = null, { quiet = false, onRecorded = null } = {}) => {
   const keep = (need) => { try { if (recordWish({ need, source: "find-miss", ip: ip || "?" }).recorded) onRecorded?.(); } catch { /* best-effort; never break /api/find */ } };
+  if (!String(q ?? "").trim()) return { ...findTools(CATALOG, "", { k, baseUrl: BASE_URL, powSlugs: POW_SLUGS }), ...missingQuery("/api/find") };
   const result = findTools(CATALOG, q, { k, baseUrl: BASE_URL, powSlugs: POW_SLUGS });
   // A tool this server cannot run (src/tool-requirements.js) is marked in its
   // row, so a caller does not route to it. Absent on every other row.
@@ -10343,7 +10348,8 @@ app.get(/^\/marketplace\/seller\/(.+)$/, (req, res) => {
     }
     // A registration whose read listed nothing left no row: the page says what that read found.
     const st = listingStateOf(q);
-    return res.status(404).set("Cache-Control", st?.state === "registration-not-read" ? "no-store" : "public, max-age=60").type("html").send(sellerNotListedPage(BASE_URL, { host: q, unread: st?.state === "registration-not-read" ? st : null }));
+    // Never kept: a registration can list the host the next second.
+    return res.status(404).set("Cache-Control", "no-store").type("html").send(sellerNotListedPage(BASE_URL, { host: q, unread: st?.state === "registration-not-read" ? st : null }));
   }
   const now = Date.now(), version = indexCacheVersion();
   let hit = sellerStatusMemo.get(key);
@@ -10750,27 +10756,33 @@ const reputationMemo = new Map(); // seller key -> { at, stamp, body }
 // The seller-key lookup this route reads, the matching rules of findSellerKey
 // (an exact key with or without its scheme, else a bare host, a bare origin
 // before a path seller) in two Maps, rebuilt from the index's keys at most
-// every REPUTATION_KEYS_MS when the index changed. A lookup is two Map reads,
-// so a caller-chosen value never walks the index.
+// every REPUTATION_KEYS_MS when the index changed. A lookup is a few Map reads,
+// so a caller-chosen value never walks the index or brings a rebuild forward.
+// A seller listed since the last rebuild is found at once: a miss reads the
+// index for that exact origin (listedSellerKey), and a registration adds its
+// own key (noteSellerKey), which also answers for its bare host.
 const REPUTATION_KEYS_MS = 30_000;
 let reputationKeys = { at: 0, version: -1, withScheme: new Map(), bare: new Map(), byHost: new Map() };
+function addSellerKey({ withScheme, bare, byHost }, origin) {
+  const k = origin.toLowerCase();
+  if (!withScheme.has(k)) withScheme.set(k, origin);
+  const nb = k.replace(/^https?:\/\//, "");
+  if (!bare.has(nb)) bare.set(nb, origin);
+  let host = "";
+  try { host = new URL(origin).host.toLowerCase(); } catch { /* not a URL */ }
+  const held = host ? byHost.get(host) : null;
+  const isPath = (o) => { try { return new URL(o).pathname.replace(/(?<!\/)\/+$/, "") !== ""; } catch { return false; } };
+  if (host && (!held || (isPath(held) && !isPath(origin)))) byHost.set(host, origin);
+}
+/** A registration just listed this origin: its own page finds it now. */
+function noteSellerKey(origin) { if (reputationKeys.version !== -1 && listedSellerKey(origin)) addSellerKey(reputationKeys, origin); }
 // The seller cards link /api/reputation only under a key this resolves (src/market-page.js).
 setReputationKeyReader((origin) => reputationKeyOf(origin));
 function reputationKeyOf(raw) {
   const version = indexCacheVersion();
   if (reputationKeys.version !== version && (Date.now() - reputationKeys.at >= REPUTATION_KEYS_MS || reputationKeys.version === -1)) {
     const withScheme = new Map(), bare = new Map(), byHost = new Map();
-    for (const [origin] of sellerEntriesForReputation()) {
-      const k = origin.toLowerCase();
-      if (!withScheme.has(k)) withScheme.set(k, origin);
-      const nb = k.replace(/^https?:\/\//, "");
-      if (!bare.has(nb)) bare.set(nb, origin);
-      let host = "";
-      try { host = new URL(origin).host.toLowerCase(); } catch { /* not a URL */ }
-      const held = host ? byHost.get(host) : null;
-      const isPath = (o) => { try { return new URL(o).pathname.replace(/(?<!\/)\/+$/, "") !== ""; } catch { return false; } };
-      if (host && (!held || (isPath(held) && !isPath(origin)))) byHost.set(host, origin);
-    }
+    for (const [origin] of sellerEntriesForReputation()) addSellerKey({ withScheme, bare, byHost }, origin);
     reputationKeys = { at: Date.now(), version, withScheme, bare, byHost };
   }
   const q = String(raw || "").trim().toLowerCase().slice(0, 512).replace(/(?<!\/)\/+$/, "");
@@ -10780,7 +10792,7 @@ function reputationKeyOf(raw) {
     if (hit) return hit;
   }
   const qBare = q.replace(/^https?:\/\//, "");
-  return reputationKeys.bare.get(qBare) || (qBare.includes("/") ? null : reputationKeys.byHost.get(qBare) || null);
+  return reputationKeys.bare.get(qBare) || listedSellerKey(`https://${qBare}`) || (qBare.includes("/") ? null : reputationKeys.byHost.get(qBare) || null);
 }
 // Remove a price webhook (src/price-webhooks.js) or a coin price alert
 // (src/coin-alerts.js): free, by the id and secret the registration returned.
@@ -11047,7 +11059,7 @@ const REG_GLOBAL_MAX = Math.max(30, Number(process.env.INDEX_REGISTER_GLOBAL_MAX
 let regGlobalTripped = 0;
 // Both limits are counted across every replica (src/registration-limits.js:
 // shared-limits windows, with this process's own counts as the floor).
-const regLimiter = createRegistrationLimiter({ name: "x402", perIpMax: 5, globalMax: REG_GLOBAL_MAX, windowMs: REG_WINDOW_MS, maxKeys: RL_MAP_MAX_KEYS });
+const regLimiter = createRegistrationLimiter({ name: "x402", perIpMax: REGISTER_PER_HOUR, globalMax: REG_GLOBAL_MAX, windowMs: REG_WINDOW_MS, maxKeys: RL_MAP_MAX_KEYS });
 // F21: evict stale keys from the one-time-IP rate map so distributed input
 // can't grow it without bound (the per-IP prune only fires when the SAME IP
 // returns). Mirrors the proof-of-work challenge / operatorSessions sweeps; the inline
@@ -11058,7 +11070,7 @@ app.post("/api/index/register", async (req, res) => {
   // An IPv6 client is keyed on its /64: one host is routinely assigned a whole
   // /64, so a full-address key gave it a fresh 5/hour per address.
   const ip = limiterKey(req.ip || "?");
-  if (!(await regLimiter.ipAllowed(ip, now))) return res.set("Retry-After", String(REG_WINDOW_MS / 1000)).status(429).json({ error: "rate limit: 5 submissions per hour per IP" });
+  if (!(await regLimiter.ipAllowed(ip, now))) return res.set("Retry-After", String(REG_WINDOW_MS / 1000)).status(429).json({ error: registrationLimitError(REGISTER_PER_HOUR) });
   const v = validateOriginInput(withHttpsScheme(req.body?.origin), { selfOrigin: BASE_URL, allowPath: true });
   if (v.error) return res.status(400).json({ ok: false, listed: false, error: v.error, validate: `${BASE_URL}${INDEX_VALIDATE_PATH}` });
   if (isRemovedOrigin(v.origin)) return res.status(410).json({ error: REMOVED_ORIGIN_ERROR });
@@ -11077,7 +11089,7 @@ app.post("/api/index/register", async (req, res) => {
     if (reserved && !(rv?.origin && isRemovedOrigin(rv.origin))) return placeholder(reserved);
   }
   const taken = await regLimiter.take(ip, now);
-  if (!taken.ok && taken.reason === "ip") return res.set("Retry-After", String(REG_WINDOW_MS / 1000)).status(429).json({ error: "rate limit: 5 submissions per hour per IP" });
+  if (!taken.ok && taken.reason === "ip") return res.set("Retry-After", String(REG_WINDOW_MS / 1000)).status(429).json({ error: registrationLimitError(REGISTER_PER_HOUR) });
   if (!taken.ok) {
     // A global cap is a backstop, not the fairness mechanism - the per-IP cap
     // above is. At 30/hour it did the second job badly: one actor spending 5
@@ -11135,6 +11147,7 @@ app.post("/api/index/register", async (req, res) => {
   // line full, its domain or network already waiting, no public address).
   // Nothing was fetched, so the global slot goes back for new sellers.
   else if (typeof result?.queued === "boolean") regLimiter.giveBackGlobal(slot);
+  if (result?.listed === true && typeof result.origin === "string") noteSellerKey(result.origin);
   const notice = result?.listed ? sellerAdRegisteredLine(BASE_URL) : null;
   // The free preview is checked only for an origin this call found listed, and
   // only for a caller that proves it runs the origin; whatever the check says,
@@ -11230,12 +11243,12 @@ app.get(INDEX_CHECK_PATH, (req, res) => res.status(405).set("Allow", "POST").jso
 // MPP self-serve listing: same shape/limits as /api/index/register above -
 // validate + rate-limit here, all probing happens inside the crawler behind
 // assertPublicUrl/ssrfDispatcher (src/mpp-index.js).
-const mppRegLimiter = createRegistrationLimiter({ name: "mpp", perIpMax: 5, globalMax: REG_GLOBAL_MAX, windowMs: REG_WINDOW_MS, maxKeys: RL_MAP_MAX_KEYS });
+const mppRegLimiter = createRegistrationLimiter({ name: "mpp", perIpMax: REGISTER_PER_HOUR, globalMax: REG_GLOBAL_MAX, windowMs: REG_WINDOW_MS, maxKeys: RL_MAP_MAX_KEYS });
 setInterval(() => { mppRegLimiter.sweep(); }, 60_000).unref?.();
 app.post("/api/mpp-index/register", async (req, res) => {
   const now = Date.now();
   const ip = limiterKey(req.ip || "?");
-  if (!(await mppRegLimiter.ipAllowed(ip, now))) return res.set("Retry-After", String(REG_WINDOW_MS / 1000)).status(429).json({ error: "rate limit: 5 submissions per hour per IP" });
+  if (!(await mppRegLimiter.ipAllowed(ip, now))) return res.set("Retry-After", String(REG_WINDOW_MS / 1000)).status(429).json({ error: registrationLimitError(REGISTER_PER_HOUR) });
   const v = validateMppOriginInput(withHttpsScheme(req.body?.origin), { selfOrigin: BASE_URL });
   if (v.error) return res.status(400).json({ error: v.error });
 
@@ -11244,7 +11257,7 @@ app.post("/api/mpp-index/register", async (req, res) => {
   // A placeholder host from an example is refused before any read (src/reserved-hosts.js).
   { const reserved = reservedHostError(v.origin); if (reserved) return res.status(400).json({ ok: false, listed: false, error: reserved, errorCode: "placeholder_host", example: { origin: "https://<your-api-host>" } }); }
   const taken = await mppRegLimiter.take(ip, now);
-  if (!taken.ok && taken.reason === "ip") return res.set("Retry-After", String(REG_WINDOW_MS / 1000)).status(429).json({ error: "rate limit: 5 submissions per hour per IP" });
+  if (!taken.ok && taken.reason === "ip") return res.set("Retry-After", String(REG_WINDOW_MS / 1000)).status(429).json({ error: registrationLimitError(REGISTER_PER_HOUR) });
   if (!taken.ok) return res.set("Retry-After", "600").status(429).json({ error: `rate limit: registration is busy (global cap ${REG_GLOBAL_MAX}/hour), try again later`, retryAfterSeconds: 600 });
   // Optional probe hint: the priced path (and GET/POST) the seller's 402 lives
   // on, for sellers not yet in the registry (validated in registerMppOrigin).
@@ -11258,8 +11271,8 @@ app.post("/api/mpp-index/register", async (req, res) => {
   }
   res.json(result);
 });
-const computeRoute = async (q, k, include, net, scoredMemo = null, meter = null) => {
-  const out = await routeQueryAsync({ query: q, top: k, include, networkFilter: net, scoredMemo, ...indexCtx() }, { onBusy: meter, onTurn: meter?.onTurn, signal: meter?.signal, partialOk: true });
+const computeRoute = async (q, k, include, net, scoredMemo = null, meter = null, searchLead = null) => {
+  const out = await routeQueryAsync({ query: q, top: k, include, networkFilter: net, scoredMemo, searchLead, ...indexCtx() }, { onBusy: meter, onTurn: meter?.onTurn, signal: meter?.signal, partialOk: true });
   const partial = out.partialIndex === true;
   delete out.partialIndex;
   // Every row says whether the router would pay it and why (the readout's
@@ -11298,21 +11311,27 @@ const ROUTE_JUDGE_PER_IP_HOUR = (() => { const n = Number(process.env.ROUTE_JUDG
 const routeJudgeLimiter = createRateLimiter("route-judge", { perMin: Math.max(1, ROUTE_JUDGE_PER_IP_HOUR), perHour: Math.max(1, ROUTE_JUDGE_PER_IP_HOUR) });
 const routeJudgeAdmit = (ip) => () => ROUTE_JUDGE_PER_IP_HOUR > 0 && !routeJudgeLimiter.check(String(ip || "unknown")).limited;
 const ROUTE_JUDGE_SKIPPED_NOTE = {
-  rate: "no judgment model ran for this answer: this caller's hourly allowance of judged answers is spent; rows are in lexical order",
-  budget: "no judgment model ran for this answer: the free share of today's judgment budget is spent; rows are in lexical order",
+  rate: "no judgment model ran for this answer: this caller's hourly allowance of judged answers is spent; rows keep the order described in neutrality",
+  budget: "no judgment model ran for this answer: the free share of today's judgment budget is spent; rows keep the order described in neutrality",
 };
 // /api/route: a confident judged pick moves first; rows are never removed. 800 ms limit.
 async function computeRouteJudged(q, k, include, net, ip = null, meter = null) {
   // One scored ranking serves both the page and the 50-row shortlist below.
   const scoredMemo = {};
-  const out = await computeRoute(q, k, include, net, scoredMemo, meter);
   const plan = q ? planSketchFor(q) : null;
+  // The same search /api/find runs: this host's row that answers the task
+  // leads this host's rows here too (routeQuery's searchLead).
+  const found = q && include !== "external" ? findTools(CATALOG, String(q), { k: SEARCH_NEAR_MAX, baseUrl: BASE_URL, powSlugs: POW_SLUGS }) : null;
+  const lead = plan ? null : searchLeadOf(found);
+  const searchLead = lead && !TOOLS_UNAVAILABLE.has(lead.slug) ? lead : null;
+  const out = await computeRoute(q, k, include, net, scoredMemo, meter, searchLead);
   if (plan) out.plan = plan;
   const rows = Array.isArray(out.results) ? out.results : [];
+  if (!String(q ?? "").trim()) return Object.assign(out, missingQuery("/api/route"));
   if (out.indexing || rows.length < 1 || !q) return out;
   // Shortlist: at most two rows per seller, plus the local catalog's best
   // matches, so listing count cannot crowd out a tool that does the job.
-  const wide = (await computeRoute(q, 50, include, net, scoredMemo, meter)).results || [];
+  const wide = (await computeRoute(q, 50, include, net, scoredMemo, meter, searchLead)).results || [];
   const shortlist = [];
   const perSeller = new Map();
   for (const r of wide) {
@@ -11324,9 +11343,9 @@ async function computeRouteJudged(q, k, include, net, ip = null, meter = null) {
   }
   if (include !== "external") {
     const bySlug = new Map(wide.filter((r) => r.seller === "self").map((r) => [r.slug, r]));
-    const localRoute = (await computeRoute(q, 50, "local", net, null, meter)).results || [];
+    const localRoute = (await computeRoute(q, 50, "local", net, null, meter, searchLead)).results || [];
     for (const r of localRoute) if (!bySlug.has(r.slug)) bySlug.set(r.slug, r);
-    for (const f of (findTools(CATALOG, String(q), { k: 3, baseUrl: BASE_URL, powSlugs: POW_SLUGS }).results || [])) {
+    for (const f of (found.results || []).slice(0, 3)) {
       const row = bySlug.get(f.slug);
       if (row && !shortlist.includes(row)) shortlist.push(row);
     }
@@ -11346,7 +11365,7 @@ async function computeRouteJudged(q, k, include, net, ip = null, meter = null) {
   const judgeMs = Date.now() - judgeStarted;
   if (judgeMs > 800) console.warn(`[route-judge] waited ${judgeMs}ms (${ordered.skipped ? `skipped: ${ordered.skipped}` : ordered.selection?.method || "no selection"})`);
   if (ordered.skipped) {
-    out.judged = { skipped: ordered.skipped, note: ROUTE_JUDGE_SKIPPED_NOTE[ordered.skipped] || "no judgment model ran for this answer; rows are in lexical order" };
+    out.judged = { skipped: ordered.skipped, note: ROUTE_JUDGE_SKIPPED_NOTE[ordered.skipped] || "no judgment model ran for this answer; rows keep the order described in neutrality" };
     // Never cached: the next caller (or this one next hour) may get a judged answer.
     Object.defineProperty(out, "__noCache", { value: true, enumerable: false });
     return out;
@@ -11355,7 +11374,7 @@ async function computeRouteJudged(q, k, include, net, ip = null, meter = null) {
   else if (ordered.selection?.method === "judged" || ordered.selection?.method === "judged-tie") {
     const pick = ordered.items[0];
     out.results = [pick, ...rows.filter((r) => !(r.seller === pick.seller && r.slug === pick.slug && r.method === pick.method))].slice(0, Math.max(rows.length, 1));
-    out.judged = { method: ordered.selection.method, confidence: ordered.selection.confidence, ...(ordered.selection.tieBrokenBy ? { tiedWith: ordered.selection.tiedWith, tieBrokenBy: ordered.selection.tieBrokenBy } : {}), note: "the first row is a judgment model's pick from a shortlist capped at two rows per seller (equally fitting rows: the cheapest); the rest keep the lexical order" };
+    out.judged = { method: ordered.selection.method, confidence: ordered.selection.confidence, ...(ordered.selection.tieBrokenBy ? { tiedWith: ordered.selection.tiedWith, tieBrokenBy: ordered.selection.tieBrokenBy } : {}), note: "the first row is a judgment model's pick from a shortlist capped at two rows per seller (equally fitting rows: the cheapest); the rest keep the order described in neutrality" };
   }
   return out;
 }

@@ -68,11 +68,12 @@ export const HOSTED_DEFAULT_ENV = {
   TEST_RENDER_AS_HOSTED: "",
 };
 
-// What moves between two boots of one tree: the port in a loopback URL, a
+// What moves between two boots of one tree: the footer's year, the port in a loopback URL, a
 // clock reading, a per-response nonce and a challenge id.
 const mask = (s) => String(s)
   .replace(/127\.0\.0\.1:\d+/g, "127.0.0.1:PORT")
   .replace(/\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g, "TIME")
+  .replace(/© 20\d\d(?= )/g, "© YEAR")
   .replace(/\?v=[a-z0-9]{6,10}\b/g, "?v=V")
   .replace(/nonce="[^"]+"/g, 'nonce="N"')
   .replace(/"(nonce|challenge|challengeId|id|expires|expiresAt|validUntil|generatedAt|asOf|updatedAt|uptimeSeconds|salt|issuedAt)":\s*("[^"]*"|\d+(?:\.\d+)?)/g, '"$1":"X"');

@@ -297,6 +297,10 @@ const HOURS_UNREAD = Object.freeze({ read: false, note: "Hyperliquid's list of t
 const FUNDING_EXTREME_ANNUAL_PCT = 50;
 /** Open interest summed over the venues kept, answered as a band. */
 const OPEN_INTEREST_TIERS = Object.freeze([[1e8, "under $100M"], [1e9, "$100M to $1B"], [1e10, "$1B to $10B"], [Infinity, "$10B or more"]]);
+// The source names the field only "funding rate" (read 2027-01-01): for
+// Hyperliquid it has matched the last settled hour while the venue's own feed
+// gave the current one with the other sign, so the answer claims neither.
+const FUNDING_RATE_TYPE = "as listed by the market data source, which does not say whether it is the last settled or the current rate";
 const FUNDING_METHOD = "Computed over the perpetual venues kept (live, carrying a funding rate, at or above the open-interest floor). A venue's rate covers a set number of hours, often one, four or eight; rateHours is that figure and rateHoursFrom says who states it (the venue's documentation, or Hyperliquid's API for the matching Binance or Bybit USDT contract). Every rate with known hours is first put on 8 hours: rate x 8 / rateHours. A venue whose hours no source we read states is counted in hoursUnknown and left out of every figure made from rates. Over the venues with known hours: funding.oiWeightedPct is the mean 8-hour rate weighted by open interest; medianPct, dispersionPct (highest less lowest venue) and stdevPct (sample standard deviation) are over the venues; annualized figures are the 8-hour rate x 1095. funding.coverage counts those venues and their share of the open interest. positiveVenueSharePct is over every venue kept, since a sign needs no hours. Per venue: annualizedPct is its 8-hour rate x 1095 rounded to 0.01; vsMedianPct is its 8-hour rate less the median; percentile is the share of venues with known hours at or below its rate; openInterestSharePct is its share of the venues' open interest; basisVsMedianPct is its basis less the median basis. basis.rangePct is the widest basis less the narrowest. openInterest.tier bands the venues' summed open interest; hhi is the Herfindahl index of the open-interest shares (0-10000). Flags: wide-dispersion (spread above 0.05% per 8 hours, 3+ venues), partial-coverage (the venues with known hours hold under half of the open interest), funding-sign-split (25-75% of 4+ venues positive), concentrated-open-interest (one venue above 50%); per venue extreme-positive-funding or extreme-negative-funding (annualized 50% or more either way) and far-from-median (more than 0.05% per 8 hours from the median, 3+ venues).";
 function perpFields(t) {
   if (!t || typeof t !== "object" || t.contract_type !== "perpetual" || t.expired_at != null) return null;
@@ -499,7 +503,7 @@ const fundingScreener = {
   category: "crypto",
   price: "$0.005",
   description:
-    "Perpetual funding for one coin across the listed derivatives venues, each rate with known hours put on 8 hours first: open-interest-weighted and median funding, the dispersion between the highest and lowest venue, annualized carry, the share of venues paying positive funding, cross-venue basis, an open-interest size tier and open-interest concentration. The highest and lowest venues are ranked against the median, each with its annualized rate (8-hour rate x 1095), the hours its own rate covers and who states them, its gap to the median, percentile, share of open interest and basis gap. Venues pay funding at different intervals, often every one, four or eight hours. One whose hours no source here states is counted in `hoursUnknown`, never guessed, and left out of the funding figures. Those left out can hold most of the open interest (`funding.coverage`). Omit `coin` for a board of coins ranked by open interest, dispersion or funding. The `method` field states each formula and flag. Deterministic code over market data; refreshed every 30 minutes. " + unreadShareRule("pages"),
+    "Perpetual funding for one coin across the listed derivatives venues, each rate with known hours put on 8 hours first: open-interest-weighted and median funding, the dispersion between the highest and lowest venue, annualized carry, the share of venues paying positive funding, cross-venue basis, an open-interest size tier and open-interest concentration. The highest and lowest venues are ranked against the median, each with its annualized rate (8-hour rate x 1095), the hours its own rate covers and who states them, its gap to the median, percentile, share of open interest and basis gap. A venue whose hours no source here states is counted in `hoursUnknown`, never guessed, and left out of the funding figures. They can hold most of the open interest (`funding.coverage`). Omit `coin` for a board of coins ranked by open interest, dispersion or funding. The `method` field states each formula and flag. The source does not say whether its rates are the last settled or the current rate. Deterministic code over market data; refreshed every 30 minutes. " + unreadShareRule("pages"),
   tags: ["crypto", "derivatives", "perpetuals", "funding", "funding-rate", "basis", "carry", "screener", "cross-exchange"],
   discovery: {
     input: { coin: "ETH" },
@@ -516,7 +520,7 @@ const fundingScreener = {
         source: "coingecko", fetchedAt: "2026-11-16T12:00:00.000Z", cached: false,
         mode: "coin", coin: "ETH", venues: 42, minOpenInterestUsd: 1000000,
         complete: true, truncated: false, scan: { pagesRead: 18, pageCap: FUNDING_PAGE_CAP, stoppedBy: "floor", complete: true },
-        funding: { unit: "percent per 8 hours", oiWeightedPct: 0.0041, medianPct: 0.0026, dispersionPct: 0.0145, stdevPct: 0.0061, positiveVenueSharePct: 31, annualizedOiWeightedPct: 4.4895, annualizedMedianPct: 2.847, coverage: { venues: 5, openInterestSharePct: 25.4 } },
+        funding: { unit: "percent per 8 hours", rateType: FUNDING_RATE_TYPE, oiWeightedPct: 0.0041, medianPct: 0.0026, dispersionPct: 0.0145, stdevPct: 0.0061, positiveVenueSharePct: 31, annualizedOiWeightedPct: 4.4895, annualizedMedianPct: 2.847, coverage: { venues: 5, openInterestSharePct: 25.4 } },
         hoursUnknown: { venues: 37, openInterestSharePct: 74.6, largest: [{ venue: "Third Futures", symbol: "ETH-USDT", openInterestSharePct: 7.4 }] },
         basis: { oiWeightedPct: 0.0612, medianPct: 0.0591, rangePct: 0.1287 },
         openInterest: { tier: "$10B or more", topVenueSharePct: 22.58, hhi: 1034 },
@@ -574,7 +578,7 @@ async function fundingScreenerAnswer(i) {
       return {
         mode: "board", sort, minOpenInterestUsd: minOi, venuesScreened: all.length,
         ...withScan(partialFields(board.length, coins.length), scan), scan,
-        unit: "percent per 8 hours", ...hoursNote,
+        unit: "percent per 8 hours", rateType: FUNDING_RATE_TYPE, ...hoursNote,
         coinsLeftOut: { count: listed.length - board.length, reason: "fewer than three venues whose funding hours a source here states" },
         coins,
       };
@@ -627,7 +631,7 @@ async function fundingScreenerAnswer(i) {
       mode: "coin", coin, venues: rows.length, minOpenInterestUsd: minOi,
       ...withScan({ complete: true, truncated: false }, scan), scan,
       funding: {
-        unit: "percent per 8 hours",
+        unit: "percent per 8 hours", rateType: FUNDING_RATE_TYPE,
         oiWeightedPct: round(s.weighted, 6), medianPct: round(s.median, 6),
         dispersionPct: round(dispersion, 6), stdevPct: round(s.stdev, 6), positiveVenueSharePct: round(positiveShare, 2),
         annualizedOiWeightedPct: annual(s.weighted), annualizedMedianPct: annual(s.median),

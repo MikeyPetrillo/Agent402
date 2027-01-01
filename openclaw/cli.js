@@ -24,6 +24,12 @@ const args = process.argv.slice(2);
 const cmd = args[0] || "help";
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
 const has = (k) => args.includes(k);
+// What is wrong with a command it does not have. A key can be typed there by
+// mistake, so it is named only as an option of letters and hyphens, up to 40.
+function commandProblem(arg) {
+  const name = arg.split("=", 1)[0];
+  return `${arg.startsWith("-") ? "unknown option" : "unknown command"} ${name.length <= 40 && /^--?[A-Za-z][A-Za-z-]*$/.test(name) ? name : "(not shown)"}`;
+}
 const out = (s) => process.stdout.write(s + "\n");
 
 /** The provider block for openclaw.json (JSON, so it can be merged; OpenClaw reads JSON5 which is a superset). */
@@ -65,7 +71,9 @@ function capFlags() {
   for (const [flag, key] of [["--max-per-call", "maxPerCallUsd"], ["--daily-limit", "dailyLimitUsd"]]) {
     if (!has(flag)) continue;
     const v = opt(flag);
-    try { if (v == null || v.startsWith("--")) throw new TypeError("missing value"); capValue(v); } catch (e) { return { error: `${flag} takes a USD amount, 0 or "off" (${e.message})` }; }
+    // The value is not repeated: a key pasted there by mistake stays off the screen.
+    if (v == null || v.startsWith("--")) return { error: `${flag} needs a value: a USD amount, 0 or "off"` };
+    try { capValue(v); } catch { return { error: `${flag} takes a USD amount of 0 or more, or "off"` }; }
     cfg[key] = v;
   }
   return { cfg };
@@ -288,7 +296,7 @@ async function main() {
     return 0;
   }
 
-  console.error(`unknown command: ${cmd}`); return 2;
+  console.error(`${commandProblem(cmd)}. Run agent402-model-provider help for the commands`); return 2;
 }
 
 // Entry guard that survives npm's bin SYMLINK and paths with spaces: Node

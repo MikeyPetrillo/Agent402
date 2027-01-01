@@ -162,7 +162,8 @@ function capSetting(pluginConfig = {}) {
 function readCap(raw) {
   const v = String(raw).trim().toLowerCase();
   if (v === "off") return Infinity;
-  const n = v === "" ? NaN : Number(v);
+  // "0x..." is a number to Number(): a key pasted here would be a cap nothing reaches.
+  const n = v === "" || /^[+-]?0[xbo]/.test(v) ? NaN : Number(v);
   if (!Number.isFinite(n) || n < 0) return null;
   return n === 0 ? Infinity : n;
 }

@@ -117,6 +117,23 @@ export function editDistance(a, b, max = 8) {
   return prev[b.length];
 }
 
+/** An argument a command does not know, as an error may show it. Keys get typed
+ *  in the wrong place, so an option is named only when it is letters and
+ *  hyphens, up to 40 characters, and its value and any other word never are. */
+export function shownArgument(arg) {
+  const name = String(arg).split("=", 1)[0];
+  return name.length <= 40 && /^--?[A-Za-z][A-Za-z-]*$/.test(name) ? name : "(not shown)";
+}
+/** What is wrong with an argument a command does not know. `known` is its own
+ *  flags: "--payto=0x..." names a flag it has, written another way. */
+export function argumentProblem(arg, known, words = []) {
+  const s = String(arg), name = s.split("=", 1)[0];
+  if (name !== s && known.includes(name)) return `${name} is written without "=" (a value goes after a space)`;
+  const dash = s.startsWith("-");
+  const near = dash ? nearestName(name, known) : s.length >= 3 && nearestName(s, words);
+  return `${dash ? "unknown flag" : "unexpected argument"}: ${shownArgument(s)}${near ? ` (did you mean ${near}?)` : ""}`;
+}
+
 /** The known name nearest to `name`, when one is near enough to be what was
  *  meant: at most `within` edits away (default a third of the name's length,
  *  at least 2), or one name is the start of the other. Else null. */
@@ -210,6 +227,7 @@ export function readBool(value, name) {
 export function shownValue(value) {
   const v = String(value ?? "").trim();
   if (/[0-9a-f]{64}/i.test(v)) return "a value with 64 hex digits (not printed: it may be a private key)";
+  if (/[1-9A-HJ-NP-Za-km-z]{80,}/.test(v)) return "a long run of letters and digits (not printed: it may be a private key)";
   if (v.split(/\s+/).length >= 11) return "a value of many words (not printed: it may be a recovery phrase)";
   const clean = v.replace(/\/\/[^/@\s]*@/, "//<credentials>@").replace(/[^\x20-\x7e]/g, "?");
   return `"${clean.slice(0, 60)}${clean.length > 60 ? "..." : ""}"`;

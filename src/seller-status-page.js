@@ -91,9 +91,20 @@ const isoMinute = (v) => {
 /** A route's price as the directory shows it. */
 export const listedPrice = priceLabel;
 
+// Two words whose stored sentence explains every case, in the words of a seller
+// the router does not buy from now. How the router decides is not described.
+const OWN_HISTORY_WORDS = Object.freeze({
+  settlement_required: (chain) => [`The router does not buy from you on ${chain} yet: it has not seen enough payments to you from outside buyers.`, "Buyers can pay you directly, and payments from real outside buyers build your history. Check that each paid route answers an unpaid request with its 402."],
+  settlement_checked_at_pay_time: (chain) => [`On ${chain} the router decides when a buyer's call reaches you, from the recent payments to your address.`, "Nothing to fix on the listing. Payments from real outside buyers build your history."],
+});
+
 /** One glossary row (word, meaning, what to do) with a link to its entry. */
-function wordRow(word, group, { label = null, note = "" } = {}) {
-  const w = statusWord(word, group);
+// `own`: [meaning, what to do] for this seller, in place of the glossary's own
+// sentences; `bare` leaves the word out, where the seller's outcome is not what it says.
+function wordRow(word, group, { label = null, note = "", own = null, bare = false } = {}) {
+  const found = statusWord(word, group);
+  if (bare && own) return `<tr><th scope="row">${esc(label || word)}</th><td>${esc(own[0])}</td><td>${esc(own[1])}</td></tr>`;
+  const w = found && own ? { ...found, means: own[0], do: own[1] } : found;
   if (!w) return `<tr><th scope="row"><span class="ss-word">${esc(label || word)}</span></th><td>${esc(note)}</td><td></td></tr>`;
   return `<tr><th scope="row">${label ? `${esc(label)}<span class="ss-sub">` : ""}<a class="ss-word" href="${esc(statusWordAnchor(w.word, w.group))}">${esc(w.word)}</a>${label ? "</span>" : ""}</th><td>${esc(w.means)}${note ? `<span class="ss-sub">${esc(note)}</span>` : ""}</td><td>${esc(w.do)}</td></tr>`;
 }
@@ -111,7 +122,7 @@ const HOW_TO_LIST = `<ol>
 </ol>`;
 
 const moveAndRemove = (baseUrl, host) => `<h2 id="move">Move or remove the listing</h2>
-<p><b>Move to a new host.</b> While the old host is still listed and answering, register the new one at <a href="/sell#register">/sell</a> with <code>"replaces"</code> naming the old one. ${MOVE_PROOF_HTML} ${MOVE_RESULT_HTML}</p>
+<p><b>Move to a new host.</b> While the old host is still listed and answering, register the new one at <a href="/sell#register">/sell</a> with the old one under Moving hosts, or send the call below with <code>"replaces"</code> naming it. ${MOVE_PROOF_HTML} ${MOVE_RESULT_HTML}</p>
 ${codeBlock(`curl -X POST ${baseUrl}/api/index/register \\
   -H 'content-type: application/json' \\
   -d '{"origin":"https://YOUR-NEW-HOST","replaces":"https://${host || "YOUR-OLD-HOST"}"}'`, { name: "the move call", wrap: true })}
@@ -221,7 +232,10 @@ export function sellerStatusPage(baseUrl, record, { networkName = () => null, ch
   const routerNow = r.routerDispatchEligible === true;
   // A route the router pays now through the unproven lane makes the seller
   // buyable for that route while its seller-level verdict still reads false.
-  const laneRoutes = tools.filter((t) => t?.executeViaCallableNow === true).length;
+  const callable = (t) => t?.executeViaCallableNow === true || t?.routerDispatchEligible === true;
+  const laneRoutes = replaced ? 0 : tools.filter((t) => t?.executeViaCallableNow === true).length;
+  const allRoutes = laneRoutes > 0 && laneRoutes === tools.length && toolCount <= tools.length;
+  const routesWords = (n, total) => (n === total ? (n === 1 ? "your route" : `all ${fmtNum(n)} of your routes`) : `${fmtNum(n)} of your ${fmtNum(total)} routes`);
   const pw = r.paywall && typeof r.paywall === "object" ? r.paywall : null;
 
   // ---- the summary table
@@ -248,7 +262,7 @@ export function sellerStatusPage(baseUrl, record, { networkName = () => null, ch
     else if (fp) row(FREE_PREVIEW_LABEL, "Not shown", `${esc(FREE_PREVIEW_STATUS_FAILING)}${fp.reason && FREE_PREVIEW_ERRORS[fp.reason] ? ` ${esc(FREE_PREVIEW_ERRORS[fp.reason])}` : ""} <a href="/sell#free-preview">How to name one</a>.`);
     else row(FREE_PREVIEW_LABEL, "None", `${esc(FREE_PREVIEW_STATUS_NONE)} <a href="/sell#free-preview">How to name one</a>.`);
   }
-  row("Router", routerNow ? "Buys from this seller" : laneRoutes ? `Buys ${fmtNum(laneRoutes)} of the ${fmtNum(tools.length)} routes shown in the JSON` : "Does not buy from this seller now", `<span class="ss-word">${esc(r.routerDispatchReason || "")}</span>. A listed seller is always payable directly by a buyer.`);
+  row("Router", replaced ? "Does not buy here: replaced" : routerNow ? "Buys from this seller" : laneRoutes ? `Can buy ${routesWords(laneRoutes, Math.max(tools.length, toolCount))}` : "Does not buy from this seller now", `${laneRoutes && !routerNow || replaced || !r.routerDispatchReason ? "" : `<span class="ss-word">${esc(r.routerDispatchReason)}</span>. `}${replaced ? "" : "A listed seller is always payable directly by a buyer."}`);
 
   // ---- last read error
   const errorRows = [];
@@ -270,7 +284,7 @@ export function sellerStatusPage(baseUrl, record, { networkName = () => null, ch
     for (const [key, m] of Object.entries(rep.metrics && typeof rep.metrics === "object" ? rep.metrics : {})) {
       const word = m?.status === "scored" && m.level ? m.level : "not-enough-data";
       words.add(word);
-      metricRows.push(`<tr><th scope="row">${esc(METRIC_LABELS?.[key] || key)}</th><td><span class="ss-word">${esc(word)}</span></td><td>${esc(isoMinute(m?.lastMeasuredAt) || "not measured yet")}</td></tr>`);
+      metricRows.push(`<tr><th scope="row">${esc(METRIC_LABELS?.[key] || key)}</th><td><span class="ss-word">${esc(word)}</span></td><td${Number(m?.lastMeasuredAt) || Date.parse(String(m?.lastMeasuredAt || "")) ? ` data-col="last measured"` : ""}>${esc(isoMinute(m?.lastMeasuredAt) || "not measured yet")}</td></tr>`);
     }
     for (const w of words) repRows.push(wordRow(w, "reputation"));
     if (rep.measurementIssue) repRows.push(wordRow("measurementIssue", "reputation", { note: Array.isArray(rep.measurementIssue.days) ? `Days left out: ${rep.measurementIssue.days.slice(0, 10).join(", ")}.` : "" }));
@@ -281,11 +295,17 @@ export function sellerStatusPage(baseUrl, record, { networkName = () => null, ch
   // ---- router
   const routerRows = [];
   const chainKeys = Object.keys(byChain);
-  if (!chainKeys.length && r.routerDispatchReason) routerRows.push(wordRow(r.routerDispatchReason, "router", { label: "Every chain" }));
+  if (!chainKeys.length && r.routerDispatchReason) routerRows.push(wordRow(r.routerDispatchReason, "router", { label: "Every chain", own: OWN_HISTORY_WORDS[r.routerDispatchReason]?.("any chain") || null }));
   for (const c of chainKeys) {
     const v = byChain[c] || {};
+    // The words whose stored sentence covers every seller say here what holds for this one.
+    const onChain = tools.filter((t) => t?.routerDispatchByChain?.[c]?.unprovenTier === true || t?.routerDispatchByChain?.[c]?.eligible === true).length;
+    const buys = v.eligible !== true && (v.unprovenTier === true || (onChain > 0 && laneRoutes > 0));
     const detailWord = typeof v.detail === "string" && statusWord(v.detail, "router") ? v.detail : null;
-    routerRows.push(wordRow(v.reason || r.routerDispatchReason, "router", { label: chainName(c), note: [v.unprovenTier === true ? "This verdict carries unprovenTier: callable now in the unproven lane." : "", !detailWord && typeof v.detail === "string" ? `Detail: ${v.detail.slice(0, 300)}` : ""].filter(Boolean).join(" ") }));
+    const own = buys ? [onChain ? `The router can buy ${routesWords(onChain, Math.max(tools.length, toolCount))} on ${chainName(c)}.` : `The router can buy from you on ${chainName(c)}.`, "Payments from real outside buyers build your history."]
+      : detailWord ? [`The router does not buy from you on ${chainName(c)} now. The next row says why.`, "See the next row."]
+      : OWN_HISTORY_WORDS[v.reason || r.routerDispatchReason]?.(chainName(c)) || null;
+    routerRows.push(wordRow(v.reason || r.routerDispatchReason, "router", { label: chainName(c), own, bare: buys, note: !own && !detailWord && typeof v.detail === "string" ? `Detail: ${v.detail.slice(0, 300)}` : "" }));
     if (detailWord) routerRows.push(wordRow(detailWord, "router", { label: `${chainName(c)}, detail` }));
   }
   // The proven-seller level, said once where a Base verdict (or the one
@@ -309,7 +329,7 @@ ${statedDocs.length ? `<p>Documentation links your own OpenAPI document gives fo
 
   // ---- routes
   const shownTools = tools.slice(0, STATUS_PAGE_ROUTES);
-  const routeRows = shownTools.map((t) => `<tr><th scope="row"><code>${esc(String(t?.method || "GET"))} ${esc(String(t?.route || "").slice(0, 160))}</code></th><td>${esc(listedPrice(t))}</td><td>${t?.executeViaCallableNow === true || t?.routerDispatchEligible === true ? "directly, or through our router" : "directly"}${t?.routerDispatchReason && t.routerDispatchEligible !== true ? `<span class="ss-sub"><a class="ss-word" href="${esc(statusWordAnchor(t.routerDispatchReason, "router"))}">${esc(t.routerDispatchReason)}</a></span>` : ""}</td><td>${t?.declared === false ? "not declared" : "declared"}${t?.source ? `, ${esc(String(t.source))}` : ""}</td></tr>`).join("");
+  const routeRows = shownTools.map((t) => `<tr><th scope="row"><code>${esc(String(t?.method || "GET"))} ${esc(String(t?.route || "").slice(0, 160))}</code></th><td>${esc(listedPrice(t))}</td><td>${callable(t) && !replaced ? "directly, or through our router" : "directly"}${t?.routerDispatchReason && !callable(t) ? `<span class="ss-sub"><a class="ss-word" href="${esc(statusWordAnchor(t.routerDispatchReason, "router"))}">${esc(t.routerDispatchReason)}</a></span>` : ""}</td><td>${t?.declared === false ? "not declared" : "declared"}${t?.source ? `, ${esc(String(t.source))}` : ""}</td></tr>`).join("");
 
   // The optional ad, on the page of an origin that is listed and was read. The
   // line is the same for every seller and links what the terms refuse: this
@@ -331,10 +351,10 @@ ${wordTable(errorRows, "Listing readings for this origin")}
 ${fallbackList}` : ""}
 ${paywallRows.length ? `<h2 id="paywall">Paywall check</h2>
 ${wordTable(paywallRows, "The paywall reading for this origin")}` : ""}
-<h2 id="router">Can the router buy from it</h2>
-<p>${routerNow ? "Yes. When a buyer asks the router for an outside seller and one of your routes matches the task, it can buy from you." : laneRoutes ? "For some routes. The router can buy the routes marked in the list below; the verdict for the origin as a whole follows." : "Not now. Buyers can still pay you directly."}${spend.length ? ` The router pays on ${esc(spend.map(chainName).join(", "))}, on the chain the buyer paid on.` : ""}</p>
+${replaced ? "" : `<h2 id="router">Can the router buy from it</h2>
+<p>${routerNow ? "Yes. When a buyer asks the router for an outside seller and one of your routes matches the task, it can buy from you." : laneRoutes ? (allRoutes ? `Yes. When a buyer asks the router for an outside seller and ${tools.length === 1 ? "your route" : "one of your routes"} matches the task, it can buy from you.` : `Yes, for ${routesWords(laneRoutes, Math.max(tools.length, toolCount))}. Buyers can pay you directly for any of them.`) : "Not now. Buyers can still pay you directly."}${spend.length ? ` The router pays on ${esc(spend.map(chainName).join(", "))}, on the chain the buyer paid on.` : ""}</p>
 ${wordTable(routerRows, "The router verdict per chain")}
-${levelText ? `<p id="proven-level">The router buys on Base from sellers at the proven-seller level. ${esc(levelText)}</p>` : ""}
+${levelText ? `<p id="proven-level">${laneRoutes ? "There is also a proven-seller level on Base, which you have not reached yet. It does not stop the purchases above." : "The router buys on Base from sellers at the proven-seller level."} ${esc(levelText)}</p>` : ""}`}
 ${marketData}
 ${rep ? `<h2 id="reputation">Reputation</h2>
 <p>Measured by this server over a rolling ${fmtNum(rep.windowDays || WINDOW_DAYS)} days, from its own reads of your origin and from purchases its router made for buyers. A word per metric; the measurements behind each word are in the <a href="/tools/seller-reputation">seller-reputation</a> detail, free for the origin's owner (<a href="/sell#own-reputation">how</a>).</p>

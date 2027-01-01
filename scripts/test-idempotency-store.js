@@ -435,6 +435,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   for (let i = 0; i < 6; i++) await C.set(`many-${i}`, null, 4, { ttlMs: 1 });
   const kept = Object.keys((await small.read({ quiet: true })).body.keys);
   ok(kept.length === 3 && kept.includes("many-5") && C.pendingRemovals().droppedForRoom === 3, `the list keeps at most its bound, the soonest to end going first (${kept}; dropped for room ${C.pendingRemovals().droppedForRoom}, kept as written ${C.pendingRemovals().persisted}, not written ${C.pendingRemovals().persistFailed})`);
+  // Another writer came first, so the store runs the same edit again: an entry dropped for room counts once.
+  const contested = await emptyDoc("idem-pending-test-contested");
+  const twice = { read: (o) => contested.read(o), update: (fn, o) => contested.update((b) => { fn(b); return fn(b); }, o) };
+  const C2 = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 10_000, pendingDoc: twice, pendingPollMs: 0, pendingMax: 3, ttlMs: 60_000 });
+  for (let i = 0; i < 6; i++) await C2.set(`again-${i}`, null, 4, { ttlMs: 1 });
+  ok(C2.pendingRemovals().droppedForRoom === 3, `an edit that is run again counts each dropped entry once (${C2.pendingRemovals().droppedForRoom})`);
   const aged = await emptyDoc("idem-pending-test-aged");
   const D = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 10_000, pendingDoc: aged, pendingPollMs: 0, ttlMs: 30 });
   await D.set("warm", { v: 1 }, 10);

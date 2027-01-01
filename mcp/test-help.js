@@ -4,6 +4,8 @@
 // must see no request. Offline.
 //
 //   node mcp/test-help.js   (also run by mcp/test.js)
+import { randomBytes } from "node:crypto";
+import { shownArgument } from "./settings.js";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
@@ -56,7 +58,7 @@ for (const flag of ["--help", "-h"]) {
   const d = mkdtempSync(join(tmpdir(), "agent402-cli-args-"));
   const env = { HOME: d, AGENT402_CONFIG_DIR: join(d, "agent402"), AGENT402_KEY_STORE: "file" };
   for (const [args, named] of [
-    [["receipts", "--bogus"], "unknown option --bogus"], [["receipts", "foo"], "unknown option foo"],
+    [["receipts", "--bogus"], "unknown option --bogus"], [["receipts", "foo"], "unexpected argument (not shown)"],
     [["receipts", "--limit", "abc"], "--limit needs a whole number"], [["receipts", "--limit"], "--limit needs a whole number"], [["receipts", "--limit=0"], "--limit needs a whole number"],
     [["setup", "--bogus"], "unknown option --bogus"], [["wallet", "new", "--bogus"], "unknown option --bogus"], [["wallet", "export", "--bogus"], "unknown option --bogus"],
     [["init", "--bogus"], "unknown option --bogus"], [["upgrade", "--bogus"], "unknown option --bogus"], [["login", "--bogus"], "unknown option --bogus"],
@@ -64,6 +66,18 @@ for (const flag of ["--help", "-h"]) {
     const r = await run(args, { env, input: `0x${"11".repeat(32)}\n` });
     ok(r.code === 1 && `${r.out}${r.err}`.includes(named) && /Usage:/.test(`${r.out}${r.err}`), `${args.join(" ")}: named with the usage, exit 1 (got ${r.code}: ${`${r.out}${r.err}`.slice(0, 200)})`);
   }
+  // An argument typed by mistake can be a key: no part of one is printed.
+  const key = `0x${randomBytes(32).toString("hex")}`, credits = `a402_${randomBytes(16).toString("hex")}`;
+  for (const cmd of [["setup"], ["wallet", "new"], ["wallet", "export"], ["wallet"], ["receipts"], ["init"], ["upgrade"], ["login"], []]) {
+    for (const arg of [key, key.slice(2), credits, `--key=${key}`, `--${key}`, `-${credits}`]) {
+      const r = await run([...cmd, arg], { env, input: "" });
+      const out = `${r.out}${r.err}`;
+      ok(r.code === 1 && !out.includes(key.slice(2, 12)) && !out.includes(credits.slice(0, 13)) && /unexpected argument \(not shown\)|unknown option (--key|\(not shown\))/.test(out), `${cmd.join(" ") || "(no command)"} with a key typed as an argument: nothing of it is printed (exit ${r.code}: ${out.slice(0, 120)})`);
+    }
+  }
+  const clients = await run(["init", `--clients=${key}`], { env });
+  ok(clients.code === 1 && !clients.out.includes(key.slice(2, 12)) && /--clients takes any of/.test(clients.out), "init --clients with a key prints the choices and not the key");
+  ok(shownArgument("--bogus") === "unknown option --bogus" && shownArgument("--bogus=1") === "unknown option --bogus" && shownArgument(`--${"b".repeat(39)}`) === "unknown option (not shown)" && shownArgument("stup") === "unexpected argument (not shown)", "a mistyped option is named without its value, and nothing longer than 40 characters is");
   ok(!existsSync(join(d, "agent402")), "none of them stored or made anything");
   for (const args of [["receipts"], ["receipts", "--limit", "5"], ["receipts", "--limit=5"]]) ok((await run(args, { env })).code === 0, `control: ${args.join(" ")} runs`);
   rmSync(d, { recursive: true, force: true });

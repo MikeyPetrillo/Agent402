@@ -12,6 +12,9 @@
 import { randomBytes } from "node:crypto";
 import { shared as defaultShared, sharedLimitsEnabled, noteSharedLimitsDegraded, sharedWrite } from "./shared-limits.js";
 
+/** What a caller past its own hourly limit reads. */
+export const registrationLimitError = (perHour) => `rate limit: ${perHour} submissions per hour per IP. Nothing was read or listed this time. Try again in an hour at most.`;
+
 export function createRegistrationLimiter({ name, perIpMax = 5, globalMax = 300, windowMs = 3600_000, store = defaultShared, enabled = sharedLimitsEnabled, maxKeys = 5000 } = {}) {
   if (!name) throw new Error("createRegistrationLimiter needs a name");
   const byIp = new Map(); // ip -> [{ at, id }]

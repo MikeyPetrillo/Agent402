@@ -9,6 +9,21 @@ import { indexSource } from "./lib/server-source.js";
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
 
+// --- what a move did to the old listing, in the answer ---
+{
+  const { successionNote } = await import("../src/x402-index.js");
+  const old = "https://old.example";
+  const shared = successionNote({ ok: true, via: "shared payout wallet", predecessorRetired: false }, old);
+  ok(/^https:\/\/old\.example stays listed: a shared wallet carries over only the date/.test(shared) && shared.includes("/.well-known/agent402-succession"), "a move proven by the wallet alone says the old listing stays, and how to replace it");
+  ok(/^This listing replaced https:\/\/old\.example, whose status page will say so within a few minutes\./.test(successionNote({ ok: true, via: "cross-served markers", predecessorRetired: true }, old)), "the two files say it was replaced");
+  ok(successionNote({ ok: false, reason: "no marker" }, old) === "Nothing moved from https://old.example: no marker.", "a move not proven says nothing moved, and why");
+  ok(/return r \? \{ \.\.\.r, note: successionNote\(r, replaces\) \} : r;/.test(indexSource()), "every registration with replaces answers the note");
+  const { registrationLimitError } = await import("../src/registration-limits.js");
+  const { REGISTER_PER_HOUR } = await import("../src/seller-validate-path.js");
+  const { serverSource } = await import("./lib/server-source.js");
+  ok(/5 submissions per hour per IP\. Nothing was read or listed this time\. Try again in an hour at most\./.test(registrationLimitError(REGISTER_PER_HOUR)) && (serverSource().match(/registrationLimitError\(REGISTER_PER_HOUR\)/g) || []).length === 4 && (serverSource().match(/perIpMax: REGISTER_PER_HOUR/g) || []).length === 2, "the hourly limit is one number, said in each 429 and enforced by both limiters");
+}
+
 // --- validation ---
 ok(validateOriginInput("https://example.com").origin === "https://example.com", "plain https origin accepted");
 ok(validateOriginInput("https://Example.COM/").origin === "https://example.com", "trailing slash + case normalized");

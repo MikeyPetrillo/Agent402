@@ -3565,6 +3565,14 @@ function registrationHeld(origin, secs, heldBy = "registration-hour") {
   return { listed: false, origin, held: true, retryAfterSeconds: secs, error: `${why}; nothing was listed or changed, register again in ${secs} s` };
 }
 
+/** What a registration with `replaces` did to the old listing, in one or two sentences. */
+export function successionNote(r, replaces) {
+  if (!r?.ok) return `Nothing moved from ${replaces}: ${r?.reason || "the move was not proven"}.`;
+  if (r.predecessorRetired) return `This listing replaced ${replaces}, whose status page will say so within a few minutes. Keep both files up.`;
+  if (r.via === "cross-served markers") return `${replaces} stays listed: the move was proven and the replacement could not be recorded.`;
+  return `${replaces} stays listed: a shared wallet carries over only the date you were first listed. To replace the old listing, serve the file ${SUCCESSION_PATH} on each host and register again with "replaces".`;
+}
+
 async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 0, waitlistAdmit = false, registrant = null } = {}) {
   // Evaluated lazily: the claimant has to be in the cache before its payTo can
   // be compared, so this is re-read at each record site rather than up front.
@@ -3587,7 +3595,7 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
     // weapon whatever proof rides with it. The shared-wallet path keeps doing
     // what it always did (carry the first-seen date) and retires nothing.
     if (r?.ok && r.via === "cross-served markers") r.predecessorRetired = recordSuccession(replaces, origin);
-    return r;
+    return r ? { ...r, note: successionNote(r, replaces) } : r;
   };
   let succession = null;
   const existing = cache.get(origin);
@@ -18234,7 +18242,7 @@ function* routeQuerySteps(args) {
   rowIds.active.set(token, { n: ++rowIds.queriesStarted, at: Date.now() });
   try { return yield* routeQueryStepsRun(args); } finally { rowIds.active.delete(token); }
 }
-function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork = false, baseUrl, catalog, prices, network, toolCount, walletName, scoredMemo = null, drainBacklog = true, indexedOnly = false, onSkipped = null }) {
+function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork = false, baseUrl, catalog, prices, network, toolCount, walletName, scoredMemo = null, searchLead = null, drainBacklog = true, indexedOnly = false, onSkipped = null }) {
   if (routeQueryFaultForTest) { const e = routeQueryFaultForTest; routeQueryFaultForTest = null; throw e; }
   const q = String(query || "").slice(0, 500);
   // Unicode-aware (src/query-terms.js): a CJK query used to tokenize to
@@ -18619,11 +18627,12 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
   // above an outside row that outranks it. The outside rows above it keep their
   // order at the top, the named row follows them, then this host's rows it
   // passed; the rest keep their order. So an outside row only ever keeps or
-  // gains a place (the router stays neutral across sellers), and with no
+  // gains a place, and with no
   // outside row above it the named row leads. Looked for among the first
   // ROUTE_ASK_NAMES_ROWS rows (the phrase's own credit puts it there); read
   // after the sort on every pass, never memoized.
   const askNames = gap ? null : boundedPhraseNames(q);
+  let ownRowsMoved = false; // said in the answer's neutrality.ownRows
   if (askNames !== null) {
     const end = Math.min(ranked.length, ROUTE_ASK_NAMES_ROWS);
     for (let i = 1; i < end; i++) {
@@ -18631,8 +18640,46 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
       if (row[1].seller !== LOCAL_SELLER || toolStatics(row[1]).slug !== askNames) continue;
       const above = ranked.slice(0, i);
       const outside = above.filter((r) => r[1].seller !== LOCAL_SELLER);
-      if (outside.length < above.length) ranked = [...outside, row, ...above.filter((r) => r[1].seller === LOCAL_SELLER), ...ranked.slice(i + 1)];
+      if (outside.length < above.length) {
+        ranked = [...outside, row, ...above.filter((r) => r[1].seller === LOCAL_SELLER), ...ranked.slice(i + 1)];
+        ownRowsMoved = true;
+      }
       break;
+    }
+  }
+  // The tool /api/find answers this task with (`searchLead`,
+  // src/search-counts.js searchLeadOf) leads this host's rows when the first of
+  // them is not one /api/find ranks near the task: the two searches read a
+  // task's words differently ("convert dollars to euros" put an audio converter
+  // first here). The same rule as the phrase above: every outside row that
+  // outranks it stays above it, and this host's rows it passes go below it, so
+  // no outside row ends below a row of ours that scored lower than it. Read
+  // after the sort on every pass, never memoized.
+  if (!gap && askNames === null && searchLead && Array.isArray(searchLead.near)) {
+    let first = -1, at = -1;
+    for (let i = 0; i < ranked.length; i++) {
+      if ((i & ROUTE_PASS_YIELD_MASK) === ROUTE_PASS_YIELD_MASK) yield;
+      const t = ranked[i][1];
+      if (t.seller !== LOCAL_SELLER) continue;
+      if (first < 0) { if (searchLead.near.includes(t.slug)) break; first = i; }
+      if (t.slug === searchLead.slug) { at = i; break; }
+    }
+    if (at > first && first >= 0) {
+      const theirs = [], ours = [];
+      for (let i = first; i < at; i++) {
+        (ranked[i][1].seller === LOCAL_SELLER ? ours : theirs).push(ranked[i]);
+        if ((i & ROUTE_PASS_YIELD_MASK) === ROUTE_PASS_YIELD_MASK) yield;
+      }
+      ranked = ranked.slice(0, first).concat(theirs, [ranked[at]], ours, ranked.slice(at + 1));
+      ownRowsMoved = true;
+    } else if (!ranked.length) {
+      // Found by meaning alone, it scored nothing: it is the answer only when
+      // no row matched at all, ours or an outside seller's.
+      const t = localPool.find((x) => x.slug === searchLead.slug && netOk(x));
+      const st = t ? toolStatics(t) : null;
+      if (st && !st.broken && !st.offSeller && !staticsInjected(st, t) && !staticsExcluded(st, t)) {
+        ranked = [[0, t, { slug: 0, name: 0, text: 0 }, st.priceRank, true, selfQuality, selfCurated]];
+      }
     }
   }
 
@@ -18685,8 +18732,8 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
   // Counted in steps: over about 31,000 scored rows this one pass held a
   // step of 2.5 ms on a laptop and 12 ms on a loaded host.
   const sellersScored = new Set();
-  for (let i = 0; i < scored.length; i++) {
-    sellersScored.add(scored[i][1].seller);
+  for (let i = 0; i < ranked.length; i++) {
+    sellersScored.add(ranked[i][1].seller);
     if ((i & ROUTE_PASS_YIELD_MASK) === ROUTE_PASS_YIELD_MASK) yield;
   }
   // The diversity cap SUPPRESSES higher-scoring rows on purpose (a single
@@ -18821,7 +18868,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     query: q, include: inc, count: results.length, sellers: sellersSeen.size, results,
     // `count` and `sellers` keep their exact meaning and their exact values -
     // renaming a live field is a second, worse break. These ride alongside.
-    ...partialFields(scored.length, results.length),
+    ...partialFields(ranked.length, results.length),
     // Only on a query that asks for a capability in src/capability-gaps.js.
     ...(gap && scored.length ? { capabilityGap: gap.id, capabilityGapCovered: !gapMiss } : {}),
     ...(gapMiss ? { weakMatches: true, hint: `no row here is named for ${gap.label}, so none of these results does it` } : {}),
@@ -18839,7 +18886,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     // asked for more than the ceiling must be able to tell the two apart:
     // topMax is the ceiling, truncated says the ranking was cut by it.
     topMax: ROUTE_TOP_MAX,
-    truncated: picked.length >= k && scored.length > picked.length,
+    truncated: picked.length >= k && ranked.length > picked.length,
     // We run this index and we also sell on it. Rather than assert neutrality,
     // publish the parts that are literally true and the parts where the host
     // has an edge, so anyone can check both against the source.
@@ -18854,20 +18901,25 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     // the rest was oversold too.
     neutrality: {
       paidPlacement: false,
-      sellerKeyedScoring: false,
+      // True since 2026-11-27: the everyday phrases of src/phrase-aliases.js
+      // credit this host's rows only (scoreRow above).
+      sellerKeyedScoring: true,
       ranking: "deterministic lexical match on slug, name and description (an outside row is matched on the seller's own words, the ones in sellerProvided, so why.matchedOn.slug scores the seller's own slug, not the visible one made from the path); ties broken by health, then 30-day unique payers from the public discovery feed (self-funded counts excluded; a seller with none measured counts as zero, except beside our own row, where the comparison is skipped), then cheapest known price, then the feed's curated flag, then shorter slug",
+      // Only on an answer where it happened.
+      ...(ownRowsMoved ? { ownRows: "our own rows are not in score order here: the tool /api/find answers this task with comes before our other rows, and no outside row lost a place to it" } : {}),
       // Was three entries. Two were removed rather than disclosed: the
       // per-seller diversity cap now applies to our catalog on the same terms
       // as everyone else's (measured cost of giving it up: it bound on 1 of 30
       // representative queries), and the listing-injection filter now runs
       // against our rows too. Fixing an asymmetry beats publishing it.
       //
-      // The one that remains is real and we cannot honestly remove it: the
+      // The first that remains is real and we cannot honestly remove it: the
       // crawler never probes itself, so there is no measured health for our own
       // rows the way there is for a crawled seller. Every result carries
       // why.healthSource so an asserted 1 is never mistaken for a measured one.
       hostAdvantages: [
         "our own health is self-asserted as 1 because the crawler never probes itself; external health is measured from crawl outcomes. Every result reports why.healthSource so the two are distinguishable",
+        "our own rows also score on everyday phrases we write for our tools; an outside row is scored only on what its seller published",
       ],
       excludeHost: 'include=external removes our catalog from the ranking entirely',
       source: REPO_URL,
@@ -18955,6 +19007,13 @@ export function* sellerEntriesForReputation() {
 }
 /** The raw entry stored under an exact seller key (no matching), or null. */
 export function sellerEntryByKey(key) { return (typeof key === "string" && cache.get(key)) || null; }
+
+/** The stored key of an exact origin the index lists now (an unread row is no seller), or null: two Map
+ *  reads, for a lookup whose own key map is older than the last registration. */
+export function listedSellerKey(key) {
+  const v = typeof key === "string" ? cache.get(key) : null;
+  return v && !(v.error && isUnreadRow(key, v)) ? key : null;
+}
 
 export function _cacheForTests() {
   return cache;

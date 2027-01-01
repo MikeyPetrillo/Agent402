@@ -169,16 +169,18 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
    *  never for one asked for since. */
   const editList = async (add, remove) => {
     if (!pendingDoc) return true;
+    let dropped = 0; // of the write that took: the store runs this again when another writer came first
     const r = await pendingDoc.update((b) => {
+      dropped = 0;
       const keys = { ...entriesOf(b) }, now = Date.now();
       for (const [k, until] of remove) if (!(Number(keys[k]) > until)) delete keys[k];
       for (const [k, until] of add) keys[k] = until;
       for (const [k, until] of Object.entries(keys)) if (!(Number(until) > now)) delete keys[k];
       const order = Object.entries(keys).sort((x, y) => x[1] - y[1]);
-      while (order.length > pendingMax) { delete keys[order.shift()[0]]; counts.droppedForRoom++; }
+      while (order.length > pendingMax) { delete keys[order.shift()[0]]; dropped++; }
       return { keys };
     }, { fallback: { keys: {} } }).catch((e) => ({ ok: false, error: String(e?.message || e) }));
-    if (r?.ok) listed = new Map(Object.entries(entriesOf(r.body)).map(([k, v]) => [k, Number(v)]));
+    if (r?.ok) { listed = new Map(Object.entries(entriesOf(r.body)).map(([k, v]) => [k, Number(v)])); counts.droppedForRoom += dropped; }
     return r?.ok === true;
   };
   const notePending = (key) => { if (!pendingSince.has(key)) pendingSince.set(key, Date.now()); };

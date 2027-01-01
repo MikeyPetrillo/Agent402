@@ -161,11 +161,20 @@ export function shellWord(text, platform = process.platform) {
   if (platform === "win32") return /^[\w@%+=:,.~/\\-]+$/.test(s) ? s : `"${s.replace(/"/g, "")}"`;
   return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
 }
+/** An argument that is not known, as printed back. Only one in the shape of an
+ *  option is named, without its value: anything else can be a wallet key or a
+ *  credits key typed in the wrong place. */
+export function shownArgument(arg) {
+  const s = String(arg);
+  if (!s.startsWith("-")) return "unexpected argument (not shown)";
+  const name = s.split("=", 1)[0];
+  return `unknown option ${name.length <= 40 && /^--?[A-Za-z][A-Za-z-]*$/.test(name) ? name : "(not shown)"}`;
+}
 /** The first argument a command that takes `known` ones does not know, as
  *  printed back ("" when there is none). */
 export function unknownOptionText(argv, known = []) {
   const a = argv.find((x) => !known.includes(x));
-  return a === undefined ? "" : `unknown option ${String(a).replace(/[^\x20-\x7e]/g, "?").slice(0, 40)}`;
+  return a === undefined ? "" : shownArgument(a);
 }
 /** `npx -y agent402-mcp@<version> <rest>` as a person pastes it: with another
  *  server or another place for the keys configured, the line names it, or a
@@ -204,5 +213,5 @@ export function usageText(version, env = process.env) {
 
 /** What an unknown first argument (or `wallet` subcommand) prints on stderr. */
 export function unknownCommandText(what, version) {
-  return `unknown command ${String(what).replace(/[^\x20-\x7e]/g, "?").slice(0, 60)}\nRun npx -y agent402-mcp@${version} --help for the commands. With no command, the MCP server starts.`;
+  return `${shownArgument(what)}\nRun npx -y agent402-mcp@${version} --help for the commands. With no command, the MCP server starts.`;
 }

@@ -87,6 +87,21 @@ const FIRST = [
   ["validate a csv against an import schema", "csv-schema-map"],
   ["shorten a link", null],
 ];
+// What /api/route leads this host's rows with: the first five were another
+// tool's before the two searches shared their reading, the rest are controls.
+const ROUTED = [
+  ["convert 100 USD to EUR", "fx-rate"],
+  ["convert dollars to euros", "fx-rate"],
+  ["usd to gbp rate", "fx-rate"],
+  ["rupees to pesos", "fx-rate"],
+  ["pounds to kilograms", "unit-convert"],
+  ["convert mp3 to wav", "audio-convert"],
+  ["yaml config as json", "yaml-to-json"],
+  ["who registered this domain and when does it expire", "whois"],
+  // No row shares a word with these two: the tool /api/find leads with is the answer.
+  ["screnshot a webpage", "screenshot"],
+  ["vulnerabilities for log4j", "cve-lookup"],
+];
 // Tasks the catalog does not do: still a miss.
 const MISSES = ["order me a pizza", "book a flight to Tokyo tomorrow", "send a text message to my phone"];
 
@@ -127,6 +142,14 @@ try {
     const first = j.results?.[0]?.slug;
     if (slug === null) ok(first !== "summarize", `"${q}" is not the summarizer's (got ${first || "none"})`);
     else if (live.has(slug)) ok(first === slug, `"${q}" stays with ${slug} (got ${first || "none"})`);
+  }
+  // /api/route reads a task as /api/find does: this host's first row there is
+  // one /api/find ranks near the task, and never another job that shares a
+  // word with it ("convert" led every conversion with a media converter).
+  const routed = async (q) => ((await (await fetch(`${srv.url}/api/route?q=${encodeURIComponent(q)}&include=local`)).json()).results || []).map((r) => r.slug);
+  for (const [q, want] of ROUTED) {
+    const got = await routed(q);
+    ok(got[0] === want, `/api/route "${q}" leads with ${want} (got ${got.slice(0, 3).join(", ") || "none"})`);
   }
   for (const q of MISSES) ok(isMiss(await find(q)), `"${q}" is still a miss`);
 } finally {

@@ -16,7 +16,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { discoveryNote, WELL_KNOWN_PATH } from "../src/discovery-note.js";
 import { readFileSync } from "node:fs";
 import { decodeTagCharacters, stripFormattingCarriers } from "../src/hidden-chars.js";
-import { routeQuery, looksLikeListingInjection, normaliseOpenapiTools, normaliseLlmsTxtTools, normaliseManifestTools, mergeManifestIntoTools, dropUnvouchedNonProductRoutes, dropDeclaredFreeEndpoints, payabilityOf, synthManifestFromBazaar, _textDigestForTest, _pieceKeysForTest } from "../src/x402-index.js";
+import { routeQuery, looksLikeListingInjection, normaliseOpenapiTools, normaliseLlmsTxtTools, normaliseManifestTools, mergeManifestIntoTools, dropUnvouchedNonProductRoutes, dropDeclaredFreeEndpoints, payabilityOf, synthManifestFromBazaar, _textDigestForTest, _pieceKeysForTest, _cacheForTests } from "../src/x402-index.js";
 import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
@@ -413,7 +413,7 @@ ok(payabilityOf({ price: null }) !== "none",
   "absence of evidence is never reported as evidence of absence");
 
 // --- the neutrality disclosure has to stay TRUE, not just present ---
-// We run this index and we sell on it. Three rules favour our own catalog, and
+// We run this index and we sell on it. Two rules favor our own catalog, and
 // they are published rather than left in the source for a seller to find. The
 // risk this guards is drift: a future change adds or removes an advantage and
 // the disclosure quietly stops matching the code, which is worse than never
@@ -425,16 +425,27 @@ const rq = routeQuery({
 });
 const n = rq.neutrality;
 ok(n && n.paidPlacement === false, "the response states plainly that there is no paid placement");
-ok(n.sellerKeyedScoring === false, "and that no seller identity enters the score");
+ok(n.sellerKeyedScoring === true && n.hostAdvantages.some((x) => /our own rows also score on everyday phrases/.test(x)), "and that our own rows score on phrases an outside row does not");
 
-// The claim above must match the code. If any scoring term ever keys on the
-// seller, this assertion is the thing that fails.
+// The disclosure must match the code: one scoring term keys on the seller, the
+// phrase credit it names. A second one, or the removal of this one, fails here.
 const src = indexSource();
-const scoringBlock = src.slice(src.indexOf("const matched = { slug: 0"), src.indexOf("if (score > 0) scored.push"));
-ok(!/seller|LOCAL_SELLER|payTo|wallet/i.test(scoringBlock),
-  "the scoring function contains NO seller-keyed term - the disclosure is checkable, not decorative");
+const scoringBlock = src.slice(src.indexOf("const scoreRow = (t) => {"), src.indexOf("if (score > 0 && staticsExcluded(st, t))"));
+const keyed = scoringBlock.split("\n").filter((l) => !/^\s*\/\//.test(l) && /seller|payTo|wallet/i.test(l.replace(/st\.offSeller/g, "")));
+ok(scoringBlock.length > 500 && /score \+= slugScore/.test(scoringBlock) && keyed.length === 1 && /phraseHits !== null .*t\.seller === LOCAL_SELLER && phraseHits\.get/.test(keyed[0]),
+  `the scoring function keys on the seller in the phrase credit alone (${keyed.length} lines)`);
+{
+  // By behavior: one row, ours and an outside seller's.
+  const origin = "https://same.example", same = { slug: "extract", name: "Extract", description: "Read a page.", category: "web", tags: [] };
+  const held = _cacheForTests().get(origin);
+  _cacheForTests().set(origin, { manifest: { name: "s", homepage: origin }, tools: [{ seller: origin, method: "POST", route: "/api/extract", price: 0.001, networks: ["eip155:8453"], ...same }], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+  const scores = (query) => { const r = routeQuery({ query, top: 5, include: "all", baseUrl: "https://example.test", catalog: { "POST /api/extract": { ...same, route: "POST /api/extract", price: "$0.001" } }, prices: {}, network: "base", toolCount: 1, walletName: "test" }).results; return [r.find((x) => x.seller !== origin)?.score, r.find((x) => x.seller === origin)?.score]; };
+  const [a, b] = scores("extract page"), [c, d] = scores("load a page");
+  ok(a > 0 && a === b && c > d && d > 0, `the same row scores the same on its own words and more as ours on a phrase of ours (${[a, b, c, d].join(", ")})`);
+  if (held) _cacheForTests().set(origin, held); else _cacheForTests().delete(origin);
+}
 
-ok(Array.isArray(n.hostAdvantages) && n.hostAdvantages.length === 1,
+ok(Array.isArray(n.hostAdvantages) && n.hostAdvantages.length === 2,
   `only the advantages we could not remove are disclosed (got ${n.hostAdvantages?.length})`);
 ok(n.hostAdvantages.some((x) => /self-asserted/i.test(x)), "the self-asserted health is disclosed");
 ok(/include=external/.test(n.excludeHost || ""), "and the switch that removes us is named");

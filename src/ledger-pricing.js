@@ -7,6 +7,7 @@ import { maxOf, minOf } from "./spread-safe.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum } from "./ledger-chrome.js";
 import { toolList } from "./pages.js";
+import { cardReportsOnSale } from "./human-checkout.js";
 import { isComputePayable, powCostPhrase } from "./pow.js";
 import { isIdentityBoundRoute } from "./payments.js";
 import { RAILS_OR, RAILS_SHORT, RAILS_COUNT } from "./rails.js";
@@ -68,6 +69,8 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   const wires = mpp ? "x402 or MPP" : "x402";
   const payHtml = esc(leadForSurface({ cards: credits, mpp }).pay).replace("by card", `<a id="pricing-card-path" href="${creditsUrlFrom("", OWN_SURFACE_SOURCES.pricing)}" style="color:var(--ink);">by card</a>`);
 
+  // /reports and /monitors say "Not on sale by card on this server" on this same switch.
+  const reports = cardReportsOnSale();
   const adMention = sellerAdMention({ style: "font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;", linkStyle: "color:var(--ink);" });
 
   const canonical = baseUrl + "/pricing";
@@ -86,7 +89,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   const quoted = { search: listPrice("search"), answer: listPrice("answer"), extract: listPrice("extract"), render: listPrice("render"), screenshot: listPrice("screenshot"), ttsLite: listPrice("tts-lite") };
   const description = credits && quoted.search && quoted.extract && quoted.render
     ? `Agent402 pricing: web search ${quoted.search} a call, page read ${quoted.extract}, browser render ${quoted.render}. ${creditsCryptoOn() ? "Prepaid credits by card or crypto, or a wallet over x402." : "Pay by card with prepaid credits, or from a wallet over x402."}`
-    : `Pay per call ${credits ? `with prepaid credits (bought by ${creditsPayShort()}), ` : ""}from a wallet in ${RAILS_SHORT}, or free with proof-of-work. From ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, the rest of the 500+ from ${floor}.`;
+    : `Pay per call ${credits ? `with prepaid credits (bought by ${creditsPayShort()}), ` : ""}from a wallet in ${RAILS_SHORT}, or free with proof-of-work. From ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum${reports ? "; card welcome for reports; monitors are the one subscription" : ""}. ${fmtNum(freeCount)} tools free, the rest of the 500+ from ${floor}.`;
 
   // -- feature-list helpers --------------------------------------------------
   // On the dark paid card the tick is --accent-lit: panels never take the page accent.
@@ -203,7 +206,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3h);">$ <code>GET /pricing</code></div>
     <h1 class="ml-h1-display">Pricing</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">${esc(plainPayLine({ cards: credits }))}</p>
-    <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:var(--sp-3h) 0 0;">${payHtml} A wallet pays small amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>, and for a free tool the caller's computer solves a small puzzle (proof-of-work) instead. No minimum; ${credits ? "" : "card welcome at "}<a href="/reports" style="color:var(--ink);">${credits ? "finished reports by card" : "/reports"}</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}.</p>${awsPresence() ? `
+    <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:var(--sp-3h) 0 0;">${payHtml} A wallet pays small amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>, and for a free tool the caller's computer solves a small puzzle (proof-of-work) instead. No minimum${reports ? `; ${credits ? "" : "card welcome at "}<a href="/reports" style="color:var(--ink);">${credits ? "finished reports by card" : "/reports"}</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}` : ""}.</p>${awsPresence() ? `
     <p id="pricing-aws" style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:var(--sp-3h) 0 0;">Agent402 tools are also sold in AWS Marketplace at the same per-call prices, paid on your AWS bill through Amazon Bedrock AgentCore Payments: <a href="${esc(awsPresence().guidePath)}" style="color:var(--ink);">setup guide</a>.</p>` : ""}
   </section>
   ${FOLD_MARKER}

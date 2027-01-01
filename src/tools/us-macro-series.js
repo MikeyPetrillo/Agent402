@@ -274,6 +274,13 @@ export function _resetUsMacroForTest() { cache.clear(); inflight.clear(); blsDay
 // not use or a 4xx it gave our request is not.
 const busy = (what, cause = null) => markIfSourceOutage(Object.assign(bad(`${what} did not answer or refused the read (the publisher's own limit or outage); retry shortly.${notChargedHere()}`, 503), { retryAfter: 60, attribution: "upstream" }), cause);
 
+// The BLS API's own daily limit (its message names a daily threshold), spent
+// by every caller of this server's key or address: a wait of a minute is
+// wrong for it, and BLS states no reset time, so a day is named.
+const DAY_S = 86_400;
+const blsDailyLimit = (j) => (Array.isArray(j?.message) ? j.message : [j?.message]).some((m) => /\bdaily threshold\b/i.test(String(m ?? "").slice(0, 500)));
+const blsDayUsedUp = () => Object.assign(bad(`The U.S. Bureau of Labor Statistics daily query allowance of this server is used up; its API refused the read. Retry tomorrow, or ask for a window this server has read today.${notChargedHere()}`, 503), { retryAfter: DAY_S, attribution: "upstream" });
+
 // ---- BLS ---------------------------------------------------------------------
 /** One decade of a BLS series (startYear a multiple of 10), oldest first. */
 async function blsDecade(id, startYear) {
@@ -282,7 +289,7 @@ async function blsDecade(id, startYear) {
   const hit = cached(k);
   if (hit) return hit;
   return once(k, async () => {
-    if (!takeBlsQuery()) throw Object.assign(bad(`The U.S. Bureau of Labor Statistics daily query allowance of this server is used up; this decade of the series is not held yet. Retry tomorrow, or ask for a window this server has read today.${notChargedHere()}`, 503), { retryAfter: 3600, capRefusal: CAP_NAMES.blsDay });
+    if (!takeBlsQuery()) throw Object.assign(bad(`The U.S. Bureau of Labor Statistics daily query allowance of this server is used up; this decade of the series is not held yet. Retry after 00:00 UTC, or ask for a window this server has read today.${notChargedHere()}`, 503), { retryAfter: Math.max(1, Math.ceil(DAY_S - (Date.now() / 1000) % DAY_S)), capRefusal: CAP_NAMES.blsDay });
     const key = blsKey();
     const body = { seriesid: [id], startyear: String(startYear), endyear: String(endYear), ...(key ? { registrationkey: key } : {}) };
     const url = key ? "https://api.bls.gov/publicAPI/v2/timeseries/data/" : "https://api.bls.gov/publicAPI/v1/timeseries/data/";
@@ -294,6 +301,7 @@ async function blsDecade(id, startYear) {
       if (e?.statusCode && e.statusCode < 500 && e.statusCode !== 429) throw e;
       throw busy("The U.S. Bureau of Labor Statistics API", e);
     }
+    if (j?.status !== "REQUEST_SUCCEEDED" && blsDailyLimit(j)) throw blsDayUsedUp();
     if (j?.status !== "REQUEST_SUCCEEDED") throw busy("The U.S. Bureau of Labor Statistics API");
     const rows = [];
     for (const d of j?.Results?.series?.[0]?.data || []) {
@@ -928,9 +936,10 @@ const yearOf = (iso) => Number(iso.slice(0, 4));
 /**
  * Observations of a supported FRED series ID from its publisher, in
  * us-macro-series' answer shape. `frequency` and `units` follow FRED's codes
- * (frequency: d, w, m, q, sa, a).
+ * (frequency: d, w, m, q, sa, a). Rows are oldest first and `limit` keeps the
+ * first of them; order "desc" turns both around, newest first.
  */
-export async function usMacroSeries({ seriesId, startDate, endDate, limit = 1000, units = "lin", frequency }) {
+export async function usMacroSeries({ seriesId, startDate, endDate, limit = 1000, units = "lin", frequency, order = "asc" }) {
   const s = SERIES[seriesId];
   if (!s) return null;
   if (frequency && !SUPPORTED_FREQ.includes(frequency === "wef" ? "w" : frequency)) {
@@ -1024,6 +1033,7 @@ export async function usMacroSeries({ seriesId, startDate, endDate, limit = 1000
   if (from) rows = rows.filter((r) => r.date >= from);
   if (endDate) rows = rows.filter((r) => r.date <= endDate);
   const matched = rows.length;
+  if (order === "desc") rows.reverse();
   const observations = rows.slice(0, limit);
   return {
     seriesId,
@@ -1039,7 +1049,7 @@ export async function usMacroSeries({ seriesId, startDate, endDate, limit = 1000
     ...(derived ? { derived: true } : {}),
     ...(s.note ? { note: s.note } : {}),
     ...(windowNote ? { window: windowNote } : {}),
-    ...(matched > observations.length ? { returned: observations.length, matched, complete: false, truncated: true } : {}),
+    ...(matched > observations.length ? { returned: observations.length, matched, complete: false, truncated: true, order } : {}),
   };
 }
 

@@ -283,8 +283,7 @@ ok(route("current gold price")[0]?.slug !== "crypto-price" && route("jpy volatil
   const outside = routeQuery({ query: "load a page", top: 25, include: "external", ...ctx }).results;
   ok(outside.length === 2 && (outside[0]?.sellerProvided?.slug ?? outside[0]?.slug) !== "extract", `route "load a page" over outside rows lifts no row by the extractor's slug (${outside.map((x) => x.sellerProvided?.slug ?? x.slug).join(", ")})`);
   cache.clear();
-  // Neutral across sellers (/.well-known/x402 publishes the route as neutralRouter):
-  // on include=all the extractor goes first among this host's rows only, and
+  // On include=all the extractor goes first among this host's rows only, and
   // never above an outside row that outranks it.
   const label = (rows) => rows.map((x) => `${x.seller === origin ? "outside" : "local"}:${x.sellerProvided?.slug ?? x.slug}:${x.score}`).join(", ");
   const outsideRow = (slug, name, description, tags = []) => ({ seller: origin, method: "POST", route: `/api/${slug}`, slug, name, description, category: "web", tags, price: 0.0001, networks: ["eip155:8453"] });
@@ -323,6 +322,84 @@ ok(route("current gold price")[0]?.slug !== "crypto-price" && route("jpy volatil
     const all = routeAll("load a page");
     ok(all.findIndex((x) => x.slug === "page-speed") > 0 && all.find((x) => x.slug === "page-speed").score > all[0].score, `CONTROL route "load a page" include=all: the extractor passes a higher-scoring local row (${label(all.slice(0, 3))})`);
   }
+  cache.clear();
+}
+
+// /api/find's answer leads this host's rows (searchLead) when the row holding
+// the lead is not one /api/find ranks near the task, below every outside row
+// that outranks it.
+{
+  const { searchLeadOf } = await import("../src/search-counts.js");
+  const origin = "https://fx.example", out = (slug, name, description) => ({ seller: origin, method: "POST", route: `/api/${slug}`, slug, name, description, category: "data", tags: [], price: 0.0001, networks: ["eip155:8453"] });
+  const row = (slug, name, description, tags) => ({ route: `GET /api/${slug}`, slug, name, category: "data", price: "$0.001", description, tags, discovery: { input: {} }, handler: async () => ({}) });
+  const defs = [row("audio-convert", "Convert audio", "Convert an audio file to another format.", ["convert"]), row("srt-convert", "Convert subtitles", "Convert subtitles.", ["convert"]), row("fx-rate", "Currency exchange rate", "Live currency conversion, convert USD and EUR.", ["forex"]), row("weather-now", "Weather", "Weather now.", ["weather"])];
+  const cat = Object.fromEntries(defs.map((t) => [t.route, t]));
+  cache.clear();
+  cache.set(origin, { manifest: { name: "s", homepage: origin }, tools: [out("usd-convert", "Convert USD to EUR", "Convert usd to eur."), out("eur", "EUR", "Dollars.")], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+  const run = (searchLead, include = "all", query = "convert usd to eur") => routeQuery({ query, top: 25, include, ...CTX, catalog: cat, toolCount: defs.length, searchLead });
+  const names = (r) => r.results.map((x) => `${x.seller === origin ? "out" : "own"}:${x.sellerProvided?.slug ?? x.slug}`);
+  const outside = (r) => r.results.map((x, i) => (x.seller === origin ? `${i}:${x.sellerProvided?.slug ?? x.slug}:${x.score}` : null)).filter(Boolean).join();
+  const own = (r) => names(r).filter((n) => n.startsWith("own:"));
+  const plain = run(null), led = run({ slug: "fx-rate", near: ["fx-rate"] });
+  ok(own(plain)[0] === "own:audio-convert" && own(led)[0] === "own:fx-rate", `route: the tool /api/find answers with leads this host's rows (${names(plain)} -> ${names(led)})`);
+  // No outside row ends below a row of ours that scored lower than it, and none
+  // ends lower than it was.
+  const unfair = (r) => r.results.some((x, i) => x.seller === origin && r.results.slice(0, i).some((o) => o.seller !== origin && o.score < x.score));
+  const places = (r) => r.results.map((x, i) => (x.seller === origin ? i : -1)).filter((i) => i >= 0);
+  const noneLower = (a, b) => places(a).length === places(b).length && places(b).every((p, i) => p <= places(a)[i]);
+  ok(places(plain).length === 2 && !unfair(led) && noneLower(plain, led), `no outside row loses a place (${outside(plain)} -> ${outside(led)})`);
+  ok(/^our own rows are not in score order here: .* no outside row lost a place to it$/.test(led.neutrality.ownRows || "") && !("ownRows" in plain.neutrality), "an answer whose own rows were moved says so, and no other does");
+  ok([...names(plain)].sort().join() === [...names(led)].sort().join(), "no row is added or dropped");
+  ok(names(run({ slug: "fx-rate", near: ["fx-rate", "audio-convert"] })).join() === names(plain).join(), "a lead /api/find also ranks near the task keeps its place");
+  ok(names(run({ slug: "fx-rate", near: ["fx-rate"] }, "external")).join() === names(run(null, "external")).join(), "include=external is untouched");
+  const meant = run({ slug: "weather-now", near: ["weather-now"] });
+  ok(names(meant).join() === names(plain).join() && !("ownRows" in meant.neutrality), `a tool found by meaning alone scored nothing, so beside outside rows nothing moves (${names(meant)})`);
+  const meantLocal = run({ slug: "weather-now", near: ["weather-now"] }, "local"), plainLocal = run(null, "local");
+  ok(plainLocal.matched > 0 && names(meantLocal).join() === names(plainLocal).join(), `nor beside rows of ours alone (${names(meantLocal)})`);
+  for (const inc of ["all", "local"]) {
+    const none = run(null, inc, "zqxv"), only = run({ slug: "weather-now", near: ["weather-now"] }, inc, "zqxv");
+    ok(none.count === 0 && names(only).join() === "own:weather-now" && only.results[0].score === 0 && only.matched === 1 && only.count === 1 && !("ownRows" in only.neutrality), `include=${inc}: when no row matched at all it is the answer, at score 0 (${names(only)})`);
+  }
+  ok(run({ slug: "weather-now", near: ["weather-now"] }, "external", "zqxv").count === 0, "include=external stays empty: the tool is ours");
+  {
+    const d = run({ slug: "weather-now", near: ["weather-now"] }, "all", "dollars");
+    ok(names(d).join() === "out:eur", `one outside row that matched is enough to keep it out (${names(d)})`);
+  }
+  ok(names(run({ slug: "no-such-tool", near: ["no-such-tool"] })).join() === names(plain).join(), "a slug this host does not list changes nothing");
+  {
+    // The case the rule is for: a row of ours leads on score, outside rows come
+    // next, and the tool that does the task scored lowest.
+    const d2 = [row("convert-usd-to-eur-audio", "Convert USD to EUR audio", "Convert usd to eur audio", ["convert"]), row("fx-rate", "Currency exchange rate", "Live currency rates for USD and EUR.", ["forex"])];
+    cache.set(origin, { manifest: { name: "s", homepage: origin }, tools: [out("usd-eur", "USD EUR", "Usd eur"), out("eur", "EUR", "Dollars")], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+    const r = routeQuery({ query: "convert usd to eur", top: 25, include: "all", ...CTX, catalog: Object.fromEntries(d2.map((t) => [t.route, t])), toolCount: 2, searchLead: { slug: "fx-rate", near: ["fx-rate"] } });
+    ok(names(r).join() === "out:usd-eur,out:eur,own:fx-rate,own:convert-usd-to-eur-audio" && !unfair(r), `our lead tool goes first of ours and below every outside row that outranked it (${r.results.map((x) => x.score).join()})`);
+  }
+  {
+    // The rule over many mixes of rows, leads and both ways a row of ours is
+    // moved (a search lead, a bounded phrase). Sellers hold one row each, so the
+    // per-seller cap moves nothing.
+    let seed = 7; const rnd = (n) => (seed = (seed * 48271) % 2147483647) % n;
+    const W = ["convert", "usd", "eur", "load", "page", "web", "fetch", "rate"], text = () => Array.from({ length: 1 + rnd(4) }, () => W[rnd(W.length)]).join(" ");
+    let bad = 0, moved = 0, mixed = 0, lost = 0;
+    for (let n = 0; n < 400; n++) {
+      const mine = [...new Set([...Array.from({ length: 1 + rnd(5) }, () => text().replace(/ /g, "-")), "extract", "fx-rate"])].map((s) => row(s, text(), text(), [W[rnd(W.length)]]));
+      cache.clear();
+      const os = Array.from({ length: 1 + rnd(8) }, (_, i) => `https://s${i}.example`);
+      for (const o of os) { const s = text(); cache.set(o, { manifest: { name: "s", homepage: o }, tools: [{ ...out(s.replace(/ /g, "-"), text(), text()), seller: o }], fetchedAt: Date.now(), error: null, history: [1, 1, 1] }); }
+      const lead = mine[rnd(mine.length)].slug, theirs = (x) => os.includes(x.seller);
+      const ask = (searchLead) => routeQuery({ query: ["convert usd to eur", "load a page", "web page rate"][n % 3], top: 50, include: "all", ...CTX, catalog: Object.fromEntries(mine.map((t) => [t.route, t])), toolCount: mine.length, searchLead });
+      const before = ask(null), r = ask({ slug: lead, near: [lead] });
+      if (r.neutrality.ownRows) moved++;
+      if (r.results.some(theirs)) mixed++;
+      if (r.results.some((x, i) => theirs(x) && r.results.slice(0, i).some((o) => !theirs(o) && o.score < x.score))) bad++;
+      if (before.results.some((x, i) => theirs(x) && r.results.findIndex((y) => y.seller === x.seller && y.route === x.route) > i)) lost++;
+    }
+    ok(bad === 0 && lost === 0 && moved > 100 && mixed > 300, `no outside row ever ends below a row of ours that scored lower than it (${bad} of 400 mixes; ${lost} lost a place; ${moved} moved our rows, ${mixed} held outside rows)`);
+  }
+  const hit = { results: [{ slug: "fx-rate", score: 9 }, { slug: "b", score: 4 }] };
+  ok(searchLeadOf(hit)?.near.join() === "fx-rate,b" && searchLeadOf({ ...hit, rarestTermCovered: false }) === null && searchLeadOf({ ...hit, plan: { steps: [{ match: "strong" }] } }) === null && searchLeadOf({ results: [] }) === null && searchLeadOf(null) === null, "a miss, a task of several steps and an empty answer name no lead");
+  const tied = (n) => ({ results: ["a", "b", "c", "d", "e"].map((slug, i) => ({ slug, score: i < n ? 17 : 9 })) });
+  ok(searchLeadOf(tied(5)) === null && searchLeadOf(tied(4))?.slug === "a", "near tools that all tie name no lead");
   cache.clear();
 }
 

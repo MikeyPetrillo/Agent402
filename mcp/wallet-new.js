@@ -117,8 +117,8 @@ export async function runWalletNew({ argv = [], output = process.stdout, env = p
  */
 export async function runWalletExport({ argv = [], output = process.stdout, errput = process.stderr, input = process.stdin, env = process.env, run = runCommand, platform = process.platform } = {}) {
   const note = (s = "") => errput.write(`${s}\n`);
-  const unknown = argv.find((a) => a !== "--force" && a !== "--yes");
-  if (unknown !== undefined) { note(`unknown option ${String(unknown).replace(/[^\x20-\x7e]/g, "?").slice(0, 40)}`); note(WALLET_USAGE); return 1; }
+  const unknown = unknownOptionText(argv, ["--force", "--yes"]);
+  if (unknown) { note(unknown); note(WALLET_USAGE); return 1; }
   const dir = configDir({ env, platform });
   const kind = keyStoreKind({ env, platform, run });
   if (kind === "off") { note("AGENT402_KEY_STORE=off turns every key store off, so there is no stored key to export. Unset it and run this again."); return 1; }

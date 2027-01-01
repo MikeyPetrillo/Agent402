@@ -12,7 +12,7 @@ shouldn't cost money, by the same logic as `/api/find`):
 |---|---|
 | `GET /marketplace` | HTML dashboard over the indexed sellers: tool count, network, last-fetched time, rolling health, discovery sources. (`GET /index` is the old path and now answers `301 → /marketplace`; follow redirects or just use `/marketplace`.) |
 | `GET /api/index` | The same data as JSON, **one page at a time** (250 max): per-seller `health`, `routable`, totals. `complete: false` and a `Link` header with `rel="next"` while sellers remain, `sellerCount` for the total. `?seller=<host>` returns ONE origin unpaged, with its rolling `history` |
-| `POST /api/route` | Smart Order Router / neutral x402 discovery API: `{ query, top, include }` → top-N matching tools across sellers; the router chooses among the sellers listed for the task, and when the judgment model is enabled it picks the listing that actually does the task and reports it in `judged`. `include` = `all` (default) / `external` (exclude Agent402 itself) / `local` |
+| `POST /api/route` | Smart Order Router / x402 discovery API: `{ query, top, include }` → top-N matching tools across sellers; the router chooses among the sellers listed for the task, and when the judgment model is enabled it picks the listing that actually does the task and reports it in `judged`. `include` = `all` (default) / `external` (exclude Agent402 itself) / `local` |
 | `GET /api/reputation` | One seller's reputation as this server measured it over 30 days (`?seller=<host>`): manifest and 402 uptime, responsiveness, price matches listing and delivery (measured from purchases Agent402's router made for buyers), as a verdict and one word per metric; the paid `GET /api/seller-reputation` has the scores, samples and history ([[Seller-Reputation]]) |
 | `GET /api/leaderboard` | Top N of the on-chain ranking of sellers by **Base USDC settled volume** (25 default, 50 ceiling, `totalSellers` for the full count); see [[x402-Leaderboard]] |
 
@@ -157,7 +157,7 @@ The request forms (everything, outside sellers only, this catalog only) and ever
 
 ## What the router adds
 
-- **Neutral discovery layer.** `include:"external"` lets buyers explicitly route to non-Agent402 sellers. The ranking has no first-party term, which makes the same endpoint usable as a public discovery API for the whole protocol, not just our catalog.
+- **Neutral discovery layer.** `include:"external"` lets buyers explicitly route to non-Agent402 sellers. That leaves our own catalog out of the ranking, which makes the same endpoint usable as a public discovery API for the whole protocol, not just our catalog. With our catalog included, the answer's `neutrality` field says where our own rows are treated differently.
 - **One integration, the whole ecosystem.** A buyer that integrates Agent402's `agent402-client` SDK or the hosted `/mcp` connector already has access to 500+ local tools *and* can route across every other x402 seller without per-seller wiring.
 - **Discoverability that compounds.** Sellers don't have to register with Agent402: appearing in any public x402 registry is enough. The Index pulls them in automatically.
 - **Trust signals are checkable.** Health scores are derived from real crawl outcomes, not self-reports. The `history` they are computed from is in `/api/index?seller=<host>` for anyone to verify, one origin at a time. Agent402 advertises this surface in its own [`/.well-known/x402` manifest](https://agent402.tools/.well-known/x402) under the `discovery` field so other indexes and agents can find the router programmatically.
@@ -215,7 +215,7 @@ seller, plus the best matches from the local catalog, and moves the listing that
 actually does the task to the top; when several do it equally well, the cheapest
 wins. It chooses only among sellers the settlement gate admitted, it can say "none
 of these" (route-execute then refuses before anything is paid), and it fails open
-to the lexical order. The tools themselves still run no model; this is only how
+to the order described in `neutrality`. The tools themselves still run no model; this is only how
 the router chooses.
 
 Operators get **3-rail attribution** on the dashboard ([`/api/stats`](https://agent402.tools/api/stats),

@@ -23,12 +23,13 @@
 
 import { createHash, createPublicKey, verify as edVerify } from "node:crypto";
 import { jsonOf } from "./discovery.js";
+import { shownNetwork, shownScheme, UNRECOGNIZED_NETWORK, UNRECOGNIZED_SCHEME, MAX_NETWORKS_LISTED, MAX_SCHEMES_LISTED } from "./seller-words.js";
 
 export const SIGNED_SCHEMES = Object.freeze({ exact: Object.freeze(["eip155", "solana"]), upto: Object.freeze(["eip155"]) });
 /** The scheme names this package signs at all, whatever wallets are set. */
 export const KNOWN_SCHEMES = Object.freeze(Object.keys(SIGNED_SCHEMES));
 
-const familyOf = (network) => String(network || "").split(":")[0];
+const familyOf = (network) => (typeof network === "string" ? network.split(":")[0] : "");
 
 /** The schemes this package signs with the wallets set, by network family:
  *  { exact: ["eip155", "solana"], upto: ["eip155"] } with both keys. */
@@ -45,7 +46,7 @@ export function signedSchemes({ evm = false, solana = false } = {}) {
 /** True when an accept's scheme and network can be signed with these wallets. */
 export function acceptSignable(accept, wallets) {
   const s = signedSchemes(wallets);
-  return Boolean(accept && typeof accept === "object" && Array.isArray(s[accept.scheme]) && s[accept.scheme].includes(familyOf(accept.network)));
+  return Boolean(accept && typeof accept === "object" && typeof accept.scheme === "string" && Array.isArray(s[accept.scheme]) && s[accept.scheme].includes(familyOf(accept.network)));
 }
 
 /** A policy for an @x402/core x402Client: when the offer holds an exact
@@ -66,12 +67,14 @@ const KEY_FOR = Object.freeze({ eip155: "AGENT_KEY", solana: "SOLANA_AGENT_KEY" 
 /** Why a 402's accepts hold nothing this package can sign with these
  *  wallets, or null when one can be signed. The answer names the schemes
  *  offered, the ones this package signs, whether a newer agent402-mcp may
- *  sign an offered scheme, and the key that would sign one it knows. */
+ *  sign an offered scheme, and the key that would sign one it knows. A
+ *  seller's own network and scheme names are printed only in the shape of one
+ *  (./seller-words.js), in the text and in the fields. */
 export function unpayableSchemes(accepts, wallets, { version = "" } = {}) {
   const list = Array.isArray(accepts) ? accepts.filter((a) => a && typeof a === "object") : [];
   if (list.some((a) => acceptSignable(a, wallets))) return null;
-  const offered = [...new Set(list.map((a) => `${String(a.scheme || "unnamed").slice(0, 40)} on ${String(a.network || "an unnamed network").slice(0, 60)}`))].slice(0, 12);
-  const offeredSchemes = [...new Set(list.map((a) => String(a.scheme || "").slice(0, 40)).filter(Boolean))];
+  const offered = [...new Set(list.map((a) => `${a.scheme ? shownScheme(a.scheme) : "unnamed"} on ${a.network ? shownNetwork(a.network) : "an unnamed network"}`))].slice(0, MAX_NETWORKS_LISTED);
+  const offeredSchemes = [...new Set(list.filter((a) => a.scheme).map((a) => shownScheme(a.scheme)))].slice(0, MAX_SCHEMES_LISTED);
   const unknown = offeredSchemes.filter((s) => !KNOWN_SCHEMES.includes(s));
   const signs = signedSchemes(wallets);
   const signsText = Object.entries(signs).map(([s, f]) => `${s} (${f.map(familyLabel).join(", ")})`).join(" and ") || "nothing yet (no wallet key is set)";
@@ -82,9 +85,11 @@ export function unpayableSchemes(accepts, wallets, { version = "" } = {}) {
     `This route's 402 offers ${offered.join(", ") || "no payment option"}; this agent402-mcp${v} signs ${signsText}, so none of its options can be signed here and nothing was signed.`,
   ];
   // A network family no key of this package signs (Stellar, Algorand, any other), whatever the scheme.
-  const unsignedFamilies = [...new Set(list.map((a) => familyOf(a.network)).filter((f) => f && !Object.keys(KEY_FOR).includes(f)))].slice(0, 6);
+  const unsignedFamilies = [...new Set(list.filter((a) => a.network).map((a) => { const n = shownNetwork(a.network); return n === UNRECOGNIZED_NETWORK ? n : familyOf(n); }).filter((f) => !Object.keys(KEY_FOR).includes(f)))].slice(0, 6);
   if (unsignedFamilies.length) parts.push(`agent402-mcp${v} does not sign payments on ${unsignedFamilies.map(familyLabel).join(" or ")}.`);
-  if (unknown.length) parts.push(`agent402-mcp${v} does not sign the ${unknown.join(", ")} scheme${unknown.length > 1 ? "s" : ""}: update agent402-mcp (npx -y agent402-mcp@latest) in case a newer release signs ${unknown.length > 1 ? "them" : "it"}.`);
+  const named = unknown.filter((s) => s !== UNRECOGNIZED_SCHEME);
+  const unsigned = [named.length ? `the ${named.join(", ")} scheme${named.length > 1 ? "s" : ""}` : "", named.length < unknown.length ? UNRECOGNIZED_SCHEME : ""].filter(Boolean).join(" or ");
+  if (unknown.length) parts.push(`agent402-mcp${v} does not sign ${unsigned}: update agent402-mcp (npx -y agent402-mcp@latest) in case a newer release signs ${unknown.length > 1 ? "them" : "it"}.`);
   if (keys.length) parts.push(`Setting ${keys.join(" or ")} on this MCP server would let it sign an option this 402 offers.`);
   parts.push(CAN_PAY_X402);
   parts.push("This is not about the wallet's balance.");

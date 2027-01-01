@@ -60,6 +60,7 @@ import { lockFile } from "./spend-ledger.js";
 import { ensureConfigDir } from "./config-dir.js";
 import { mintFundLink, FUND_NETWORKS } from "./fund-link.js";
 import { severalCoins, pickCovered, cheapestFirst, shortRows, shortText, coveredOption, coveredText, networkName, exactUsd, BASE_CAIP2 } from "./wallet-balance.js";
+import { shownScheme, withoutSellerText } from "./seller-words.js";
 import { parseNetworkPrefs, unknownNetworks, isUnknownNetwork, networkExcludedText } from "./networks.js";
 
 /**
@@ -89,21 +90,40 @@ const money = (n) => `$${Number(n).toFixed(4)}`;
 const LINK_ENV_ON = LINK_ENV.on;
 const LINK_ENV_CLI = LINK_ENV.cli;
 
-/** True for an address no outside seller should be reached at. */
+// Each address is judged as the Agent402 server judges one before it fetches
+// (src/tools/fetch-guard.js isPrivateIp; mcp/test-pay-any.js holds the two in step).
+function privateV4(ip) {
+  const [a, b, c] = ip.split(".").map(Number);
+  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+    // The rest of the IANA special-purpose registry: no site is served from these.
+    || (a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 192 && b === 88 && c === 99) || (a === 192 && b === 31 && c === 196) || (a === 192 && b === 52 && c === 193) || (a === 192 && b === 175 && c === 48)
+    || (a === 198 && (b === 18 || b === 19 || b === 51)) || (a === 203 && b === 113) || a >= 224;
+}
+/** The eight 16-bit groups of an IPv6 address isIP accepted. */
+function v6Groups(ip) {
+  const dotted = ip.match(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  const s = dotted ? `${ip.slice(0, dotted.index)}${((+dotted[1] << 8) | +dotted[2]).toString(16)}:${((+dotted[3] << 8) | +dotted[4]).toString(16)}` : ip;
+  const [left, right] = s.split("::").map((h) => (h ? h.split(":").map((g) => parseInt(g, 16)) : []));
+  return right ? [...left, ...Array(8 - left.length - right.length).fill(0), ...right] : left;
+}
+/** True for an address no outside seller should be reached at. An IPv6 address
+ *  that carries an IPv4 one (mapped, compatible, translated, NAT64, 6to4) is
+ *  judged by the IPv4 address inside, however it is written. */
 export function privateAddress(ip) {
   const v = isIP(ip);
-  if (v === 4) {
-    const [a, b] = ip.split(".").map(Number);
-    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 198 && (b === 18 || b === 19)) || a >= 224;
-  }
-  if (v === 6) {
-    const s = ip.toLowerCase();
-    if (s === "::" || s === "::1") return true;
-    const mapped = s.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return privateAddress(mapped[1]);
-    return /^f[cd]/.test(s) || /^fe[89ab]/.test(s) || /^ff/.test(s);
-  }
-  return true;
+  if (v === 4) return privateV4(ip);
+  if (v !== 6 || ip.includes("%")) return true;
+  const g = v6Groups(ip), zeros = (from, to) => g.slice(from, to).every((x) => x === 0);
+  const inside = (hi, lo) => privateV4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  if (zeros(0, 7) && g[7] <= 1) return true; // :: and ::1
+  if (zeros(0, 5) && (g[5] === 0xffff || g[5] === 0)) return inside(g[6], g[7]);
+  if (zeros(0, 4) && g[4] === 0xffff && g[5] === 0) return inside(g[6], g[7]);
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] <= 1) return zeros(3, 6) ? inside(g[6], g[7]) : true;
+  if (g[0] === 0x2002) return inside(g[1], g[2]);
+  // Only 2000::/3 is public; fc00::/7, fe80::/10, fec0::/10 and ff00::/8 are outside it.
+  if ((g[0] & 0xe000) !== 0x2000) return true;
+  // Inside it: the IETF protocol block, documentation and AS112.
+  return (g[0] === 0x2001 && (g[1] < 0x200 || g[1] === 0xdb8)) || (g[0] === 0x2620 && g[1] === 0x4f && g[2] === 0x8000) || (g[0] === 0x3fff && g[1] < 0x1000);
 }
 
 /** Why AGENT402_PURCHASE_RECORD_URL cannot be used, as read before any
@@ -124,7 +144,7 @@ export const purchaseRecordUnusedText = (problem) => `${PURCHASE_RECORD_ENV} is 
 
 /** The CAIP-2 id an accept's network names (a v1 chain name is read through the table). */
 export function caipOf(network) {
-  const n = String(network || "");
+  const n = typeof network === "string" ? network : ""; // parsed JSON: an object has no text of its own
   if (n.includes(":")) return n;
   const ids = NETWORK_NAMES[n.toLowerCase()];
   return ids ? ids[0] : n;
@@ -527,7 +547,7 @@ export function createPayAny(d) {
     if (!d.link && mpp.some(cardOption)) return { refusal: refused("card-off", `This seller takes a card through MPP. pay.fetch pays by card only through your own Link account, and only when you turn that on: set ${LINK_ENV_ON}=on on this MCP server, with the Link CLI installed and signed in. Nothing was paid.`) };
     if (!d.wallets.evm && mpp.some(tempoOption)) return { refusal: refused("no-payable-option", `This seller takes ${[...new Set(mpp.map(tempoOption).filter(Boolean).map((o) => o.symbol))].join(" or ")} on Tempo, which pay.fetch pays from an EVM wallet on this computer (AGENT_KEY or \`npx agent402-mcp wallet new\`); none is set. Nothing was signed.`) };
     // What was offered, by method and intent (a Lightning invoice reads "lightning charge"), then what pay.fetch pays instead.
-    const offeredMpp = [...new Set(mpp.map((c) => `${String(c?.method || "unnamed").slice(0, 30)} ${String(c?.intent || "").slice(0, 30)}`.trim()))].slice(0, 8);
+    const offeredMpp = [...new Set(mpp.map((c) => `${c?.method ? shownScheme(c.method) : "unnamed"}${c?.intent ? ` ${shownScheme(c.intent)}` : ""}`))].slice(0, 8);
     // What the seller's Tempo charge asks for that this wallet does not pay, in this package's own words (a token by its address).
     const tempoWhy = mpp.filter((c) => String(c?.method || "") === "tempo" && String(c?.intent || "") === "charge").map(tempoChargeProblem).filter(Boolean)[0];
     return { refusal: refused("mpp-unpayable", `No MPP offer in this 402 can be paid (offered: ${offeredMpp.join(", ")}). Over MPP, pay.fetch pays a Tempo charge only in ${TEMPO_CHARGE_TOKEN_PHRASE} on Tempo mainnet to one recipient, a Tempo session only in USDC.e, and a card charge only in US dollars through Link; it pays no other MPP method (Lightning and Stellar included). ${CAN_PAY_X402}${tempoWhy ? ` This seller's Tempo charge is not paid because ${tempoWhy}.` : ""} Nothing was signed.`, { offered: offeredMpp }) };
@@ -690,7 +710,7 @@ export function createPayAny(d) {
       } else signed = await sign(offer, chosen, Math.min(chosen.usd, general));
     } catch (e) {
       d.caps.finish(hold, { spent: false });
-      return refused("not-signed", `Nothing was signed: ${String(e?.message || e).replace(/^Payment creation aborted: /, "").slice(0, 200)}.`, quoteView);
+      return refused("not-signed", `Nothing was signed: ${withoutSellerText(e?.message || e, chosen.kind === "x402" ? offer.paymentRequired : chosen.challenge).replace(/^Payment creation aborted: /, "").slice(0, 200)}.`, quoteView);
     }
 
     // From here the payment is outstanding: kept on disk until its outcome is
@@ -711,7 +731,7 @@ export function createPayAny(d) {
     } else {
       const settle = res ? settleOf(res) : null;
       settled = Boolean(settle && settle.success === true && typeof settle.transaction === "string" && settle.transaction);
-      transaction = settled ? settle.transaction : null;
+      transaction = settled && /^[A-Za-z0-9_:.-]{1,200}$/.test(settle.transaction) ? settle.transaction : null; // an id, never the seller's prose
       // An upto payment is booked at the ceiling signed: a seller's own
       // PAYMENT-RESPONSE is its word, not proof of what it took. Only the
       // package's own host books less, from the price on its signed receipt.
@@ -1155,7 +1175,7 @@ export function createPayAny(d) {
       } catch (e) {
         d.caps.finish(capsHold, { spent: false });
         general2.release();
-        return sessionRefused("not-signed", `No channel was opened and nothing was sent: ${String(e?.message || e).slice(0, 200)}.`, view);
+        return sessionRefused("not-signed", `No channel was opened and nothing was sent: ${withoutSellerText(e?.message || e, chosen.challenge).slice(0, 200)}.`, view);
       }
       let payload = null;
       try { const { Credential } = await import("mppx"); payload = Credential.deserialize(String(credential)).payload; } catch { payload = null; }
@@ -1170,7 +1190,7 @@ export function createPayAny(d) {
         if (problem) throw new Error(`spending guard: ${problem}; nothing was sent`);
       } catch (e) {
         await closeChannel(ch, "voucher-refused");
-        return sessionRefused("not-signed", `The voucher was not sent: ${String(e?.message || e).slice(0, 200)}. The channel was closed.`, { ...baseView, session: sessionView(ch) });
+        return sessionRefused("not-signed", `The voucher was not sent: ${withoutSellerText(e?.message || e, chosen.challenge).slice(0, 200)}. The channel was closed.`, { ...baseView, session: sessionView(ch) });
       }
     }
     // What the credential signs up to (a voucher's cumulative total).

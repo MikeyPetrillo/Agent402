@@ -16,7 +16,7 @@
 // purchase is made in the browser, at /credits) and never prints the key
 // unless --show asks for it.
 import { configDir } from "./config-dir.js";
-import { packageVersion, pasteCommand, serverUrl, storeSettings, serviceUrlSetting } from "./settings.js";
+import { packageVersion, pasteCommand, serverUrl, shownArgument, storeSettings, serviceUrlSetting } from "./settings.js";
 import { keyStoreKind, storeKey, fileReason, removeKeyFile, runCommand, CREDITS_SLOT } from "./key-store.js";
 
 const VERSION = packageVersion();
@@ -105,7 +105,7 @@ function flagsOf(argv) {
     else if (a === "--email" || a === "--balance") { const v = argv[++i]; if (v === undefined) f.bad = `${a} needs a value`; else f[a.slice(2)] = String(v).trim(); }
     else if (a.startsWith("--email=")) f.email = a.slice(8).trim();
     else if (a.startsWith("--balance=")) f.balance = a.slice(10).trim();
-    else f.bad = `unknown option ${String(a).replace(/[^\x20-\x7e]/g, "?").slice(0, 40)}`;
+    else f.bad = shownArgument(a);
   }
   return f;
 }
@@ -191,7 +191,7 @@ export async function runLogin({ argv = [], input = process.stdin, output = proc
   let chosen = null;
   if (f.balance) {
     chosen = funded.find((b) => b.keyId === f.balance) || null;
-    if (!chosen) { say(`No open balance with credits has the id ${f.balance.replace(/[^\x20-\x7e]/g, "?").slice(0, 20)} on this email. Balances: ${funded.map((b) => `${b.keyId} (${usd(b.balanceUsd)})`).join(", ")}. Nothing was stored.`); await signOut(); return 1; }
+    if (!chosen) { say(`No open balance with credits has the id given on this email. Balances: ${funded.map((b) => `${b.keyId} (${usd(b.balanceUsd)})`).join(", ")}. Nothing was stored.`); await signOut(); return 1; }
   } else if (funded.length === 1) chosen = funded[0];
   else {
     say("");

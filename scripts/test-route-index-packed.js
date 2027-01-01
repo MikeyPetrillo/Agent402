@@ -30,6 +30,10 @@ const x = await import("../src/x402-index.js");
 const { waitUntil } = await import("./lib/wait-until.js");
 const { buildRoutePerfFixture, GOLDEN_QUERIES } = await import("./lib/route-perf-fixture.js");
 const cache = x._cacheForTests();
+// The golden digests cover whole answers. Two disclosures in `neutrality` have
+// been corrected since the capture (2.29.22), and they are fixed text, not
+// something the postings decide: each is read back as it was then.
+const asCaptured = (r) => (r?.neutrality ? { ...r, neutrality: { ...r.neutrality, sellerKeyedScoring: false, hostAdvantages: r.neutrality.hostAdvantages.slice(0, 1) } } : r);
 const { ctx } = buildRoutePerfFixture({ cache: { set: (o, e) => cache.set(o, { ...e, fetchedAt: 1, history: [1] }) } });
 const settle = async () => {
   await x._internSettledForTests(); await x.servePrewarmIdle();
@@ -42,7 +46,7 @@ const settle = async () => {
   const H = ["json", "csv", "convert", "ip", "geolocation", "address", "lookup", "chat", "weather", "forecast", "price", "token", "swap", "pdf", "extract", "text", "search", "web", "dns", "email", "fx", "rate", "wallet", "balance", "qr", "time", "cron", "uuid", "regex", "markdown", "html", "geo", "map", "route", "api", "data", "get", "list", "agent", "x402", "usdc", "base", "chain"];
   const Q = [...GOLDEN_QUERIES, ...H, ...H.slice(0, 20).map((w, i) => `${w} ${H[(i * 7 + 3) % H.length]}`), "to", "the and for", "js", "we", "geolocat", "conv", "w1x", "wzzx", "w12x weather", "ip to json", "web search news", "quokkas", "", "a", "1", "x402 usdc base chain"];
   const out = {};
-  const dig = (v) => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
+  const dig = (v) => createHash("sha256").update(JSON.stringify(asCaptured(v))).digest("hex").slice(0, 16);
   const run = async (phase) => {
     for (const q of Q) {
       for (const [inc, top] of [["external", 10], ["all", 25], ["external", 200]]) out[`${phase}|${inc}|${top}|${q}`] = dig(x.routeQuery({ query: q, top, include: inc, ...ctx }));
@@ -91,7 +95,7 @@ const settle = async () => {
   const during = x._rowIdStatsForTest();
   while (!r.done) r = run.steps.next();
   ok(held.held > 10_000 && during.held >= held.held && during.table > before.table, `while the query runs the freed ids are held, not reused (held ${held.held}, then ${during.held}; table ${before.table} -> ${during.table})`);
-  const got = r.done ? createHash("sha256").update(JSON.stringify(r.value)).digest("hex").slice(0, 16) : null;
+  const got = r.done ? createHash("sha256").update(JSON.stringify(asCaptured(r.value))).digest("hex").slice(0, 16) : null;
   ok(r.done && r.value.results.length === 10 && got === golden.heldQuery, `the query that read its view before the crawls gives the reference lists' answer (${got} vs ${golden.heldQuery}; ${r.value?.results?.length} results)`);
   // With no query running the held ids are reused: another crawl and
   // compaction leaves the row table where it was.

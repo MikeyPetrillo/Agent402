@@ -31,6 +31,27 @@ const OWN = {
   OPERATOR_TERMS_URL: "https://example.org/terms", OPERATOR_PRIVACY_URL: "https://example.org/privacy", OPERATOR_REFUND_URL: "https://example.org/refunds",
 };
 
+// --- Where a sentence opens -----------------------------------------------------
+{
+  const { ownNames } = await import("../src/own-copy.js");
+  const env = { PORT: "0" }; // no name set: "this server", with a capital where a sentence opens
+  const earlier = /(?:^|[.!?]["')\]]?\s+|<(?:h[1-6]|p|li|td|th|div|title|summary|dd|dt|figcaption|button)\b[^>]{0,300}>\s*|\n\s*\n\s*|\n\s*[#>*-]+\s+)(?:<(?:a|b|strong|em|i|span)\b[^>]{0,300}>\s*)*$/;
+  const parts = ["\n", " ", "\r", "\u00a0", "#", ".", "x", "<p>", "<b>"];
+  let texts = [""], apart = [], tried = 0;
+  for (let n = 0; n < 5; n++) {
+    texts = texts.flatMap((t) => parts.map((p) => t + p));
+    const open = texts.filter((t) => !/[.x]$/.test(t)); // a name right after one of these is part of a word
+    const whole = open.map((t) => `x${t}Agent402 is up`);
+    for (let i = 0; i < whole.length; i++) { tried++; const want = earlier.test(`x${open[i]}`) ? "This server" : "this server"; if (ownNames(whole[i], env) !== `x${open[i]}${want} is up`) apart.push(JSON.stringify(open[i])); }
+  }
+  ok(tried > 50_000 && apart.length === 0, `${tried} openings read as before (${apart.slice(0, 5).join(" ")})`);
+  for (const [name, run] of [["line breaks", "\n"], ["spaced line breaks", " \n"], ["Windows line breaks", "\r\n"]]) {
+    const text = `${run.repeat(Math.floor(690 / run.length))}x Agent402 is `.repeat(40);
+    const t0 = performance.now(); ownNames(text, env); const ms = performance.now() - t0;
+    ok(ms < 1000, `a long run of ${name} is read once (${ms.toFixed(0)} ms for 40)`);
+  }
+}
+
 // --- The boot settings --------------------------------------------------------
 const KEYISH = `0x${"ab12".repeat(16)}`; // a made-up value with a key's shape
 {
@@ -150,6 +171,22 @@ const { withTermsConsent } = await import("../src/checkout-consent.js");
   ok(serveSellerRow(row).name === "ExampleHub" && serveSellerRow({ wallet: "0x1", name: "Other" }).name !== "ExampleHub", "a leaderboard names this server's own row by its site, and no other");
 }
 
+// --- The card line on /pricing follows the switch /reports follows; the footer's year is the clock's ---
+{
+  const { ledgerPricingPage } = await import("../src/ledger-pricing.js");
+  const { cardReportsOnSale } = await import("../src/human-checkout.js");
+  const KEYS = ["BASE_URL", "TEST_RENDER_AS_HOSTED", "STRIPE_SECRET_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"], was = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
+  const withEnv = (env, f) => { for (const k of KEYS) process.env[k] = env[k] || ""; try { return f(); } finally { for (const k of KEYS) if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; } };
+  const says = () => { const h = ledgerPricingPage("https://tools.example.com", {}); return [/card welcome at/.test(h), /card welcome for reports/.test(h), /No minimum\.<\/p>/.test(h), cardReportsOnSale()]; };
+  const off = withEnv({ BASE_URL: "https://tools.example.com" }, says), on = withEnv({ TEST_RENDER_AS_HOSTED: "1" }, says);
+  ok(!off[0] && !off[1] && off[2] && !off[3], `no card checkout: /pricing says no card is welcome at /reports (${off})`);
+  ok(on[0] && on[1] && !on[2] && on[3], `reports on sale: it does (${on})`);
+  const { ledgerFooterCompact } = await import("../src/ledger-chrome.js");
+  const RealDate = globalThis.Date, at = (iso) => { globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [iso])); } static now() { return RealDate.parse(iso); } }; try { return withEnv({ TEST_RENDER_AS_HOSTED: "1" }, () => ledgerFooterCompact().match(/© (\d{4}) /)?.[1]); } finally { globalThis.Date = RealDate; } };
+  ok(at("2026-12-31T23:59:59Z") === "2026" && at("2027-01-01T00:00:00Z") === "2027" && at("2031-06-01T00:00:00Z") === "2031", "the hosted footer's year is the clock's, in UTC");
+  ok(/© YEAR/.test(readFileSync(join(ROOT, "scripts/lib/hosted-render.js"), "utf8")), "and the page snapshot masks it");
+}
+
 // --- Links, commands and examples of the docs --------------------------------
 {
   const B = OWN.BASE_URL;
@@ -159,6 +196,12 @@ const { withTermsConsent } = await import("../src/checkout-consent.js");
     ["Agent402 lets it act", "ExampleHub lets it act"], ["is not the hosted service at agent402.tools.", "is not the hosted service at agent402.tools."],
   ];
   for (const [from, to] of links) ok(ownContacts(from) === to && ownContacts(from, HOSTED) === from, `${from} reads ${to} (${ownContacts(from)})`);
+  // A site with no name is "this server", which opens a sentence with a capital.
+  const NONE = { BASE_URL: "", TEST_RENDER_AS_HOSTED: "" };
+  for (const [from, to] of [
+    ["about the world. Agent402 lets it act: open", "about the world. This server lets it act: open"], ["<p><b>Agent402 lets it act</b>", "<p><b>This server lets it act</b>"],
+    ["On a copy Agent402 lets it act", "On a copy this server lets it act"], ["wrapped\nAgent402 lets it act", "wrapped\nthis server lets it act"], ["see <a href=\"/\">Agent402 lets it act</a>", "see <a href=\"/\">this server lets it act</a>"],
+  ]) ok(ownContacts(from, NONE) === to, `with no site name: ${JSON.stringify(from)} reads ${JSON.stringify(ownContacts(from, NONE))}`);
   const { ownDiscovery, applyOwnExamples } = await import("../src/own-examples.js");
   const def = (o) => ({ slug: "x", discovery: Object.freeze(o) });
   const d = def({ input: { url: "https://agent402.tools/fixtures/sample-invoice.pdf", site: "https://agent402.tools/docs", n: 1 }, output: { example: { url: "https://agent402.tools/docs" } } });

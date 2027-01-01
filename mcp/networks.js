@@ -11,6 +11,7 @@
 import tls from "node:tls";
 import { createHash, X509Certificate } from "node:crypto";
 import { NETWORK_NAMES, networkIdsOf } from "./known-assets.js";
+import { shownNetworks } from "./seller-words.js";
 
 /** Chain name -> its CAIP-2 id (the first id the known-asset table lists for
  *  that name), derived so a chain added there is named here too. */
@@ -63,7 +64,7 @@ export function filterAcceptsByNetworks(accepts, prefs) {
   const list = Array.isArray(accepts) ? accepts : [];
   const picked = prefs.flatMap((caip2) => list.filter((a) => String(a?.network || "").toLowerCase() === caip2.toLowerCase()));
   if (!picked.length) {
-    const offered = [...new Set(list.map((a) => a?.network).filter(Boolean))];
+    const offered = shownNetworks(list.map((a) => a?.network).filter(Boolean));
     throw Object.assign(new Error(
       `AGENT402_NETWORKS matched none of the seller's payment options: wanted [${prefs.join(", ")}], offered [${offered.join(", ")}]. ` +
         "Remove the restriction or add one of the offered networks."

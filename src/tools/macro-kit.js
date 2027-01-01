@@ -454,6 +454,8 @@ function readWorldBankIndicatorInput(i) {
   const indicator = String(i.indicator ?? "").trim().toUpperCase();
   if (!/^[A-Z]{2,3}$/.test(country)) throw bad('"country" must be a 2- or 3-letter ISO country code');
   if (!/^[A-Z0-9.]{3,40}$/.test(indicator)) throw bad('"indicator" must look like a World Bank indicator code (e.g. NY.GDP.MKTP.CD)');
+  const startYear = parseInt(i.startYear, 10), endYear = parseInt(i.endYear, 10);
+  if (startYear && endYear && endYear < startYear) throw bad('"endYear" must not precede "startYear"');
   return { country, indicator };
 }
 /** The input checks of fx-timeseries, run before payment and before any source is read. */
@@ -753,7 +755,7 @@ export const MACRO_TOOLS = [
         properties: {
           country: { type: "string", maxLength: 3, description: "ISO-2 or ISO-3 country code (e.g. US, USA, DE)" },
           indicator: { type: "string", maxLength: 40, description: "World Bank indicator code, e.g. NY.GDP.MKTP.CD (nominal GDP USD)" },
-          startYear: { type: "number", description: "First year (default 2018)" },
+          startYear: { type: "number", description: "First year (default 2018, or endYear when that is earlier)" },
           endYear: { type: "number", description: `Last year (default: the previous calendar year, ${worldBankDefaultEndYear()} when this catalog was built)` },
         },
         required: ["country", "indicator"],
@@ -763,7 +765,7 @@ export const MACRO_TOOLS = [
     validateInput: readWorldBankIndicatorInput,
     handler: async (i, req) => {
       const { country, indicator } = readWorldBankIndicatorInput(i);
-      const startYear = Math.min(Math.max(parseInt(i.startYear, 10) || 2018, 1960), 2100);
+      const startYear = Math.min(Math.max(parseInt(i.startYear, 10) || Math.min(2018, parseInt(i.endYear, 10) || 2018), 1960), 2100);
       const endYear = Math.min(Math.max(parseInt(i.endYear, 10) || worldBankDefaultEndYear(), startYear), 2100);
       const url = `https://api.worldbank.org/v2/country/${country}/indicator/${indicator}?format=json&date=${startYear}:${endYear}&per_page=200`;
       // The World Bank API routinely takes 15-25 s on a cold indicator: the
@@ -951,13 +953,19 @@ function readUsMacroSeriesInput(i) {
   const endDate = i.endDate ? String(i.endDate).trim() : undefined;
   if (startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw bad('"startDate" must be ISO YYYY-MM-DD');
   if (endDate && !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) throw bad('"endDate" must be ISO YYYY-MM-DD');
+  for (const [name, d] of [["startDate", startDate], ["endDate", endDate]]) {
+    if (d && !/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(d)) throw bad(`"${name}" is not a calendar date (YYYY-MM-DD)`);
+  }
+  if (startDate && endDate && endDate < startDate) throw bad('"endDate" must not precede "startDate"');
   const limit = Math.min(Math.max(parseInt(i.limit, 10) || 1000, 1), 100000);
+  const order = i.order ? String(i.order).trim().toLowerCase() : "asc";
+  if (order !== "asc" && order !== "desc") throw bad('"order" must be asc (oldest first) or desc (newest first)');
   const units = i.units ? String(i.units).trim().toLowerCase() : "lin";
   if (!FRED_UNITS.has(units)) throw bad(`"units" must be one of: ${[...FRED_UNITS].join(", ")}`);
   const frequency = i.frequency ? String(i.frequency).trim().toLowerCase() : undefined;
   const freqs = [...US_MACRO_SUPPORTED_FREQ, "wef"];
   if (frequency && !freqs.includes(frequency)) throw bad(`"frequency" must be one of: ${freqs.join(", ")} (w and wef are weeks ending Friday)`);
-  return { seriesId, startDate, endDate, limit, units, frequency };
+  return { seriesId, startDate, endDate, limit, units, frequency, order };
 }
 
 MACRO_TOOLS.push(
@@ -968,7 +976,7 @@ MACRO_TOOLS.push(
     route: "GET /api/us-macro-series", name: "US economic time series by series ID", slug: "us-macro-series", category: "data", attribution: "us-agencies", price: "$0.001",
     upstreamHosts: ["api.bls.gov", "markets.newyorkfed.org", "api.fiscaldata.treasury.gov", "home.treasury.gov", "www.federalreserve.gov", "apps.bea.gov"],
     description:
-      `US economic series by series ID, from the agency that publishes each; accepts the common series IDs: GDP and PCE (GDPC1, PCEPI), jobs and prices (UNRATE, CPIAUCSL), Treasury yields (DGS10, T10YIE), money (M2SL), FX (DEXUSEU), rates (FEDFUNDS). Units and frequencies; other IDs answer 404 listing those served. ${US_AGENCIES_ATTRIBUTION}`,
+      `US economic series by series ID, from the agency that publishes each; accepts the common series IDs: GDP and PCE (GDPC1, PCEPI), jobs and prices (UNRATE, CPIAUCSL), Treasury yields (DGS10, T10YIE), money (M2SL), FX (DEXUSEU), rates (FEDFUNDS). Units and frequencies; rows oldest first (order=desc for newest); other IDs answer 404 listing those served. ${US_AGENCIES_ATTRIBUTION}`,
     tags: ["series", "time-series", "gdp", "cpi", "inflation", "unemployment", "fed-funds", "sofr", "treasury-yields", "money-supply", "bls", "bea", "macro", "economic-data", "treasury"],
     discovery: {
       input: { seriesId: "GDPC1", startDate: "2024-01-01", endDate: "2024-12-31" },
@@ -977,7 +985,8 @@ MACRO_TOOLS.push(
           seriesId: { type: "string", maxLength: 40, description: `series ID, one of: ${US_MACRO_SUPPORTED_IDS.join(", ")}` },
           startDate: { type: "string", description: "ISO start date (YYYY-MM-DD), optional; without one a Bureau of Labor Statistics series answers its last 10 years, a daily Treasury or exchange-rate series its last 2 calendar years" },
           endDate: { type: "string", description: "ISO end date (YYYY-MM-DD), optional" },
-          limit: { type: "number", description: "Max observations, 1-100000 (default 1000)" },
+          limit: { type: "number", description: "Max observations, 1-100000 (default 1000). Rows are oldest first and the oldest are kept; for the newest, send order=desc" },
+          order: { type: "string", enum: ["asc", "desc"], description: "asc: oldest first (default). desc: newest first, so limit keeps the newest" },
           units: { type: "string", enum: [...FRED_UNITS], description: "Transformation: lin, chg, ch1, pch, pc1 (YoY %), pca, cca, log" },
           frequency: { type: "string", enum: [...US_MACRO_SUPPORTED_FREQ, "wef"], description: "Average to a lower frequency: d, w (weeks ending Friday, also wef), m, q, sa, a (optional)" },
         },
@@ -987,8 +996,8 @@ MACRO_TOOLS.push(
     },
     validateInput: readUsMacroSeriesInput,
     handler: async (i) => {
-      const { seriesId, startDate, endDate, limit, units, frequency } = readUsMacroSeriesInput(i);
-      const out = await usMacroSeries({ seriesId, startDate, endDate, limit, units, frequency });
+      const { seriesId, startDate, endDate, limit, units, frequency, order } = readUsMacroSeriesInput(i);
+      const out = await usMacroSeries({ seriesId, startDate, endDate, limit, units, frequency, order });
       if (!out) throw unsupportedSeriesError(seriesId);
       return out;
     },

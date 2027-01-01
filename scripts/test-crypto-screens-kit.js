@@ -180,6 +180,7 @@ reset();
   ok(near(out.funding.oiWeightedPct, +(0.12 / 11.5).toFixed(6)), `open-interest-weighted funding (${out.funding.oiWeightedPct})`);
   ok(near(out.funding.medianPct, 0.005) && !("minPct" in out.funding) && !("maxPct" in out.funding) && near(out.funding.dispersionPct, 0.07), "median and dispersion; no single venue's rate as min or max");
   ok(near(out.funding.annualizedOiWeightedPct, +((0.12 / 11.5) * 1095).toFixed(4), 1e-3) && near(out.funding.annualizedMedianPct, 5.475, 1e-3) && out.funding.unit === "percent per 8 hours" && !("annualizationAssumes" in out.funding), "annualized from the 8-hour rate, with no assumed interval");
+  ok(/does not say whether it is the last settled or the current rate/.test(out.funding.rateType) && /last settled or the current rate/.test(CRYPTO_SCREENS_TOOLS[0].description), "the answer and the description say what kind of rate the source lists");
   ok(out.funding.positiveVenueSharePct === 50, "half the venues pay positive funding");
   ok(out.openInterest.tier === "under $100M" && !("totalUsd" in out.openInterest) && near(out.openInterest.topVenueSharePct, 52.17) && out.openInterest.hhi === Math.round(__test.hhi([6, 2, 2, 1.5])), "open interest as a tier, top share and concentration index");
   ok(near(out.basis.oiWeightedPct, +((0.04 * 6 + 0.06 * 2 + 0.1 * 2) / 10).toFixed(4)) && near(out.basis.medianPct, 0.06) && near(out.basis.rangePct, 0.06) && !("minPct" in out.basis), "basis is weighted over the venues that report one, with its median and range");

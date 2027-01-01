@@ -54,6 +54,30 @@ const BROWSER = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Ap
   ok(parseConfig("# c\nTOLLBOOTH_PRICE=\"$0.002\"\nOTHER=1\nPORT=0\n").TOLLBOOTH_PRICE === "$0.002" && !("OTHER" in parseConfig("OTHER=1")), "the reader takes TOLLBOOTH_* and PORT, unquoted, and nothing else");
 }
 
+// A key typed in the wrong place is not printed, by the command, init or
+// payments; an option of plain letters still is, with the nearest real one.
+{
+  const key = `0x${"a7c3".repeat(16)}`, sol = "5Kd3NBUAdUnhyzenEwVLy9pBKxSwXvE9FMPyR4UKZvpe6E".repeat(2).slice(0, 88);
+  const home = mkdtempSync(join(tmpdir(), "a402-tb-typed-"));
+  const cli = (args, env = {}) => { const r = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd: home, env: { PATH: process.env.PATH, HOME: home, ...env }, timeout: 20_000 }); return { status: r.status, text: `${r.stdout}${r.stderr}` }; };
+  const leaks = (text) => [key, sol].some((k) => text.includes(k.slice(2, 14)));
+  const shown = [];
+  for (const before of [[], ["init"], ["payments"]]) for (const typed of [key, sol, `-${key}`, `--${key}`, `--payto=${key}`, `--config=${sol}`, `--private-key=${key}`]) {
+    const r = cli([...before, typed]);
+    if (r.status !== 2 || leaks(r.text)) shown.push(`${before.join("")} ${typed.slice(0, 12)} (exit ${r.status})`);
+  }
+  for (const args of [["--upstream", sol], ["--upstream", key], ["--public-url", sol], ["--price", key], ["--price", sol], ["--payto", sol + sol, "--network", "base"], ["--payto", PAYTO, "--facilitator", sol], ["--payto", PAYTO, "--facilitator", "https://f.example", "--list", sol]]) {
+    const r = cli(["init", ...args]);
+    if (r.status !== 2 || leaks(r.text)) shown.push(`init ${args[0]} (exit ${r.status})`);
+  }
+  if (leaks(cli(["payments", "--url", sol]).text)) shown.push("payments --url");
+  ok(shown.length === 0, `a key typed where no key goes is refused and not printed (${shown.join("; ") || "none printed"})`);
+  const ignored = cli([key, "--payto=" + key, "--help-me"], { TOLLBOOTH_ALLOW_UNKNOWN: "true", PORT: "not-a-port" });
+  ok(!leaks(ignored.text) && /\(not shown\) is not something this command reads \(ignored\)/.test(ignored.text) && /--payto is not something/.test(ignored.text), "with TOLLBOOTH_ALLOW_UNKNOWN the ignored argument is not printed either");
+  ok(/unknown flag: --observ \(did you mean --observe\?\)/.test(cli(["--observ"]).text) && /unexpected argument: \(not shown\) \(did you mean init\?\)/.test(cli(["inti"]).text) && /unknown flag: --unknwon \(did you mean --unknown\?\)/.test(cli(["payments", "--unknwon"]).text), "an option of plain letters is named, with the nearest one the command has");
+  ok(/--payto is written without "=" \(a value goes after a space\)/.test(cli(["init", `--payto=${key}`]).text) && /--config is written without "="/.test(cli(["--config=x"]).text), "a known flag written with = says how to write it");
+}
+
 // Trailing slashes: every value init trims (--upstream, --public-url, the
 // discovery origin, the working directory) loses exactly its trailing run of
 // slashes, and a value of many slashes followed by one other character is

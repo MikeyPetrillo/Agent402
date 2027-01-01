@@ -26,7 +26,7 @@ import { makeBotMatcher, makeBotFinder, makeKnownFreeFinder, AI_BOTS, isHealthPa
 import { memorySink, withUncounted, AGENT_PART } from "./sinks.js";
 import { createPaymentLog, amountText, dollarsOf, PAYMENT_LOG_DEFAULT } from "./payments.js";
 import { createAgentTally, agentField, agentLabel, NO_USER_AGENT, agentTopN, isNonBrowserAgent, limitAgents, loadAgents, publicStats } from "./agents.js";
-import { NODE_OPTIONS, KNOWN_ENV, unknownOptions, unknownEnv, describeUnknown, isNearMiss, nearestName, allowUnknownEnv, readBool, settingsHelp, valueProblems, isBlank, withoutBlanks, readObserve, readHealthPaths, blankNote, readPrice, readPayTo, readMode, readPowBits, readTimeLimit, readHttpUrl, readTrustProxy, readPaymentLog, readAgentTopN, readPerBit, readReplayStore, readChainIds, priceNote, observeUnclear } from "./settings.js";
+import { NODE_OPTIONS, KNOWN_ENV, unknownOptions, unknownEnv, describeUnknown, isNearMiss, shownArgument, argumentProblem, allowUnknownEnv, readBool, settingsHelp, valueProblems, isBlank, withoutBlanks, readObserve, readHealthPaths, blankNote, readPrice, readPayTo, readMode, readPowBits, readTimeLimit, readHttpUrl, readTrustProxy, readPaymentLog, readAgentTopN, readPerBit, readReplayStore, readChainIds, priceNote, observeUnclear } from "./settings.js";
 import { createOutcomes, withTimeLimit, readsAsNoAnswer, readsAsAlreadyUsed, readRefusal, VERIFY_TIMEOUT_DEFAULT_MS, SETTLE_TIMEOUT_DEFAULT_MS } from "./payment-outcomes.js";
 import { paymentOfHeaders, notTakenUp, plainRefusal, rememberUntil, signedBytesId, hashText } from "./payment-id.js";
 import { createPaymentAlert } from "./alerts.js";
@@ -2726,9 +2726,8 @@ async function answerCliFlags(argv = process.argv.slice(2)) {
     const a = argv[i];
     if (takesValue.has(a)) { i++; continue; }
     if (CLI_FLAGS.includes(a)) continue;
-    if (allowUnknownEnv(process.env)) { process.stderr.write(`⚠ ${a} is not something this command reads (ignored)\n`); continue; }
-    const near = a.startsWith("-") ? nearestName(a, CLI_FLAGS) : (a.length >= 3 && nearestName(a, ["init", "payments"]));
-    process.stderr.write(`✖ ${a.startsWith("-") ? "unknown flag" : "unexpected argument"}: ${a}${near ? ` (did you mean ${near}?)` : ""}. Run agent402-tollbooth --help for the flags. Refusing to start.\n`);
+    if (allowUnknownEnv(process.env)) { process.stderr.write(`⚠ ${shownArgument(a)} is not something this command reads (ignored)\n`); continue; }
+    process.stderr.write(`✖ ${argumentProblem(a, CLI_FLAGS, ["init", "payments"])}. Run agent402-tollbooth --help for the flags. Refusing to start.\n`);
     process.exitCode = 2;
     return true;
   }

@@ -1203,6 +1203,7 @@ The mechanics of how one paywall serves both:
   },
   {
     slug: "buying-at-volume",
+    stackTables: true, // rows of sentences: stacked on a phone (stackedTable)
     metaDescription: "How to run hundreds or thousands of paid calls in a burst: rate limits and Retry-After, retries that pay once, spend caps and job links.",
     title: "Buying at volume: limits, retries and spend caps for AI agents",
     seoTitle: "Buying at volume from an AI agent",
@@ -4628,6 +4629,7 @@ const GUIDE_PAGE_CSS = `
 .gp-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card);border:1px solid var(--hairline);padding:var(--sp-0h) var(--sp-1);border-radius:var(--radius);}
 .gp-tw{overflow-x:auto;margin:0 0 var(--sp-4);}
 .gp-tw th{white-space:nowrap;}
+@media(max-width:600px){.gp-rows{border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);}}
 .gp-back{display:inline-block;margin:var(--sp-5) 0 -4px;padding:var(--sp-1) 0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;font-weight:700;}
 .gp-back:hover{text-decoration:underline;}
 `;
@@ -4707,6 +4709,13 @@ export function guideMarkdown(baseUrl, slug, catalog = null) {
   return `# ${title}\n\n${description}\n\n${body}${faqMd}\n\nPage: ${baseUrl}/guides/${found.slug}\n`;
 }
 
+/** A rendered table whose cells after the first carry their column's label,
+ *  which a phone shows over each once the rows stack (.ml-rowlist). */
+function stackedTable(html) {
+  const cols = [...html.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map((m) => m[1].replace(/<[^>]+>/g, ""));
+  return html.replace(/<tr>[\s\S]*?<\/tr>/g, (row) => { let i = 0; return row.replace(/<td(?=[ >])/g, (td) => { const label = cols[i++]; return i > 1 && label ? `${td} data-col="${label.replace(/"/g, "&quot;")}"` : td; }); });
+}
+
 export function guidePage(baseUrl, slug, catalog = null) {
   const found = visibleGuides().find((x) => x.slug === slug);
   if (!found) return null;
@@ -4740,7 +4749,7 @@ export function guidePage(baseUrl, slug, catalog = null) {
   ${crumbs.nav}
   <h1 title="${esc(g.title)}">${esc(g.title)}</h1>
   <div class="gp-body">
-    ${wrapCodeBlocks(marked.parse(g.md).replace(/<table>/g, '<div class="gp-tw"><table>').replace(/<\/table>/g, "</table></div>"))}
+    ${wrapCodeBlocks(marked.parse(g.md).replace(/<table>[\s\S]*?<\/table>/g, (t) => (g.stackTables ? `<div class="gp-tw gp-rows ml-rowlist">${stackedTable(t)}</div>` : `<div class="gp-tw">${t}</div>`)))}
     ${faqHtml}
   </div>
   ${integrationsBlock(g.slug)}

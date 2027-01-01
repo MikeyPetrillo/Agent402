@@ -375,11 +375,14 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
     // Neutral cross-seller discovery surface - same router we use ourselves,
     // exposed as a public API so any x402 buyer can find the cheapest healthy
     // tool across the whole ecosystem (not just our catalog). `include=external`
-    // explicitly excludes us from the results - we list because we trust the
-    // ranking, not because we'd rig it for ourselves.
+    // explicitly excludes us from the results. With our catalog included our own
+    // rows are treated differently in the ways the answer's `neutrality` names,
+    // and `routerNote` says so beside the address (neutralRouter is a field
+    // name readers already use, so it stays).
     discovery: {
       spec: "x402-discovery/1",
       neutralRouter: `${baseUrl}/api/route`,
+      routerNote: "include=external leaves our own catalog out of the ranking; with it included, the answer's neutrality field says where our own rows are treated differently",
       sellerIndex: `${baseUrl}/api/index`,
       sellerIndexHtml: `${baseUrl}/marketplace`,
       // On-chain ranking of Bazaar sellers by Base USDC settled volume, head

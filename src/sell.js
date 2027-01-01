@@ -31,7 +31,7 @@ import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { weeklyNoteOn, SELL_NOTE } from "./seller-weekly-note-copy.js";
 import { firstSaleMailOn, SELL_FIRST_SALE } from "./seller-first-sale-copy.js";
 import { OWNER_CHOICE_PATH, OWNER_CHOICE_API } from "./owner-listing-choice.js";
-import { INDEX_CHECK_PATH, INDEX_VALIDATE_PATH, VALIDATE_BODY_MAX_BYTES } from "./seller-validate-path.js";
+import { INDEX_CHECK_PATH, INDEX_VALIDATE_PATH, REGISTER_PER_HOUR, VALIDATE_BODY_MAX_BYTES } from "./seller-validate-path.js";
 
 // The chains the router can pay an outside seller on, read from route-execute
 // (its map plus the EVM chains SOR_EVM_CHAINS lists, fixed for the process): it pays on the chain the BUYER paid on, from that chain's spending
@@ -97,8 +97,8 @@ curl -X POST ${baseUrl}${OWNER_CHOICE_API} \\
   -H 'content-type: application/json' \\
   -d '{"origin":"https://YOUR-API-HOST"}'`, { name: `the ${word} call`, wrap: true, style: MANAGE_PRE });
 const manageItems = (baseUrl) => [
-  ["recheck", "Ask for a re-check", `Fixed something? <code>POST ${RECHECK_PATH}?seller=&lt;your host&gt;</code> asks for a fresh measurement. It is free and needs no account. The answer says when the read is due, and your status page shows the result. To have your documents re-read and every route re-checked now, register the origin again in the form above. The re-check and the reputation record are measured on the hosted index at ${esc(baseUrl)}. A self-hosted copy of this server with reputation off answers 503 to the re-check and says so.`],
-  ["move", "Move hosts", `While the old host is still listed and answering, register the new one with <code>"replaces"</code> naming the old one. ${MOVE_PROOF_HTML} ${MOVE_RESULT_HTML}`, moveCall(baseUrl)],
+  ["recheck", "Ask for a re-check", `Fixed something? <code>POST ${RECHECK_PATH}?seller=&lt;your host&gt;</code> asks for a fresh measurement. It is free and needs no account. The answer says when the read is due, and your status page shows the result. To have your documents re-read and every route re-checked now, register the origin again in the form above, at most ${REGISTER_PER_HOUR} registrations an hour from one IP address. The re-check and the reputation record are measured on the hosted index at ${esc(baseUrl)}. A self-hosted copy of this server with reputation off answers 503 to the re-check and says so.`],
+  ["move", "Move hosts", `While the old host is still listed and answering, register the new one in the form above with the old one under Moving hosts, or send the call below with <code>"replaces"</code> naming it. ${MOVE_PROOF_HTML} ${MOVE_RESULT_HTML}`, moveCall(baseUrl)],
   // The weekly seller note (src/seller-weekly-note.js): printed only while it is on, and the first purchase email only while that is on too.
   ...(weeklyNoteOn() ? [["weekly-note", "Weekly note", `${SELL_NOTE}${firstSaleMailOn() ? ` ${SELL_FIRST_SALE}` : ""}`]] : []),
   ["remove", "Remove listing", `Without email: serve a plain text file at <code>${OWNER_CHOICE_PATH}</code> on the origin holding the one word <code>remove</code>, then make the call below. The file is the proof that you run the host; the call reads it once and the origin leaves the index. The word <code>listed</code> lifts it. Or write to <a href="mailto:${esc(COMPANY_MAILBOXES.operator)}" style="color:var(--ink);">${esc(COMPANY_MAILBOXES.operator)}</a> from an address at the listed domain and a person withdraws the row. One route leaves by itself when it answers 410 or when your manifest stops listing it.`, choiceCall(baseUrl, "remove")],
@@ -155,6 +155,10 @@ const formHtml = `
       <input id="reg-origin" type="url" placeholder="https://api.example.com" style="flex:1;font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3);border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
       <button class="btn btn-primary btn-sm" id="reg-go">Submit</button>
     </div>
+    <details class="sl-move"><summary>Moving hosts?</summary>
+      <label for="reg-replaces">The old host this one replaces. First <a href="#move">prove the move</a>.</label>
+      <input id="reg-replaces" type="url" placeholder="https://old.example.com" autocapitalize="none" autocorrect="off" spellcheck="false">
+    </details>
     <div id="reg-out" role="status" aria-live="polite" style="font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin-top:var(--sp-2);"></div>
     <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:var(--sp-2) 0 0;">Speak MPP? Register on the <a href="/mpp-marketplace#list-api" style="color:var(--muted);">MPP marketplace →</a></p>
   </div>
@@ -221,6 +225,10 @@ export function sellPage(baseUrl, catalog = null) {
 .sl-check label{display:block;color:var(--ink);margin-bottom:var(--sp-1)}
 .sl-check input,.sl-check textarea{display:block;box-sizing:border-box;width:100%;font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.5;padding:var(--sp-2) var(--sp-3);border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);margin-bottom:var(--sp-3)}
 .sl-check textarea{resize:vertical}
+.sl-move{margin-top:var(--sp-2);font-size:var(--fs-sm);line-height:1.5;color:var(--muted)}
+.sl-move summary{cursor:pointer;width:fit-content;padding:var(--sp-1) 0}
+.sl-move a{color:var(--ink)}
+.sl-move input{display:block;box-sizing:border-box;width:100%;margin-top:var(--sp-1);font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3);border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink)}
 #check-out{line-height:1.6;color:var(--ink);margin-top:var(--sp-3);overflow-wrap:anywhere}
 #check-out ul{padding-left:var(--sp-5)}
 ${SELLER_LOOKUP_CSS}

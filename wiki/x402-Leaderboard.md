@@ -11,12 +11,12 @@ them. Only sellers that settled inside `windowServed` rank at all. It's the
 third surface in Agent402's open x402
 index: alongside [`/api/find`](https://agent402.tools/api/find) (resolve a
 task to a tool) and [`/api/route`](https://agent402.tools/api/route) (the
-neutral Smart Order Router across every seller).
+Smart Order Router across every seller).
 
 | Surface | Free | What it returns |
 |---|---|---|
 | `GET /api/find?q={task}` | ✅ | Best matching tools (route, price, schema, example) |
-| `POST /api/route {query, top, include}` | ✅ | Smart Order Router ranked over every x402 seller crawled (match → health → distinct payers → price); the response returns the top N and carries `matched` |
+| `POST /api/route {query, top, include}` | ✅ | Smart Order Router ranked over every x402 seller crawled (match → health → distinct payers → price), with the ways our own rows are treated differently named in the answer's `neutrality` field; the response returns the top N and carries `matched` |
 | `GET /api/leaderboard?top=N&include=external\|all` | ✅ | Top N of the on-chain ranking of x402 sellers by Base USDC settled volume (`include=external`, the default, leaves out this host's own row): 25 default, 50 ceiling, `totalSellers` for the full count (`?limit=` is accepted as an alias of `?top=`) |
 
 ## Why on-chain volume

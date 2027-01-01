@@ -70,8 +70,9 @@ npx agent402-receipt-verify check "<receipt>" --keys agent402-receipt-keys.json 
 Exit code 0 when valid, 1 when invalid (the reason is printed), 2 on a usage
 error. An option with no value, an empty value or an unknown name is a usage
 error, and so is any other argument that starts with a dash, or one argument
-more than the command takes, so a check you asked for is never left out. A
-file whose name starts with a dash is written `./-name`. `check --help` prints the
+more than the command takes, so a check you asked for is never left out. The
+error names an option it does not know when that is letters and hyphens, up to
+40 characters; any other text is not printed, since it may be a key. A file whose name starts with a dash is written `./-name`. `check --help` prints the
 usage and exits 2, as the other `check` commands do: only a receipt that was
 checked exits 0.
 

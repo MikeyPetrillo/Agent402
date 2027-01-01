@@ -50,6 +50,20 @@ export function searchMatched(answer) {
   return !!top && (top.score ?? 0) >= FIND_WEAK_SCORE && answer.rarestTermCovered !== false;
 }
 
+/** How many of a search's first tools count as near its task. */
+export const SEARCH_NEAR_MAX = 5;
+/** What /api/route reads from the same search (routeQuery's `searchLead`): the
+ *  tool that answers the task and the tools ranked near it. Null on a miss, on a
+ *  task of several steps, and when the near tools all tie ("option volatility"
+ *  reads as every price history alike): no single tool is the answer there. */
+export function searchLeadOf(answer) {
+  if (!searchMatched(answer) || answer.plan?.steps?.length) return null;
+  const first = answer.results.slice(0, SEARCH_NEAR_MAX);
+  if (first.length === SEARCH_NEAR_MAX && first[first.length - 1].score === first[0].score) return null;
+  const near = first.map((r) => r.slug);
+  return { slug: near[0], near };
+}
+
 let doc = null, pending = {}, timer = null, flushing = null, swept = "";
 const docOf = () => (doc ||= createJsonDocument({ name: SEARCH_COUNTS_DOC, file: process.env.SEARCH_COUNTS_FILE || "/data/search-counts.json", log: () => {} }));
 

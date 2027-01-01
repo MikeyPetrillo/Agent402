@@ -150,7 +150,7 @@ Use a new wallet holding only a few dollars of USDC, never your main wallet.
 
 Advanced setup (chains, MPP, error codes, the hosted connector) is in [Advanced](#advanced).
 
-**Commands.** `npx -y agent402-mcp@0.25.4 --help` lists every command and setting. A command or flag it does not know is named with that hint and exits 1; with no command, the MCP server starts (`--stdio` is accepted and changes nothing).
+**Commands.** `npx -y agent402-mcp@0.25.4 --help` lists every command and setting. A command or flag it does not know is refused with that hint and exits 1; with no command, the MCP server starts (`--stdio` is accepted and changes nothing).
 
 ## Configuration
 

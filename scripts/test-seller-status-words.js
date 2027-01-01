@@ -34,6 +34,7 @@ for (const [name, legend, group] of [["DISPATCH_REASONS", DISPATCH_REASONS, "rou
   const reworded = keys.filter((k) => statusWord(k, group)?.means !== sentence(legend[k]));
   ok(reworded.length === 0, `each ${name} meaning is the legend's own sentence${reworded.length ? ` (differs: ${reworded.join(", ")})` : ""}`);
 }
+ok(missing(["paywall_unverified"], "router").length === 0, "the verdict of a priced route with no 402 read yet has an entry");
 // ---- licensed market data: what the router needs, in plain words
 {
   const w = statusWord("licensed_market_data", "router");

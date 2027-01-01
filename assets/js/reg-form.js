@@ -30,6 +30,9 @@
       var payload = { origin: document.getElementById("reg-origin").value };
       var pathEl = document.getElementById("reg-path");
       if (pathEl && pathEl.value.trim()) payload.path = pathEl.value.trim();
+      // The old host of a move (/sell only).
+      var oldEl = document.getElementById("reg-replaces");
+      if (oldEl && oldEl.value.trim()) payload.replaces = oldEl.value.trim();
       var r = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       var j = await r.json();
       // Not an answer of ours (the host's edge while the server restarts).
@@ -51,7 +54,14 @@
         ? ("Listed - " + name + (detail ? " (" + detail + ")" : "") + ". " + note)
         : j.queued
           ? ("Waiting in line" + (typeof j.place === "number" ? " (place " + j.place + (typeof j.waiting === "number" ? " of " + j.waiting : "") + ")" : "") + ". This origin will be read automatically when a slot frees up, and listed if it verifies; there is nothing more to do while it waits.")
+          : j.pending ? "Still reading this origin. Open its status page in a minute or two."
           : ("Not listed: " + (j.error || "unknown error"));
+      // What a move did to the old listing.
+      if (j.listed && j.succession && typeof j.succession.note === "string") {
+        var moved = document.createElement("div");
+        moved.textContent = j.succession.note;
+        out.appendChild(moved);
+      }
       // A line the server adds for a listed seller, when it has one.
       if (j.listed && typeof j.notice === "string") {
         var line = document.createElement("div");
