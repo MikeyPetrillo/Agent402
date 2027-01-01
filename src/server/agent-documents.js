@@ -14,7 +14,7 @@ import { a2aEnabled } from "../a2a-switch.js";
 import { SERVER_VERSION } from "../server-version.js";
 import { ownText } from "../own-copy.js";
 import { skillMd } from "../skill-md.js";
-import { AGENT_SKILLS_INDEX_PATH, AI_CATALOG_PATH, API_CATALOG_PATH, API_CATALOG_TYPE, agentSkillsIndex, aiCatalog, apiCatalog, apiCatalogLinkHeader } from "../well-known-indexes.js";
+import { AGENT_SKILLS_INDEX_PATH, AI_CATALOG_PATH, API_CATALOG_PATH, API_CATALOG_TYPE, DISCOVERY_ALIASES, agentSkillsIndex, aiCatalog, apiCatalog, apiCatalogLinkHeader } from "../well-known-indexes.js";
 import { A2A_WELL_KNOWN_PATHS, SAMPLE_AGENT_CARD, buildAgentRegistration, buildOurAgentCard, erc8004AgentId } from "../tools/a2a-card.js";
 
 export function registerAgentDocuments(app, ctx) {
@@ -73,6 +73,15 @@ app.get(API_CATALOG_PATH, (_req, res) => res.set("Cache-Control", "public, max-a
 // The documents that describe this server to an agent, one entry each, built
 // per request from the same switches those documents read (aiCatalog).
 app.get(AI_CATALOG_PATH, (_req, res) => res.set("Cache-Control", "public, max-age=900").set("Access-Control-Allow-Origin", "*").json(aiCatalog(BASE_URL)));
+// Two addresses crawlers ask for that name a document this server holds at
+// another address: each answers 301 to that document, never a second copy.
+//   /.well-known/mcp.json  the MCP server card (its /.well-known address, src/mcp-http.js)
+//   /agents.json           the agent catalog above (the documents that describe this server to an agent)
+// An address whose format this server writes no document in (the retired
+// /.well-known/ai-plugin.json plugin manifest, an OpenRPC description) stays
+// the ordinary 404: a redirect there would hand its reader another schema
+// under that format's name. scripts/test-well-known-indexes.js.
+for (const [from, to] of Object.entries(DISCOVERY_ALIASES)) app.get(from, (_req, res) => res.set("Cache-Control", "public, max-age=86400").redirect(301, to));
 app.get(AGENT_SKILLS_INDEX_PATH, (_req, res) => res.set("Cache-Control", "no-cache").json(agentSkillsIndex([{ url: "/SKILL.md", text: ownText(skillMd(BASE_URL, CATALOG)) }])));
 // @inline-end
 }

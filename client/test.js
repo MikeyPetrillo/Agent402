@@ -421,7 +421,7 @@ function guardedSeller({ priceOf, answer = () => new Response(JSON.stringify({ o
     const bound = await refused({ reason: "third-party-purchase", error: "This tool buys from an outside seller." });
     ok(/takes a wallet payment, not a credits key/.test(bound.message) && /This tool takes a wallet payment, not a credits key/.test(toolErrorResult(bound).error.nextStep), `a tool a credits key does not pay for says so in plain words (${bound.message})`);
     const none = await refused({}, { creditsKey: null });
-    ok(none.code === "WALLET_REQUIRED" && /http:\/\/svc\.test\/credits/.test(none.message) && /AGENT402_CREDITS_KEY/.test(none.message), `WALLET_REQUIRED names the page that sells credits (${none.message})`);
+    ok(none.code === "PAYMENT_SETUP_REQUIRED" && /http:\/\/svc\.test\/credits/.test(none.message) && /AGENT402_CREDITS_KEY/.test(none.message), `PAYMENT_SETUP_REQUIRED names the page that sells credits (${none.message})`);
   }
   for (const slug of [5, undefined, null, {}]) {
     let e = null; try { await new Agent402({ fetchImpl: async () => { throw new Error("reached the network"); } }).call(slug); } catch (err) { e = err; }
@@ -2202,7 +2202,7 @@ const fakeRouter = () => {
 }
 
 // Offline: a wallet-only tool called with no way to pay throws a typed
-// WalletRequiredError (code WALLET_REQUIRED) whose message names both wires,
+// WalletRequiredError (code PAYMENT_SETUP_REQUIRED) whose message names both wires,
 // x402 and MPP, so an agent can branch on it without reading the text.
 {
   const { WalletRequiredError } = await import("./index.js");
@@ -2214,8 +2214,15 @@ const fakeRouter = () => {
   c._catalog = new Map([["paid", { method: "POST", path: "/api/paid", computePayable: false, price: "$0.01" }]]);
   let err = null;
   try { await c.call("paid", { a: 1 }); } catch (e) { err = e; }
-  ok(err instanceof WalletRequiredError && err instanceof Error && err.name === "WalletRequiredError" && err.code === "WALLET_REQUIRED",
-    `no wallet: the error is a WalletRequiredError with code WALLET_REQUIRED (${err?.name}, ${err?.code})`);
+  ok(err instanceof WalletRequiredError && err instanceof Error && err.name === "WalletRequiredError" && err.code === "PAYMENT_SETUP_REQUIRED",
+    `no wallet: the error is a WalletRequiredError with code PAYMENT_SETUP_REQUIRED (${err?.name}, ${err?.code})`);
+  {
+    const { WALLET_REQUIRED, PAYMENT_SETUP_REQUIRED, ERROR_CODES: CODES } = await import("./index.js");
+    ok(PAYMENT_SETUP_REQUIRED === "PAYMENT_SETUP_REQUIRED" && WALLET_REQUIRED === PAYMENT_SETUP_REQUIRED && CODES.WalletRequiredError === PAYMENT_SETUP_REQUIRED && err?.code === WALLET_REQUIRED,
+      `the constant WALLET_REQUIRED equals PAYMENT_SETUP_REQUIRED, so a comparison against it still holds (${WALLET_REQUIRED})`);
+    ok(err?.legacyCode === "WALLET_REQUIRED" && !Object.keys(err).includes("legacyCode") && !/WALLET_REQUIRED/.test(err.message),
+      `no wallet: legacyCode carries the older code, out of the error's keys and its message (${err?.legacyCode})`);
+  }
   ok(err && err.status === 402 && err.slug === "paid" && err.paid === false, `no wallet: the error keeps status, slug and paid:false (${err?.status}, ${err?.slug}, ${err?.paid})`);
   ok(err && /\bx402\b/.test(err.message) && /\bMPP\b/.test(err.message) && /creditsKey/.test(err.message) && /x402Client/.test(err.message) && /mppClient/.test(err.message) && !/wrapped by mppx/.test(err.message), `no wallet: the message names x402, MPP and creditsKey (${err?.message})`);
   // Control: any other failure on the no-wallet path stays a plain error.
@@ -2226,7 +2233,7 @@ const fakeRouter = () => {
   c2._catalog = new Map([["paid", { method: "POST", path: "/api/paid", computePayable: false, price: "$0.01" }]]);
   let err2 = null;
   try { await c2.call("paid", { a: 1 }); } catch (e) { err2 = e; }
-  ok(err2 && !(err2 instanceof WalletRequiredError) && err2.code !== "WALLET_REQUIRED" && err2.status === 500, `control: a 500 with no wallet is not a WalletRequiredError (${err2?.name}, ${err2?.status})`);
+  ok(err2 && !(err2 instanceof WalletRequiredError) && err2.code !== "PAYMENT_SETUP_REQUIRED" && err2.status === 500, `control: a 500 with no wallet is not a WalletRequiredError (${err2?.name}, ${err2?.status})`);
   // Every named error is one family: an Agent402Error with a stable code, its
   // own class and name kept, still an Error; a server's error answer is in
   // it too, with the class of its status.
@@ -2236,7 +2243,9 @@ const fakeRouter = () => {
     ok(typeof Agent402Error === "function" && Object.isFrozen(ERROR_CODES), "Agent402Error and ERROR_CODES are exported");
     ok(err instanceof Agent402Error && err.code === ERROR_CODES.WalletRequiredError, "a WalletRequiredError is an Agent402Error");
     ok(err2 instanceof Agent402Error && err2 instanceof mod.ServerError && err2.code === "SERVER_ERROR" && err2.body?.error === "boom" && err2.reason === null && /boom/.test(err2.message), `a server's 500 is a ServerError with its body (${err2?.name}, ${err2?.code}, ${err2?.message})`);
-    const named = Object.keys(mod).filter((k) => /Error$/.test(k) && k !== "Agent402Error" && typeof mod[k] === "function");
+    // A class is counted under its own name: PaymentSetupRequiredError is a second name for WalletRequiredError.
+    const named = Object.keys(mod).filter((k) => /Error$/.test(k) && k !== "Agent402Error" && typeof mod[k] === "function" && mod[k].name === k);
+    ok(mod.PaymentSetupRequiredError === mod.WalletRequiredError && err instanceof mod.PaymentSetupRequiredError && err.name === "WalletRequiredError", "PaymentSetupRequiredError is WalletRequiredError under a second name, and e.name does not change");
     ok(named.length === Object.keys(ERROR_CODES).length && named.every((k) => ERROR_CODES[k]), `every exported error class has a code (${named.join(", ")})`);
     ok(new Set(Object.values(ERROR_CODES)).size === named.length, "the codes are distinct");
     const made = {

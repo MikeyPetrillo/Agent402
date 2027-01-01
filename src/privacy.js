@@ -51,7 +51,7 @@ import { sellerAdsShown } from "./sponsored-switch.js";
 import { PAGE_VIEW_COUNT_PRIVACY } from "./ad-audience-copy.js";
 import { activityOn } from "./listing-activity.js";
 import { ACTIVITY_PRIVACY } from "./listing-activity-copy.js";
-import { weeklyNotePrivacyItem, weeklyNoteRetentionSentence, weeklyNoteSearchersSentence, searchCountsAppearIn, withWeeklyNoteDate } from "./seller-weekly-note-legal.js";
+import { weeklyNotePrivacyItem, weeklyNoteRetentionSentence, weeklyNoteSearchersSentence, firstSaleBuyersSentence, searchCountsAppearIn, withWeeklyNoteDate } from "./seller-weekly-note-legal.js";
 import { newsletterPrivacyItem, newsletterCounterWords, newsletterRetentionSentence, addressFormsWords, newsletterMailProviderWords, newsletterConsentWords, withNewsletterDate } from "./newsletter-copy.js";
 import { formInboxPrivacyItem, formInboxRetentionSentence, withFormInboxDate } from "./form-inbox-copy.js";
 import { blockingDomainsPrivacyItem, withBlockingDomainsDate } from "./blocking-domains-copy.js";
@@ -234,7 +234,7 @@ export function privacyPage(baseUrl) {
 <div class="pv-wrap ml-col">
 <section>
 <h1 class="ml-h1-display pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-30.</p>
+<p class="pv-updated">Agent402 (agent402.tools), last updated 2027-01-01.</p>
 <!--lg-top-->
 </section>
 
@@ -288,7 +288,7 @@ so every claim below is verifiable in code.</p>
     <code>Idempotency-Key</code> (or the x402 payment-identifier), and the JSON answer of a call paid
     with a signed EVM x402 payment (keyed by that payment's nonce, so a re-sent copy is answered without
     a second settlement; not on identity-bound routes such as memory, on routes with a lasting effect,
-    or for streamed calls) are cached for up to ${Math.round(IDEM_TTL_MS / 60000)} minutes;</li>
+    or for streamed calls) are cached for up to ${Math.round(IDEM_TTL_MS / 60000)} minutes. The details of a settled payment may be public on its network. Until that answer is deleted, anyone who sends the same payment again with the same input can get it. If the call was sent with an <code>Idempotency-Key</code>, sending the payment again without that key does not get the kept answer. A kept answer over 1 MB may also be stored as an encrypted copy in object storage at our hosting provider, so it can be sent again if our server restarts. The key to a copy is kept apart from it, in our shared store, and expires when the answer does; without the key the copy cannot be read. The copy is then deleted within minutes, or at the latest by the storage's retention rule within two days of being stored;</li>
     <li id="page-runs">when you run a tool from one of our pages with your credits, we keep the answer for up to 10 minutes (a file
     for about three), so the same run can show it again. For 24 hours we also keep a one-way hash of the run, with the time,
     what it cost and whether its answer was sent;</li>
@@ -411,7 +411,7 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
     call was charged), and what the run did: which of our tools served it, or the host of the outside seller
     bought from, the chain, and whether it delivered or its answer was withheld; never the request, the task text or the seller's answer.
     Only the operator sees it, and each record is deleted ${routerCallKeepDays()} days after the call (see
-    Backups below);</li>
+    Backups below)${firstSaleBuyersSentence() || ";"}</li>
     <li>when the router withholds an outside seller's answer because it appears to hold personal data about an
     individual, we keep a private record of the seller's host, the time and a keyed hash that stands for whoever
     made the call: the wallet, the credits key's id or, when the call shows us neither, the IP address (this record
@@ -729,7 +729,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   the report's inputs and source material, not your email. When the optional Stripe ledger mirror is on,
   settled on-chain payments (wallet address, transaction id, amount) are recorded in Stripe for
   bookkeeping; no email or card data is involved in that mirror.</li>
-  <li>Hosting is on Railway, and the nightly backups described below are stored in object storage there.
+  <li>Hosting is on Railway. The nightly backups described below and the encrypted copies of large kept answers described above are stored in its object storage.
   Requests to the site pass through Cloudflare, which sees each request and its answer, with the
   caller's IP address and request headers, on the way to and from our server.
   Email you send us, including a data or rights request, is received and kept in our mailbox at Zoho Mail.
@@ -790,7 +790,7 @@ Server events in our analytics tool (PostHog) are kept for one year, and Google 
 <a href="/api/stats">/api/stats</a> page.</p>
 <p><b>Backups.</b> Each night we copy the stored records above (the state database, including the
 email, memory and ledger records) to separate object storage, and each copy, including any further copy
-we keep of it, is deleted by the storage's retention rule after ${backupKeepDays()} days. A deletion you ask for therefore reaches the last backup that still holds
+we keep of it, is deleted by the storage's retention rule after ${backupKeepDays()} days. Our hosting provider also takes a snapshot of the database's disk each day and deletes each one within a week. A deletion you ask for therefore reaches the last backup or snapshot that still holds
 the record within ${backupKeepDays()} days.</p>
 
 <h2 id="your-rights">Your rights (EU, UK and Switzerland)</h2>

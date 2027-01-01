@@ -351,6 +351,45 @@ const SENDERS = { evm: true, stellar: true, algorand: true, solana: false };
   ok(refundAlarmStatus({ now: later }).status === "ok", "a paid debt never alarms");
 }
 
+// 16d. A debt to one of our own payers (a wallet of ours, the CI burner, our
+//      own credits key: a test purchase of ours) makes none of the alarm's
+//      words, however old. The row is recorded, listed and counted as owed;
+//      only the word leaves it out. A buyer's debt beside it still alarms.
+{
+  __resetRefunds();
+  const OURS = new Set(["0xburner", "GOURSTELLARWALLET"]);
+  const ownPayer = (p) => OURS.has(p);
+  recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0xburner", priceUsd: 0.001, tx: "0xown1" });
+  recordRefundOwed({ slug: "hash", network: "stellar:pubnet", payer: "GOURSTELLARWALLET", priceUsd: 0.001, tx: "0xown2" });
+  const DAY = 86_400_000;
+  const far = Date.now() + 40 * DAY;
+  const plain = refundAlarmStatus({ now: far });
+  ok(plain.status === "overdue" && plain.agingCount === 2 && !("ownOwedCount" in plain), `control: with no own payers named, those two debts read as before (${plain.status}, aging ${plain.agingCount})`);
+  const mine = refundAlarmStatus({ now: far, ownPayer });
+  ok(mine.status === "ok" && mine.agingCount === 0 && mine.owedCount === 0 && mine.overdueCount === 0 && mine.oldestOwedHours === null && mine.ownOwedCount === 2, `debts owed only to our own payers read ok at 40 days, counted apart (${JSON.stringify(mine)})`);
+  ok(listRefunds({ status: "owed" }).length === 2 && refundTotals().owed.n === 2, "the rows are still owed in the ledger: listed and in the totals");
+  recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0xbuyer", priceUsd: 0.002, tx: "0xtheirs" });
+  const notice = refundAlarmStatus({ now: Date.now() + 16 * 60_000, ownPayer });
+  ok(notice.status === "owed" && notice.owedCount === 1 && notice.owedBuyers === 1 && notice.ownOwedCount === 2, `a buyer's debt beside them reads owed past the notice, counted alone (${notice.owedCount} row, ${notice.owedBuyers} buyer)`);
+  const aging = refundAlarmStatus({ now: Date.now() + 49 * 3600_000, ownPayer });
+  ok(aging.status === "aging" && aging.agingCount === 1 && aging.oldestOwedHours === 49, `and aging past 48 h, its own age (${aging.agingCount} row, ${aging.oldestOwedHours} h)`);
+  const overdue = refundAlarmStatus({ now: far, ownPayer });
+  ok(overdue.status === "overdue" && overdue.overdueCount === 1, "and overdue past the overdue age");
+  // A synthetic row of a payer that is not ours keeps its place: in aging, out of owed and overdue.
+  recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0xprobe", priceUsd: 0.001, tx: "0xsynth2", synthetic: true });
+  const withSynth = refundAlarmStatus({ now: far, ownPayer }), noOwn = refundAlarmStatus({ now: far });
+  ok(withSynth.agingCount === 2 && withSynth.owedCount === 1 && withSynth.overdueCount === 1 && noOwn.agingCount === 4 && noOwn.owedCount === 3, `a synthetic row counts where it did before (aging ${withSynth.agingCount}, owed ${withSynth.owedCount}; without own payers named ${noOwn.agingCount} and ${noOwn.owedCount})`);
+  // A send to one of our own stuck mid-way still reads stuck: that is a transfer to check.
+  const own = listRefunds({ status: "owed" }).find((x) => x.evidence === "0xown1");
+  claimRefundForSend(own.id);
+  ok(refundAlarmStatus({ now: Date.now() + 31 * 60_000, ownPayer }).status === "stuck", "a row to one of our own left mid-send still reads stuck");
+  releaseStuckSend(own.id, "chain checked");
+  // A predicate that throws is read as not ours: the alarm rings.
+  const thrown = refundAlarmStatus({ now: far, ownPayer: () => { throw new Error("list unreadable"); } });
+  ok(thrown.status === "overdue" && thrown.agingCount === 4 && thrown.ownOwedCount === 0, "an own-payer check that throws excuses nothing");
+  __resetRefunds();
+}
+
 // 17. A claim cannot resurrect a resolved debt.
 {
   __resetRefunds();
@@ -650,6 +689,17 @@ const SENDERS = { evm: true, stellar: true, algorand: true, solana: false };
   const { refundsByTransaction } = await import("../src/refund-ledger.js");
   const tx = (n) => `0x${String(n).padStart(64, "c")}`;
   const crawlRows = (t) => refundsByTransaction(t);
+  {
+    // A row raised by a lost answer's debt is held in both readings: its note (the refund run) and its reason (the lookup).
+    const { lostAnswerDebt } = await import("../src/idempotency-files.js");
+    const { publicRefundStatusOf } = await import("../src/refund-status-word.js");
+    const { isReviewHold } = await import("./refund-run.js");
+    const t = `0x${"7e".repeat(32)}`, own = { slug: "site-crawl-large", network: "eip155:8453", payer: "0xP1", tx: t, wire: "x402" };
+    recordRefundOwed({ ...own, priceUsd: 0.05, httpStatus: 502 });
+    ok(recordRefundOwed(lostAnswerDebt({ ...own, priceUsd: 0.2 }, { lost: true })) === true, "the lost answer raises the crawl's row");
+    const [r] = crawlRows(t);
+    ok(r.priceUsd === 0.2 && isReviewHold(r) && publicRefundStatusOf(r) === "held", `held for the refund run and for the lookup (${publicRefundStatusOf(r)}, ${r.hangupReason}, ${r.note})`);
+  }
   const unread = (t, usd) => recordRefundOwed({ slug: "site-crawl-large", network: "eip155:8453", payer: "0xP1", priceUsd: usd, tx: t, httpStatus: 200, note: unreadNote("https://site.example", 30, 100) });
   const lost = (t, usd) => recordRefundOwed({ slug: "site-crawl-large", network: "eip155:8453", payer: "0xP1", priceUsd: usd, tx: t, httpStatus: 500 });
   {

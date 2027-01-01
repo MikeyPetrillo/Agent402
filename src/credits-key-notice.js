@@ -4,11 +4,13 @@
 // from the balance page (src/credits.js keyMailOwed). Names the key id, never
 // a key.
 
+import { heldCents } from "./held-cents.js";
+
 /** @param {{ keyId: string, balanceUsd: number, baseUrl: string }} d */
 export function buildKeyOnPageEmail({ keyId, balanceUsd, baseUrl }) {
   const page = `${baseUrl}/credits/account`;
   const subject = "Your Agent402 credits are ready: sign in to get your key";
-  const lead = `Your payment went through, and your balance is $${Number(balanceUsd).toFixed(2)} (key id ${keyId}). We could not confirm that our email with your key was sent, so here is how to get one.`;
+  const lead = `Your payment went through, and your balance is $${heldCents(balanceUsd)} (key id ${keyId}). We could not confirm that our email with your key was sent, so here is how to get one.`;
   const steps = [
     "Sign in to your balance page with this email address:",
     'Within ten minutes, press "Issue a new key" and confirm.',

@@ -82,7 +82,6 @@ export const TOOL_LINES = Object.freeze({
   "search-videos": "Live video search: ranked results with title, duration, creator and thumbnail.",
   "search-suggest": "Search autocomplete: query suggestions for a partial input.",
   "answer": "AI-generated answer to a question, grounded in live web search, with citations.",
-  "multi-search": "Run several web searches in one call at a volume discount.",
   "pdf-info": "Inspect a PDF: page count, title, author, dates, encryption flag and size.",
   "pdf-summarize": "Fetch a PDF from a URL and return a concise AI-generated summary.",
   "second-opinion": "One answer from several AI models, saying where they disagreed.",

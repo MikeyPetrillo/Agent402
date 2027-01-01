@@ -85,6 +85,7 @@ const ALLOWED = [
   { file: "scripts/test-image.js", text: "const ms = Date.now() - t0;", reason: "a decoder child's deadline: a wait on another process, which wall time measures" },
   { file: "scripts/test-phone-ux.js", text: "const ms = Math.round(performance.now() - t0);", reason: "runs inside the browser page (page.evaluate), where only the page's clock exists" },
   { file: "scripts/test-phone-ux.js", text: "const call = await p.evaluate(", reason: "runs inside the browser page (page.evaluate), where only the page's clock exists" },
+  { file: "scripts/test-seller-free-preview.js", text: "const busy = scanClock() - b0, wall = performance.now() - w0;", reason: "checks the scan's own CPU clock against the wall clock, which must have run at least as far: a lower bound, so a busy host cannot fail it" },
   { file: "scripts/test-stats-concurrent-open.js", text: "Date.now() - t0 >= 100 && Date.now() - t0 < 2000", reason: "a synchronous busy retry's wait, bounded below and above: the wait is the thing measured" },
 ];
 

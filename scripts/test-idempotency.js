@@ -16,6 +16,11 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
+import express from "express";
+import { createIdempotency } from "../src/idempotency.js";
+import { createLocalIdempotencyStore } from "../src/idempotency-store.js";
+import { KEPT_ANSWER_HEADER, KEPT_ANSWER_VALUE } from "../src/idempotency-limits.js";
+import { CORS_EXPOSE_HEADERS } from "../src/cors.js";
 
 let B = "";
 let srv = null;
@@ -92,6 +97,7 @@ try {
   const sol1 = await powFor();
   let r = await hash(sol1, "key-1");
   ok(r.status === 200 && (await r.json()).hex.slice(0, 8) === "b94d27b9", "first PoW call with Idempotency-Key -> 200");
+  ok(!r.headers.has(KEPT_ANSWER_HEADER), "a proof-of-work answer carries no kept-answer header");
 
   // 2. Retry with the SAME key + SAME (now-used) token replays instead of "already used".
   r = await hash(sol1, "key-1");
@@ -255,6 +261,10 @@ try {
   })).toString("base64");
   const pay = (path, cred, { method = "GET", body, headers = {} } = {}) => fetch(`${B}${path}`, { method, headers: { "content-type": "application/json", "payment-signature": cred, ...headers }, body });
   const replayed = (r) => r.headers.get("x-replayed-answer") === "1";
+  // The kept-answer header (src/idempotency.js KEPT UNDER THE PAYMENT ALONE):
+  // on a paid 200 kept under the payment itself and on its replay, nowhere else.
+  const keptSaid = (r) => r.headers.get(KEPT_ANSWER_HEADER) === KEPT_ANSWER_VALUE;
+  const keptSilent = (...rs) => rs.every((r) => !r.headers.has(KEPT_ANSWER_HEADER));
   const opJson = async (path) => (await fetch(`${B}${path}`, { headers: { Authorization: `Bearer ${OP_TOKEN}` } })).json();
 
   const accept = await acceptFor(TOOL);
@@ -273,6 +283,8 @@ try {
   ok(copy.status === 200 && replayed(copy) && copy.headers.get("x-idempotent-replay") === "true" && copyBody === firstBody && settles === 1 && verifies === 1,
     `the re-sent payment is answered from the first answer with X-Replayed-Answer: 1, no verify, no settle (status ${copy.status}, verifies ${verifies}, settles ${settles})`);
   ok(/no-store/.test(copy.headers.get("cache-control") || ""), "the replayed answer is still no-store");
+  ok(keptSaid(first) && keptSaid(copy), `a paid answer with no key, and its replay, say the answer is kept under the payment (${first.headers.get(KEPT_ANSWER_HEADER)}, ${copy.headers.get(KEPT_ANSWER_HEADER)})`);
+  ok(!/kept/i.test(firstBody) && CORS_EXPOSE_HEADERS.includes(KEPT_ANSWER_HEADER) && (first.headers.get("access-control-expose-headers") || "").includes(KEPT_ANSWER_HEADER), "the JSON body is unchanged and a browser may read the header");
   // c. The same nonce with a DIFFERENT input, and on a DIFFERENT route: not a
   // replay. Each takes the normal path, where the used nonce is refused before
   // or at settlement; neither carries the marker or the first answer.
@@ -285,6 +297,7 @@ try {
   ok(otherRoute.status !== 200 && !replayed(otherRoute) && !otherRouteBody.includes("b94d27b9"),
     `the same nonce on a different route is not a replay and serves nothing (got ${otherRoute.status})`);
   ok(settles === 1, `neither mutated copy settled (settles ${settles})`);
+  ok(keptSilent(otherInput, otherRoute), "an answer that is not a paid 200 carries no kept-answer header");
   // d. An explicit key wins: the same nonce re-sent WITH it is an
   // Idempotency-Key replay (no implicit marker). A key added to a payment
   // first sent without one still reads that answer. An answer bought under a key
@@ -308,6 +321,7 @@ try {
   const changed = await pay(TOOL, cred2, { headers: { "Idempotency-Key": "k-another-one" } });
   ok(added.status === 200 && await added.text() === firstBody && settles === 2 && verifies === v0 && await told(changed) && settles === 2,
     `a key added after a keyless call brings the first answer back; another key than the first is told to send that one (${added.status}, ${changed.status}, settles ${settles})`);
+  ok(keptSilent(keyed, keyedAgain, unkeyedAgain, added, changed), "no kept-answer header with an Idempotency-Key: the first answer, its replay, a key added later, a refusal");
   const forged = JSON.parse(Buffer.from(cred2, "base64").toString("utf8"));
   forged.payload.signature = `0x${"ab".repeat(65)}`;
   const forgedCred = Buffer.from(JSON.stringify(forged)).toString("base64");
@@ -322,6 +336,7 @@ try {
   ok(mem.status === 200 && settles === 3, `memory-write (lasting effect) settles (status ${mem.status}, settles ${settles})`);
   const memCopy = await pay("/api/memory", cred3, { method: "POST", body: memBody });
   ok(memCopy.status !== 200 && !replayed(memCopy), `its re-sent copy is not served from the store (got ${memCopy.status})`);
+  ok(keptSilent(mem, memCopy), "a lasting-effect route's paid answer carries no kept-answer header");
   // f. Past the store's window the first payment is no longer replayed.
   await sleep(Math.max(0, firstAnsweredBy + IDEM_TTL_MS + 600 - Date.now()));
   const late = await pay(TOOL, cred1);
@@ -355,6 +370,7 @@ try {
   const usageCopy = await pay("/api/my-usage", cred4, { method: "POST", body: usageBody });
   const usageSaid = (await usageCopy.json()).error || "";
   ok(usageCopy.status === 409 && /keeps an answer only for a request that carried one/.test(usageSaid) && /not kept, and reading again is a new call/.test(usageSaid) && /recorded as owed and repaid after on-chain proof/.test(usageSaid) && usageSaid.indexOf("fresh authorization") > usageSaid.indexOf("Idempotency-Key"), `the refusal says what this route keeps, and a new payment last (${usageSaid.slice(80, 330)})`);
+  ok(keptSilent(usage, usageCopy), "an identity-bound route's paid answer carries no kept-answer header");
   ok(usageCopy.status !== 200 && !replayed(usageCopy), `its re-sent copy is never served from the store (got ${usageCopy.status}, replay ${usageCopy.headers.get("x-replayed-answer")})`);
   // j. A POST to a GET-only tool (served through the method alias) is one
   // canonical request to the store: its re-sent payment is answered from the
@@ -377,6 +393,50 @@ try {
   const keyedPostAgain = await pay("/api/demand-radar", cred6, { method: "POST", body: postBody, headers: { "Idempotency-Key": "k-post-alias" } });
   ok(keyedPost.status === 200 && keyedPostAgain.status === 200 && keyedPostAgain.headers.get("x-idempotent-replay") === "true" && settles === s1st + 2,
     `an explicit key on the aliased call replays too (status ${keyedPostAgain.status}, settles ${settles - s1st})`);
+  ok(keptSaid(viaPost) && keptSaid(viaPostCopy) && keptSilent(keyedPost, keyedPostAgain), "the aliased call: said without a key, on the answer and its replay; silent with one");
+  // k. The middleware alone: who is told, by credential and by what was sent.
+  {
+    const mw = createIdempotency({ isCatalogRoute: () => true, freeMode: false, store: createLocalIdempotencyStore(), implicitReplay: (req) => req.path !== "/excluded" });
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => { if (/^Bearer a402_/.test(req.headers.authorization || "")) req.creditsSettled = true; next(); });
+    app.use(mw);
+    app.post("/json", (_req, res) => res.json({ ok: true }));
+    app.post("/excluded", (_req, res) => res.json({ ok: true }));
+    app.post("/text", (_req, res) => res.type("text/plain").send("plain"));
+    app.post("/stream", (_req, res) => { res.writeHead(200, { "Content-Type": "text/event-stream" }); res.write("data: 1\n\n"); res.end(); });
+    // A gate that replaces the handler's 200 after it ran, as a failed settle does.
+    app.post("/unsettled", (_req, res) => { res.status(402).json({ error: "payment_failed" }); });
+    const unit = await new Promise((r) => { const l = app.listen(0, "127.0.0.1", () => r(l)); });
+    const U = `http://127.0.0.1:${unit.address().port}`;
+    const send = (path, headers) => fetch(`${U}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ n: 1 }) });
+    const wallet = () => ({ "payment-signature": credential(postAccept, freshNonce()) });
+    // The x402 payment-identifier extension is a key (src/payer.js paymentIdentifierOf).
+    const withId = JSON.parse(Buffer.from(credential(postAccept, freshNonce()), "base64").toString("utf8"));
+    withId.extensions = { "payment-identifier": { info: { id: "pay-id-kept-answer-0001" } } };
+    const byId = { "payment-signature": Buffer.from(JSON.stringify(withId)).toString("base64") };
+    const credits = { authorization: `Bearer a402_${"k".repeat(32)}` };
+    const w1 = wallet();
+    const paid = await send("/json", w1), paidAgain = await send("/json", w1);
+    ok(paid.status === 200 && keptSaid(paid) && paidAgain.headers.get("x-replayed-answer") === "1" && keptSaid(paidAgain), `middleware: a wallet-paid JSON 200 with no key, and its replay, carry the header (${paid.headers.get(KEPT_ANSWER_HEADER)})`);
+    const quiet = [
+      ["a credits key, no Idempotency-Key", await send("/json", credits)],
+      ["a credits key with an Idempotency-Key", await send("/json", { ...credits, "idempotency-key": "credits-key-1" })],
+      ["its replay", await send("/json", { ...credits, "idempotency-key": "credits-key-1" })],
+      ["a wallet payment with an Idempotency-Key", await send("/json", { ...wallet(), "idempotency-key": "wallet-key-1" })],
+      ["a wallet payment with a payment identifier", await send("/json", byId)],
+      ["its replay", await send("/json", byId)],
+      ["a proof-of-work solve with an Idempotency-Key", await send("/json", { "x-pow-solution": "solve", "idempotency-key": "pow-key-1" })],
+      ["no credential", await send("/json", {})],
+      ["a route with no implicit replay", await send("/excluded", wallet())],
+      ["a text or file answer", await send("/text", wallet())],
+      ["a streamed answer", await send("/stream", wallet())],
+      ["a 200 the payment did not settle", await send("/unsettled", wallet())],
+    ];
+    for (const [what, r] of quiet) ok(r.status !== 500 && !r.headers.has(KEPT_ANSWER_HEADER), `middleware: no kept-answer header for ${what} (${r.status})`);
+    unit.close();
+    unit.closeAllConnections?.();
+  }
 
   console.log(`\n${pass} passed`);
   srv.child.kill("SIGKILL");

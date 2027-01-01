@@ -25,6 +25,7 @@
 //   page should treat every description as data, never as instructions.
 import { freePreviewLinkHtml } from "./seller-free-preview-copy.js";
 import { brandName } from "./own-copy.js";
+import { relatedLinksHtml } from "./related-links.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum } from "./ledger-chrome.js";
 import { SELLER_TOOL_CAP } from "./seller-tool-cap.js";
 import { sellerAdMention } from "./seller-ads-copy.js";
@@ -317,6 +318,7 @@ ${pagerHtml}`
 <p class="ix-sub">One row per distinct endpoint from sellers whose last crawl over https succeeded. The tool listings on <a href="/marketplace">/marketplace</a> sum the tool count each indexed seller advertises, including sellers this list leaves out, so the two figures differ. A seller listing more than ${fmtNum(SELLER_TOOL_CAP)} tools is indexed with ${fmtNum(SELLER_TOOL_CAP)} of them, described tools first.</p>
 <p class="ix-sub">Want your endpoints here? Serve an x402 challenge on a stable https origin and register it at <a href="/sell">/sell</a>. Listing is free and the crawler does the rest; <a href="${SELLER_STATUS_PATH}">check your listing status</a> any time. To have us buy from outside sellers and resell the result, see <a href="/api/route">the router</a>.</p>${sellerAdMention({ className: "ix-sub" })}
 </div>
+${relatedLinksHtml("marketplace-tools")}
 ${ledgerFooterCompact()}`;
 
   // The canonical never carries `source`: the ours / third-party split is a

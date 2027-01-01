@@ -19,7 +19,7 @@ import { lightningListing } from "./lightning-pay-copy.js";
 // exactly this class only inspected meta descriptions, not page bodies.
 import { reportLadderProse } from "./report-tiers.js";
 import { meteredTimeoutSentence } from "./metered-lead.js";
-import { creditsKeyQualifier, creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
+import { creditsKeyQualifier, creditsSalesEnabled, creditsPayShort, creditsCryptoOn } from "./credits-sales.js";
 import { unspentRefundTrust } from "./credits-page.js";
 import { sellablePacks } from "./credits.js";
 import { OWN_SURFACE_SOURCES, creditsUrlFrom } from "./sale-source.js";
@@ -79,7 +79,14 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   // Every way to pay this page lists, in its first sentence (a search result
   // shows little more): credits only while they are on sale, worded by
   // creditsPayShort like the title.
-  const description = `Pay per call ${credits ? `with prepaid credits (bought by ${creditsPayShort()}), ` : ""}from a wallet in ${RAILS_SHORT}, or free with proof-of-work. From ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, the rest of the 500+ from ${floor}.`;
+  // While credits are on sale it leads with three prices a search result can
+  // quote, each read from the catalog, then the card and the wallet (the
+  // second sentence is worded to fit the 155 characters in either checkout state).
+  const listPrice = (slug) => tools.find((t) => t.slug === slug)?.price || null;
+  const quoted = { search: listPrice("search"), answer: listPrice("answer"), extract: listPrice("extract"), render: listPrice("render"), screenshot: listPrice("screenshot"), ttsLite: listPrice("tts-lite") };
+  const description = credits && quoted.search && quoted.extract && quoted.render
+    ? `Agent402 pricing: web search ${quoted.search} a call, page read ${quoted.extract}, browser render ${quoted.render}. ${creditsCryptoOn() ? "Prepaid credits by card or crypto, or a wallet over x402." : "Pay by card with prepaid credits, or from a wallet over x402."}`
+    : `Pay per call ${credits ? `with prepaid credits (bought by ${creditsPayShort()}), ` : ""}from a wallet in ${RAILS_SHORT}, or free with proof-of-work. From ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, the rest of the 500+ from ${floor}.`;
 
   // -- feature-list helpers --------------------------------------------------
   // On the dark paid card the tick is --accent-lit: panels never take the page accent.
@@ -92,25 +99,30 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   // "Name: what it covers": the name, then the note; on a phone the note takes
   // a muted line of its own under the name instead of wrapping into it. A
   // name that is a route reads as code.
-  const rowLabel = (label) => {
+  // A row with a page of its own links its name to it (`href`).
+  const rowLabel = (label, href = null) => {
     const at = label.indexOf(": ");
-    const name = (n) => (n.startsWith("/") ? `<code>${esc(n)}</code>` : esc(n));
+    const text = (n) => (n.startsWith("/") ? `<code>${esc(n)}</code>` : esc(n));
+    const name = (n) => (href ? `<a href="${esc(href)}" style="color:var(--ink);">${text(n)}</a>` : text(n));
     return at < 0 ? name(label) : `${name(label.slice(0, at))}<span class="pr-note"><span class="pr-sep">: </span>${esc(label.slice(at + 2))}</span>`;
   };
-  const receiptRow = (label, price, isLast) =>
-    `<div class="pr-row" style="display:flex;align-items:baseline;gap:var(--sp-2);padding:var(--sp-3) var(--sp-4h);${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><span>${rowLabel(label)}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:var(--accent);">${esc(price)}</span></div>`;
+  const receiptRow = (label, price, isLast, href = null) =>
+    `<div class="pr-row" style="display:flex;align-items:baseline;gap:var(--sp-2);padding:var(--sp-3) var(--sp-4h);${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><span>${rowLabel(label, href)}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:var(--accent);">${esc(price)}</span></div>`;
 
   const CHEAP_CATEGORIES = new Set(["text", "math", "encoding", "time", "validation", "conversion"]);
+  // A tool's own page, only for a tool this catalog serves. The market data
+  // row stays unlinked: /markets is the blockchain data page.
+  const toolHref = (slug) => (tools.some((t) => t.slug === slug) ? `/tools/${slug}` : null);
   const receiptRows = [
     ["Most tools: text, math, encoding, time, validation, convert", priceLabel(tools, (t) => CHEAP_CATEGORIES.has(t.category))],
     ["Agent memory: write, recall, grant, audit", priceLabel(tools, (t) => t.category === "memory")],
     ["Payments and x402: decode, verify, quote, audit", priceLabel(tools, (t) => t.category === "payments" || t.category === "x402")],
-    ["Article extract: clean markdown out", priceLabel(tools, (t) => t.slug === "extract")],
-    ["Headless browser: render and screenshot (real Chromium)", priceLabel(tools, (t) => t.slug === "render" || t.slug === "screenshot")],
-    ["Web search and cited answers: search, news, answer", priceLabel(tools, (t) => ["search", "search-news", "answer"].includes(t.slug))],
+    ["Article extract: clean markdown out", priceLabel(tools, (t) => t.slug === "extract"), toolHref("extract")],
+    ["Headless browser: render and screenshot (real Chromium)", priceLabel(tools, (t) => t.slug === "render" || t.slug === "screenshot"), toolHref("render")],
+    ["Web search and cited answers: search, news, answer", priceLabel(tools, (t) => ["search", "search-news", "answer"].includes(t.slug)), toolHref("search")],
     [`Market data: ${tools.some((t) => t.slug === "stock-quote") ? "stock and " : ""}crypto quotes, perp funding`, priceLabel(tools, (t) => ["stock-quote", "crypto-price", "perp-funding", "perp-basis"].includes(t.slug))],
-    ["Text to speech: three voice tiers", priceLabel(tools, (t) => ["tts-lite", "tts", "tts-hd"].includes(t.slug))],
-    ["Transcription: audio to text", priceLabel(tools, (t) => ["transcribe", "transcribe-pro"].includes(t.slug))],
+    ["Text to speech: three voice tiers", priceLabel(tools, (t) => ["tts-lite", "tts", "tts-hd"].includes(t.slug)), "/speech"],
+    ["Transcription: audio to text", priceLabel(tools, (t) => ["transcribe", "transcribe-pro"].includes(t.slug)), "/speech"],
   ].filter((r) => r[1]);
 
   // Prices read from the route itself; the metered route's catalog price is
@@ -165,8 +177,23 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
           ${check("No fees and no expiry date")}
           ${check(unspentRefundTrust())}
         </div>
+        <p style="font-size:var(--fs-md);margin:var(--sp-4h) 0 0;"><a id="pricing-pay-per-call" href="/pay-per-call-api" style="color:var(--ink);">How an agent pays per call by card</a></p>
       </div>
 ` : "";
+
+  // The answer under "What each call costs.": the prices people ask for, in
+  // sentences, each figure read from the catalog and each tool linked to its
+  // page. A sentence prints only when every tool it prices is served.
+  const A = (href, text) => `<a href="${esc(href)}" style="color:var(--ink);">${esc(text)}</a>`;
+  const hasSlug = (slug) => tools.some((t) => t.slug === slug);
+  const costsSentences = [
+    quoted.search && quoted.answer ? `A ${A("/tools/search", "web search")} costs ${esc(quoted.search)} per call, and a ${A("/tools/answer", "cited answer")} written from live search results costs ${esc(quoted.answer)} (model-backed).` : "",
+    quoted.extract && quoted.render && quoted.screenshot ? `Reading a ${A("/tools/extract", "web page as markdown")} costs ${esc(quoted.extract)}, a page opened in a ${A("/tools/render", "real browser")} ${esc(quoted.render)}, and a ${A("/tools/screenshot", "screenshot")} ${esc(quoted.screenshot)}.` : "",
+    quoted.ttsLite && hasSlug("tts") && hasSlug("tts-hd") ? `${A("/speech", "Text to speech")} costs ${esc(quoted.ttsLite)} a call on the lite tier, and the two higher tiers are quoted per request from the length of the text (model-backed).` : "",
+  ].filter(Boolean);
+  const costsAnswer = costsSentences.length ? [...costsSentences, credits
+    ? `${A(creditsUrlFrom("", OWN_SURFACE_SOURCES.pricing), "Buy credits")} by ${esc(creditsPayShort())} and each successful call comes off the balance at its list price, or pay each call from a wallet over x402.`
+    : "Each call is paid from a wallet over x402."].join(" ") : "";
 
   const body = `
   <!-- HEAD -->
@@ -224,9 +251,10 @@ ${cardPlan}      <!-- FREE -->
 
   <!-- PRICE BY CATEGORY -->
   <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
-    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-5);">What each call costs.</h2>
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-${costsAnswer ? "3" : "5"});">What each call costs.</h2>${costsAnswer ? `
+    <p id="pricing-answer" style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-5);">${costsAnswer}</p>` : ""}
     <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-md);border-radius:var(--radius);">
-      ${receiptRows.map((r, i) => receiptRow(r[0], r[1], i === receiptRows.length - 1)).join("\n      ")}
+      ${receiptRows.map((r, i) => receiptRow(r[0], r[1], i === receiptRows.length - 1, r[2] || null)).join("\n      ")}
     </div>
     <div class="ml-meta" style="font-size:var(--fs-xs);margin-top:var(--sp-3);"><span>live machine-readable prices</span><span>GET /api/pricing</span><span>GET /openapi.json</span></div>
   </section>

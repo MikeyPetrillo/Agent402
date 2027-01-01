@@ -1661,9 +1661,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       if (acct === undefined) return { content: [{ type: "text", text: "The balance could not be read right now; retry shortly." }], isError: true };
       if (!acct || acct.unavailable) return { content: [{ type: "text", text: `The account behind this sign-in cannot pay right now. See ${manage}.` }], isError: true };
       const out = { balanceUsd: acct.balanceUsd, spentTodayUsd: acct.spentTodayUsd, dailyCapUsd: Number(g.capUsd) || 0, day: acct.day };
-      // Cents, or the four places a metered debit can leave (never rounded to $0.00).
+      // Cents, or the four places a metered debit can leave (never rounded to $0.00); the balance is cut, never more than it holds.
       const usd = (n) => `$${Number(n).toFixed(4).replace(/0{1,2}$/, "")}`;
-      return { content: [{ type: "text", text: `Balance ${usd(out.balanceUsd)}. This app spent ${usd(out.spentTodayUsd)} of its ${usd(out.dailyCapUsd)} daily cap today (UTC ${out.day}). Add credits or change the cap: ${manage}` }], structuredContent: out };
+      return { content: [{ type: "text", text: `Balance ${usd(Math.floor(Number(out.balanceUsd) * 1e4 + 1e-3) / 1e4)}. This app spent ${usd(out.spentTodayUsd)} of its ${usd(out.dailyCapUsd)} daily cap today (UTC ${out.day}). Add credits or change the cap: ${manage}` }], structuredContent: out };
     }
 
     /** Paid tool over native MPP: loopback to the real paid route.

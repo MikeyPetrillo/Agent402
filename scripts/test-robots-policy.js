@@ -165,6 +165,26 @@ try {
     ok(!allows(ua, "/api/index?seller=example.test") && !allows(ua, "/base?seller=example.test"), `${ua} is refused the seller-scoped views`);
   }
   ok((txt.match(/^Disallow:\s*\/api\/\s*$/mg) || []).length === SEARCH.length, "robots.txt closes /api/ in the four search-engine groups and the wildcard group only");
+  // Endpoints only a page's own scripts call (the analytics consent bit, and
+  // the page counter's library, config and event intake under /e/) are closed
+  // in EVERY group: the crawler these were written for follows an AI group,
+  // which the /api/ close never reaches. What an agent reads stays open, and
+  // so does /api/stats, whose figures a page's own text waits on.
+  const PAGE_SCRIPT_ONLY = ["/api/consent-region", "/e/static/array.js", "/e/array/phc_x/config.js", "/e/e/?ip=0"];
+  const AGENT_READS = ["/api/pricing", "/api/stats", "/openapi.json", "/llms.txt", "/llms-full.txt", "/mcp", "/agents.md", "/.well-known/x402"];
+  const EVERY_GROUP = [...new Set([...groups.flatMap((g) => g.agents || []), "some-unnamed-bot/1.0"])].filter((ua) => ua !== "*");
+  ok(EVERY_GROUP.length > 20, `every crawler group is read (${EVERY_GROUP.length} names)`);
+  for (const ua of EVERY_GROUP) {
+    const open = PAGE_SCRIPT_ONLY.filter((p) => allows(ua, p)), shut = AGENT_READS.filter((p) => !allows(ua, p));
+    ok(open.length === 0 && shut.length === 0, `${ua} is kept off the page-script endpoints and keeps what an agent reads${open.length ? ` (open: ${open.join(", ")})` : ""}${shut.length ? ` (closed: ${shut.join(", ")})` : ""}`);
+  }
+  {
+    // Control: the same paths in the wildcard group only leave a named crawler on them.
+    const wildOnly = parseRobots("User-agent: GPTBot\nAllow: /\n\nUser-agent: *\nAllow: /\nDisallow: /api/consent-region\nDisallow: /e/\n");
+    ok(robotsAllows(wildOnly, "GPTBot", "/api/consent-region").allowed && robotsAllows(wildOnly, "GPTBot", "/e/static/array.js").allowed, "control: with the two lines in the wildcard group only, a named crawler is still allowed both");
+    // Control: the /e/ line is a directory, so a page whose path starts with the same letter stays open.
+    ok(["/examples", "/ecosystem", "/e"].every((p) => allows("GPTBot", p) && allows("Googlebot", p)), "control: /e/ closes the directory, not a page whose path begins with e");
+  }
   // Longest-match control: the parser must prefer the longer Allow over the
   // shorter Disallow, or every surface check above would be vacuous.
   const lm = parseRobots("User-agent: *\nAllow: /api/pricing\nDisallow: /api/\n");

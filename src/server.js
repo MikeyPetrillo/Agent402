@@ -68,7 +68,7 @@ setGlobalDispatcher(new UndiciAgent({ allowH2: false, connect: withDistrust({ fa
 import { noteBoot, loopLagStatus, setStallContext, resetLoopLag, stallsInWindow, recentStalls, longStallVerdict, stallAlarmMsFromEnv } from "./loop-lag.js";
 import { runAsJob, activeJobs } from "./active-jobs.js";
 import { contained, containedTurnsSummary, containedTurnsStatus } from "./contained-turn.js";
-import { isReadinessRead, readinessHolds, waitMsFrom, sinceProcessStartMs, directoryWaitMsFrom } from "./health-ready.js";
+import { isReadinessRead, readinessHolds, readinessUnready, boundReleaseLine, waitMsFrom, sinceProcessStartMs, directoryWaitMsFrom } from "./health-ready.js";
 import { installRequestTimingFetch, requestTimingMiddleware, routeTimings, requestsDuring, inFlightCount, responseCounts, currentRequestScope, markWarming, noteListening, buyerKeyOf } from "./request-timing.js";
 import { responseOff, responseOn, responseOnce } from "./response-events.js";
 import { toolFailureMonitor, setIdenticalAnswerReader } from "./tool-failure-monitor.js";
@@ -582,9 +582,18 @@ function lostAnswerRow(req, res) {
   const tx = txFromPaymentResponse(receipt);
   return tx ? { ...own, network: networkFromPaymentResponse(receipt), payer: payerFromRequest(req) || payerFromPaymentResponse(receipt), tx, wire: x402WireOf(req), priceUsd: paidUsdOf(def, req, res, decodeSettleReceipt(receipt)?.network) } : null;
 }
-async function bookLostAnswer(row) {
-  await recordRefundOwed({ ...row, requestId: row.requestId, httpStatus: 499, hangupReason: "answer cut and not kept" });
-  console.warn(`[hangup] CHARGED, ANSWER CUT AND NOT KEPT (${row.slug} rail=${row.wire} tx=${row.tx}) - recorded as owed in the refund ledger`);
+// `lost`: the answer went out whole, was kept for a repeat, and was lost before
+// its window ended (a deploy took the disk it was on and no durable copy can
+// be read): owed, held for review (the note's own words: scripts/refund-run.js
+// isReviewHold), and sent only by hand. One row per payment either way: `held`
+// says whether the row that stands for it is held for review, which is what
+// its 409 says (an older row of the same payment may be the one that stands).
+async function bookLostAnswer(row, { lost = false, cut = false } = {}) {
+  await recordRefundOwed(lostAnswerDebt(row, { lost, cut }));
+  const stands = refundByEvidence(row.tx);
+  const held = stands ? publicRefundStatusOf(stands) === "held" : lost;
+  console.warn(`[hangup] CHARGED, ${lost ? "KEPT ANSWER LOST BEFORE ITS WINDOW ENDED" : "ANSWER CUT AND NOT KEPT"} (${row.slug} rail=${row.wire} tx=${row.tx}) - recorded as owed in the refund ledger${held ? ", held for review" : ""}`);
+  return { held };
 }
 // Every close-before-the-first-byte on a paid request ends here (the hang-up
 // hook's onUndelivered). Either the rail settled it - no forgiveness ticket,
@@ -650,6 +659,7 @@ import { createWeeklyNote } from "./seller-weekly-note.js";
 import { mountWeeklyNoteRoutes } from "./seller-weekly-note-routes.js";
 import { sellerTopics, weeklyNoteOn } from "./seller-weekly-note-copy.js";
 import { noteWeeklyNoteRecords } from "./seller-weekly-note-legal.js";
+import { firstSaleMailOn } from "./seller-first-sale-copy.js";
 import { mountNewsletterRoutes } from "./newsletter-routes.js";
 import { newsletterSecret, newsletterPreviousSecret, newsletterOn, newsletterSender } from "./newsletter-form.js";
 import { sendListEmail } from "./email.js";
@@ -763,7 +773,7 @@ import { createFreeAlerts, alertFormHtml, ALERT_KIND_FOR_REPORT_KIND, hostnameSh
 import { buyerContactCounts } from "./buyer-contacts.js";
 import { payeeTotalsStep, payeeTotalsView, payeeTotalsStore, payeeTotalsReaders, spendingWalletsFromEnv } from "./payee-totals.js";
 import { refundLookup, lookupKeys } from "./refund-lookup.js";
-import { refundAnswerStatus, REMITTED_ANSWER } from "./refund-status-word.js";
+import { publicRefundStatusOf, refundAnswerStatus, REMITTED_ANSWER } from "./refund-status-word.js";
 import { createFollowups } from "./followups.js";
 import { createTweetQueue, tweetQueueOptionsFromEnv } from "./tweet-queue.js";
 import { createXReplyWatch, xReplyWatchOn } from "./x-reply-watch.js";
@@ -812,7 +822,7 @@ import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget, voidDisput
 import { domainPublishesRecord } from "./sponsored-domain.js";
 import { sponsoredPayerVerified } from "./charge-waiver.js";
 import { sponsoredPolicyPage, advertisingTermsPage, advertisingTermsDate } from "./sponsored-listing-copy.js";
-import { anyAdsShown, sellerAdsMode, sellerAdsReadFirst, sellerAdsUsdc, sellerAdUsdcTextsServed, sellerAdTextsServed, sellerAdsForSale, sellerAdPlaceForSale, setSellerAdPlacesFull, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH, sellerAdsFreeWeeks } from "./sponsored-switch.js";
+import { setSellerAdTermsPublished, anyAdsShown, sellerAdsMode, sellerAdsReadFirst, sellerAdsUsdc, sellerAdUsdcTextsServed, sellerAdTextsServed, sellerAdsForSale, sellerAdPlaceForSale, setSellerAdPlacesFull, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH, sellerAdsFreeWeeks } from "./sponsored-switch.js";
 import { createSellerAds, openerKind, SELLER_AD_SLUG } from "./seller-ads.js";
 import { createSettledReader } from "./seller-ad-payments.js";
 import { withPageAd, withHouseCard, marketTopic, runningCards, SPOT_CSS, AD_CACHE } from "./market-ad.js";
@@ -849,7 +859,7 @@ import { directorySavingStatus, submissionSlotStatus, submissionSlotsStatus, NET
 import { sellerLoad, sellerLoadStatus, sendRouterProbe } from "./seller-load.js";
 import { openAtSeller } from "./router-probe.js";
 import { ROUTER_UA } from "./user-agents.js";
-import { startRouterPool, routerPoolStatus, ROUTER_WARM_QUERY } from "./router-pool.js";
+import { startRouterPool, prestartRouterWorkers, routerPoolStatus, ROUTER_WARM_QUERY } from "./router-pool.js";
 import { stopCrawlParse, crawlParseStatus } from "./crawl-parse.js";
 import { discoveryKeptPrevious, warmLocalRouteStatics } from "./x402-index.js";
 import { readOriginMarker } from "./x402-index.js";
@@ -1195,6 +1205,8 @@ import { binaryTypesOf, isBinaryListing, listingMimeTypeOf, responseTypesOf } fr
 import { usedPaymentError } from "./used-payment.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
 import { createIdempotency, implicitReplayAllowed, chargedReplayVerdict, noteChargedAfterServe, RESEND_SERVED_NOTE } from "./idempotency.js";
+import { lostAnswerDebt } from "./idempotency-files.js";
+import { largeAnswerDurableFlush } from "./idempotency-large.js";
 import { mountMcp, mcpClientsSeenSinceBoot, setMcpCors, isMcpPath } from "./mcp-http.js";
 import { directoryCatalog, CLAUDE_DIRECTORY_PATH } from "./claude-directory.js";
 import { claudeDirectoryPage, CLAUDE_DIRECTORY_DOCS_PATH, CLAUDE_DIRECTORY_DOCS_ROBOTS } from "./claude-directory-page.js";
@@ -1207,7 +1219,7 @@ import { docsPage, docsApi, DOCS_SITE_ROUTES, docsSlugs } from "./docs.js";
 import { changelogPage, changelogArchivePage, changelogRss, shownEntries as shownChangelogEntries } from "./changelog.js";
 import { playgroundPage, playgroundToolEntry, PLAYGROUND_TOOL_PATH } from "./playground.js";
 import { payPerCallApiPage, paidMcpToolsPage, comparePage, insiderTradesApiPage, INSIDER_TRADES_PATH, cryptoHistoryStatsApiPage, CRYPTO_HISTORY_STATS_PATH, claudeFilingsPage, CLAUDE_FILINGS_PATH } from "./search-landings.js";
-import { categoryMarkdown, categoriesMarkdownIndex } from "./category-markdown.js";
+import { categoryMarkdown, categoriesMarkdownIndex, usedCategories } from "./category-markdown.js";
 import { apiExplorerPage } from "./api-explorer.js";
 import { sdkPlaygroundPage } from "./sdk-playground.js";
 import { blogIndex, blogPost, blogRss, BLOG_FEED_PATH } from "./blog.js";
@@ -1237,6 +1249,7 @@ import { algorandPage, algorandSellers } from "./algorand-page.js";
 import { CHAIN_PAGES, RETIRED_CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, SELLER_VIEW_ROBOTS, withSellerViewRobots, catalogPayableOn, setChainPageFactsReader, setReputationKeyReader } from "./market-page.js";
 import { sellPage } from "./sell.js";
 import { sellerStatusPage, sellerNotListedPage, statusWordsPage, sellerStatusHref, bareSeller, SELLER_STATUS_PATH, STATUS_WORDS_PATH } from "./seller-status-page.js";
+import { sellerStatusReturnPath } from "./seller-status-words.js";
 import { recordSellerVerification, sellerVerificationStatus } from "./seller-verification.js";
 import { setPayerDustFloorUsd, externalPaymentEventsForAsync, startRevenueLedger, ledgerRecent, ledgerNewestOwn, ledgerSummary, ledgerSummaryAsync, ledgerBuyerRepeat7, ledgerDailyAsync, ledgerBuyersDaily, ledgerBuyersWeekly, ledgerBuyersMonthly, ledgerBuyerConcentration, ledgerBuyerConcentrationIn, buyerDayCounts, ledgerBuyerRetention, ledgerSyncState } from "./revenue-ledger.js";
 import { parseRevenueRange, hasRangeQuery, inWindow, revenueSeriesFirstDay, rangedRevenueDaily, revenueWindowTotals, revenuePageRange, carryPartial, withLightningDays } from "./revenue-range.js";
@@ -1288,7 +1301,7 @@ import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync }
 import { claimPaidCredits, createCardReversalHooks, fulfillPaidReport } from "./card-reversal-hooks.js";
 import { sendFailingEventNotice, sendKeyMailGivenUpNotice, sendUnreadReversalNotice } from "./unread-reversal-notice.js";
 import { isOwnCreditsKey, isOwnCardEmail } from "./own-sales.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, steadyExternalPayersAsync, protectedSlugsAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, payerFirstPaidAt, payerPaidUsd, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage, payerSalesOfTool } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, steadyExternalPayersAsync, protectedSlugsAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, mppSalesAsync, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, payerFirstPaidAt, payerPaidUsd, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage, payerSalesOfTool } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -1535,6 +1548,10 @@ const WALLET_ENS = walletDisplayName(BASE_URL);
 // page and document (src/rails.js setOwnRails): the configured ones from here,
 // and the ones the boot could offer once the paywall is built below.
 const ownRailsHere = !isHostedService(BASE_URL) && !FREE_MODE;
+// Seller ads: another operator's server sells none until it publishes the terms a buyer accepts (OPERATOR_TERMS_URL).
+// Said here, before anything reads the switch (src/sponsored-switch.js imports nothing, so it cannot work this out).
+const OWN_AD_TERMS_URL = isHostedService(BASE_URL) ? "" : operatorIdentity(BASE_URL).termsUrl;
+setSellerAdTermsPublished(isHostedService(BASE_URL) || Boolean(OWN_AD_TERMS_URL));
 if (ownRailsHere) setOwnRails(enabledNetworks(NETWORK).map((n) => PAY_NETWORKS[n]).filter(Boolean));
 // The live facts the boot rail summary prints (src/rail-summary.js `offers`).
 // Function declaration: it is called from the listen callback, after the
@@ -1695,7 +1712,7 @@ const CATALOG = {
     category: "web",
     price: "$0.002",
     description:
-      "Screenshot any public URL in headless Chromium. Returns a PNG image. Use when you need VISUAL evidence (layout, charts, a rendered receipt); when you need the text, extract or render are cheaper and machine-readable. Query params: ?url=https://…&fullPage=true (optional).",
+      "Screenshot any public URL in headless Chromium. Returns a PNG image. Use when you need VISUAL evidence (layout, charts, a rendered receipt); when you need the text, use extract or render, which return it machine-readable. Query params: ?url=https://…&fullPage=true (optional).",
     tags: ["browser", "screenshot", "png", "visual"],
     mimeType: "image/png",
     // The sample the x402 listing carried before it named its bytes; listed
@@ -4566,7 +4583,7 @@ const _xReplyWatch = createXReplyWatch({ isDraining: () => draining });
 _xReplyWatch.start();
 // The switches whose text the legal pages print: the day one moves is the day
 // those pages were last updated (src/legal-switch-days.js).
-void startLegalSwitchDays({ X_REPLY_WATCH: xReplyWatchOn(), FORM_INBOX: formInboxDataServed(), SELLER_ADS: sellerAdsMode() !== "off", SELLER_ADS_REVIEW: sellerAdsReadFirst(), SELLER_ADS_USDC: sellerAdsUsdc(), SELLER_AD_VAT_REGISTER: vatRegisterAsked(), SELLER_ADS_FREE_WEEKS: sellerAdsFreeWeeks(), CREDITS_MPP_PURCHASE: creditsApiPurchaseOn(), NEWSLETTER: newsletterOn(), SELLER_WEEKLY_NOTE: weeklyNoteOn(), WALLET_PAY_BUTTON: Boolean(walletPayPrivacySentence()), CREDITS_LAST_ANSWER: Boolean(lastAnswerPrivacySentence()), A2A_ENDPOINT: a2aEnabled(), REQUEST_BOARD: requestBoardOn(), SELLER_FREE_PREVIEW_TERMS: freePreviewOn() });
+void startLegalSwitchDays({ X_REPLY_WATCH: xReplyWatchOn(), FORM_INBOX: formInboxDataServed(), SELLER_ADS: sellerAdsMode() !== "off", SELLER_ADS_REVIEW: sellerAdsReadFirst(), SELLER_ADS_USDC: sellerAdsUsdc(), SELLER_AD_VAT_REGISTER: vatRegisterAsked(), SELLER_ADS_FREE_WEEKS: sellerAdsFreeWeeks(), CREDITS_MPP_PURCHASE: creditsApiPurchaseOn(), NEWSLETTER: newsletterOn(), SELLER_WEEKLY_NOTE: weeklyNoteOn(), SELLER_FIRST_SALE_MAIL: firstSaleMailOn(), WALLET_PAY_BUTTON: Boolean(walletPayPrivacySentence()), CREDITS_LAST_ANSWER: Boolean(lastAnswerPrivacySentence()), A2A_ENDPOINT: a2aEnabled(), REQUEST_BOARD: requestBoardOn(), SELLER_FREE_PREVIEW_TERMS: freePreviewOn() });
 app.get("/__operator/x-replies.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   try { res.set("Cache-Control", "private, no-store").json(await _xReplyWatch.view()); }
@@ -4717,13 +4734,16 @@ const _weeklyNote = createWeeklyNote({
   adsUrl: () => (sellerAdsForSale() ? `${BASE_URL}${AD_GUIDE_PATH}` : null),
   statusUrl: (key) => `${BASE_URL}${sellerStatusHref(bareSeller(key))}`,
   // /privacy's text goes when the last record does, so its date moves that day.
-  onRecords: (held) => { noteWeeklyNoteRecords(held); void recordLegalSwitches({ "seller-weekly-note-records": held }); },
+  onRecords: (held, first) => { noteWeeklyNoteRecords(held, first); void recordLegalSwitches({ "seller-weekly-note-records": held, "seller-first-sale-records": first }); },
+  // The one email at a first purchase (src/seller-first-sale.js, SELLER_FIRST_SALE_MAIL): a time per seller, nothing else of a purchase.
+  firstBought: (sellers) => listingActivity.firstBought(sellers),
 });
 _weeklyNote.start();
-/** The opt-in form's fields for the answer to a passed owner proof; null while the note is off. */
-function weeklyNoteFormFor(key, digest) { const f = _weeklyNote.formFields(key, digest); return f ? { ...f, from: newsletterSender() } : null; }
+/** The opt-in form's fields for the answer to a passed owner proof; null while the note is off. `firstSale` draws the box for the first purchase email. */
+async function weeklyNoteFormFor(key, digest) { const f = _weeklyNote.formFields(key, digest); return f ? { ...f, from: newsletterSender(), firstSale: await _weeklyNote.firstSaleOpen(key) } : null; }
 mountWeeklyNoteRoutes(app, {
   note: _weeklyNote, express, clientIp, limitedWithRetryAfter, esc: escHtml, operatorAuthed, operatorNotFound,
+  contact: () => newsletterSender().contact,
   page: (title, body) => ledgerShell({ title: `${title} - Agent402`, description: "The weekly note about your listing.", canonical: `${BASE_URL}${SELLER_STATUS_PATH}`, baseUrl: BASE_URL, activePath: "__none__", robots: "noindex, nofollow", extraCss: PAGE_HEAD_CSS, body: `<div class="wrap ml-col" style="padding:var(--head-top) var(--gutter) var(--sp-7);max-width:640px;"><header class="page-head" style="margin-bottom:var(--sp-3);"><h1>${escHtml(title)}</h1></header>${body}</div>${ledgerFooterCompact({ newsletter: false })}` }),
   sameOrigin: (req) => sameOriginWrite(req, SITE_ORIGIN),
   signupLimiter: createRateLimiter("seller-weekly-note-signup", { perMin: 3, perHour: 12 }),
@@ -5024,6 +5044,9 @@ const adAudience = createAdAudience({
 {
   // Ads sold while the owner's phone approval of a refund is not set up: said at boot, and on the operator's list (refundClick).
   if (sellerAdsForSale() && !refundClickReady().ready) console.warn(`[seller-ads] refund approval from the mail's code is NOT READY: missing ${refundClickReady().missing.join("; ")}. Refunds can only be approved with an operator token until it is (docs/operator-actors.md)`);
+  // A self-hosted server: no ad is sold until OPERATOR_TERMS_URL is set, and with it the order form asks the buyer to accept the terms at that address.
+  if (!isHostedService(BASE_URL) && sellerAdsMode() === "on" && !OWN_AD_TERMS_URL) console.warn("[seller-ads] SELLER_ADS=on but no ad is for sale: OPERATOR_TERMS_URL is unset, and a buyer accepts the terms at that address with an order. Publish your own terms, set OPERATOR_TERMS_URL and restart");
+  if (sellerAdsForSale() && !isHostedService(BASE_URL)) console.warn(`[seller-ads] ads are for sale on a self-hosted server: the order form asks each buyer to accept this server's terms, linked to OPERATOR_TERMS_URL (${OWN_AD_TERMS_URL}). Make sure they cover advertising before you take an order`);
   sellerAds.refresh().catch((e) => console.warn(`[seller-ads] store read failed (${String(e?.message || e).slice(0, 80)})`));
   const pass = contained("seller-ads", () => { sellerAds.tick().then(startPayerScreen).catch((e) => console.warn(`[seller-ads] pass failed (${String(e?.message || e).slice(0, 120)})`)); });
   setTimeout(pass, sellerAdsMode() === "off" ? 5 * 60_000 : 1_000).unref();
@@ -6065,6 +6088,7 @@ app.get("/marketplaces", (_req, res) => res.redirect(301, "/marketplace"));
 // payment configuration is intact (wallet present unless we're explicitly in
 // FREE_MODE). Kept O(1) so a flood of probes can't degrade the service.
 let listenedAt = 0;
+let readinessFirstReleased = false;
 const READY_ROUTER_WAIT_MS = Math.max(0, Number(process.env.READY_ROUTER_WAIT_MS ?? 30_000) || 0);
 // The seller index and tool directory warm after a boot; readiness waits for
 // them until this long after PROCESS start (src/health-ready.js), under the
@@ -6080,7 +6104,17 @@ function readinessHeld(now = Date.now()) {
   // Loading includes the worker's warm-up query (src/router-pool.js); a warm-up past its own bound no longer holds.
   try { const st = routerPoolStatus(); routerLoading = Boolean(st.enabled) && !st.loaded && !st.warmupTimedOut; } catch { routerLoading = false; }
   try { directoryReady = !READY_TEST_DIRECTORY_COLD && directoryReadiness().ready !== false; } catch { directoryReady = true; }
-  return readinessHolds({ sinceListenMs: listenedAt ? now - listenedAt : null, sinceStartMs: sinceProcessStartMs(now), routerLoading, routerWaitMs: READY_ROUTER_WAIT_MS, directoryReady, directoryWaitMs: READY_DIRECTORY_WAIT_MS });
+  const state = { sinceListenMs: listenedAt ? now - listenedAt : null, sinceStartMs: sinceProcessStartMs(now), routerLoading, routerWaitMs: READY_ROUTER_WAIT_MS, directoryReady, directoryWaitMs: READY_DIRECTORY_WAIT_MS };
+  const holds = readinessHolds(state);
+  // The first readiness read answered ready, once per process: when a bound
+  // released it with the router or the directory still loading, one line says
+  // so (a deploy that went out slow is then explained by its own log).
+  if (!holds.length && listenedAt && !readinessFirstReleased) {
+    readinessFirstReleased = true;
+    const line = boundReleaseLine({ unready: readinessUnready(state), sinceListenMs: state.sinceListenMs, sinceStartMs: state.sinceStartMs });
+    if (line) console.warn(line);
+  }
+  return holds;
 }
 // /health/ready is the same check as /health?ready=1, for a healthcheck
 // setting that takes a plain path.
@@ -6559,7 +6593,11 @@ app.get("/api/gateway-status", async (req, res) => {
       // every such debt overdue.
       const lnOverdue = overdueLightningEvidence();
       const awaitingClaim = lnOverdue.length ? await refundsAwaitingClaim({ store: lightningInvoices(), hashes: lnOverdue }).catch(() => null) : null;
-      const r = refundAlarmStatus({ owedHours, noticeMinutes, awaitingClaim });
+      // A debt to one of our own wallets or our own credits key (a test
+      // purchase of ours, the CI burner) is left out of the word: nobody is
+      // waiting on it. The row stays owed in the ledger, and nothing repays it
+      // on its own.
+      const r = refundAlarmStatus({ owedHours, noticeMinutes, awaitingClaim, ownPayer: (p) => isOwnWallet(p) || isOwnCreditsKey(p) });
       const card = _humanCheckout ? await _humanCheckout.owedRefunds().catch(() => null) : [];
       // An AWS Marketplace payment that bought no answer and can no longer be
       // retried (src/aws-unanswered.js), on the same notice and aging, while
@@ -6918,7 +6956,7 @@ app.get(`${RECEIPT_FETCH_PATH}/:key`, async (req, res) => {
 // The receipt log (src/receipt-log.js; off unless RECEIPT_LOG=on, and only in
 // paid mode with a receipt key): a daily root over the receipts logged, the
 // list of roots and a receipt's own proof. Off, none of its routes exists.
-const receiptLogMounted = mountReceiptLog(app, { baseUrl: BASE_URL, limiter: createRateLimiter, clientIp, leased, eligible: !FREE_MODE && !!receiptKeys().signer });
+const receiptLogMounted = mountReceiptLog(app, { baseUrl: BASE_URL, limiter: createRateLimiter, clientIp, leased, eligible: !FREE_MODE && !!receiptKeys().signer, freeMode: FREE_MODE });
 // A buyer's own signed spend statement (src/spend-statement.js): free, read
 // only, for the account the request proves (a credits key, a wallet session or
 // a one-time wallet proof), never a parameter. Rate limited per address, and
@@ -7090,7 +7128,7 @@ app.get("/__operator/revenue-by-source", async (req, res) => {
 const revenueTurn = () => new Promise((r) => setImmediate(r));
 const revenueAllTime = ({ awaitRebuild = false } = {}) => memoSurfaceAsync("revenue:allTime", 60_000, async () => {
   const allTime = await ledgerSummaryAsync(revenueWallets()); await revenueTurn();
-  const mpp = mppSales({ detailed: false });
+  const mpp = await mppSalesAsync(); await revenueTurn();
   const sales = await salesSummaryAsync(); await revenueTurn();
   return { allTime, sales, mpp };
 }, { awaitRebuild });
@@ -8307,7 +8345,7 @@ app.post("/__operator/sponsored/end", express.json({ limit: "2kb" }), async (req
     res.json({ ok: true, id, status: c.status, budgetClose: close || { state: "waiting for calls in flight or a dispute being decided" } });
   } catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
-mountSellerAds(app, { ads: sellerAds, audience: adAudience.current, income: () => sellerAdIncomeNow(), baseUrl: BASE_URL, clientIp, htmlCache, operatorAuthed, operatorNotFound, ownTraffic: (req) => isSyntheticRequest(req) || operatorAuthed(req), redact: redactSecrets });
+mountSellerAds(app, { termsUrl: OWN_AD_TERMS_URL, ads: sellerAds, audience: adAudience.current, income: () => sellerAdIncomeNow(), baseUrl: BASE_URL, clientIp, htmlCache, operatorAuthed, operatorNotFound, ownTraffic: (req) => isSyntheticRequest(req) || operatorAuthed(req), redact: redactSecrets });
 async function closeSponsoredBudget(c) {
   const close = await closeCampaignBudget(c, { credits: _credits, recordOwed: recordRefundOwedVerdict });
   if (!close) return null;
@@ -10782,8 +10820,8 @@ app.get(OWNER_DETAIL_PATH, createOwnerDetailRoute({
 app.post(/^\/marketplace\/seller\/(.+)$/, express.urlencoded({ extended: false, limit: "4kb" }), createOwnerPageRoute({
   ownerProof, limiter: ownerProofLimiter,
   sellerOf: (req) => { let raw = ""; try { raw = decodeURIComponent(req.path.slice(SELLER_STATUS_PATH.length + 1)); } catch { return null; } const q = sellerStatusQuery(raw), key = q && !isSelfSellerQuery(q, BASE_URL) ? reputationKeyOf(q) : null; return key && sellerDetail(key) ? key : null; },
-  notHeld: (req, res) => res.redirect(303, req.path), // the page says why
-  render: async ({ key, proven, refused, digest }) => sellerStatusHtml(sellerDetail(key), proven ? { view: await listingActivity.view(key), note: weeklyNoteFormFor(key, digest) } : { refused }),
+  notHeld: (req, res) => res.redirect(303, sellerStatusReturnPath(req.path)), // the page says why; the address is our prefix and the encoded name, never the path as sent
+  render: async ({ key, proven, refused, digest }) => sellerStatusHtml(sellerDetail(key), proven ? { view: await listingActivity.view(key), note: await weeklyNoteFormFor(key, digest) } : { refused }),
 }));
 // The request board (src/request-board.js), off unless REQUEST_BOARD=on: buyers
 // post what they want in fixed fields, listed sellers answer with one of their
@@ -10810,6 +10848,8 @@ const requestBoard = createRequestBoard({
   // One of our own tools, when the search ranks it strongly for the request's words, it fits the topic, its price fits and credits pay for it (src/request-board-own.js).
   ownMatch: createOwnMatch({ catalog: CATALOG, baseUrl: BASE_URL, minScore: 2 * FIND_WEAK_SCORE, find: (text) => findTools(CATALOG, text, { k: 3, baseUrl: BASE_URL, powSlugs: POW_SLUGS }).results || [] }),
 });
+// On with no secret to key its digests with: the page and the feed are served, and every post is refused (503).
+if (requestBoardOn() && !requestBoard.ready()) console.warn("[request-board] REQUEST_BOARD=on but no secret is set (REQUEST_BOARD_SALT, or TELEMETRY_ID_SECRET, POW_SECRET or MPP_SECRET_KEY): the board is shown, and every post and answer is refused with a 503 until one is set");
 // /privacy describes the board while its store holds anything, whatever the switch says (src/request-board-legal.js).
 setBoardDataHeld(() => requestBoard.holdsData());
 requestBoardSurfaces = mountRequestBoard(app, {
@@ -11927,11 +11967,13 @@ app.get("/tools.md", (_req, res) => res.type("text/markdown").set("Cache-Control
 // category here; its tool's copy is /tools/<slug>/index.md (toolMarkdownPath).
 const serveToolMarkdown = toolMarkdownServer({ BASE_URL, CATALOG, POW_SLUGS, retiredPage });
 app.get(/^\/tools\/([a-z0-9-]+)\.md$/, (req, res) => {
-  const md = categoryMarkdown(BASE_URL, CATALOG, req.params[0]);
+  // The category key is taken from our own list (the one equal to the name asked for), so the canonical address below is built from our text, not the request's.
+  const key = usedCategories(CATALOG).find((k) => k === req.params[0]) ?? null;
+  const md = key === null ? null : categoryMarkdown(BASE_URL, CATALOG, key);
   if (!md && serveToolMarkdown(req, res, req.params[0])) return;
   // The 404 names no part of the request: a caller-chosen value is never echoed.
   if (!md) return res.status(404).type("text/plain").send(`No such tool or category. The list: ${BASE_URL}/tools.md\n`);
-  res.type("text/markdown").set("Cache-Control", "public, max-age=3600").send(withFrontMatter(md, `${BASE_URL}/tools/category/${req.params[0]}`));
+  res.type("text/markdown").set("Cache-Control", "public, max-age=3600").send(withFrontMatter(md, `${BASE_URL}/tools/category/${key}`));
 });
 // The task-indexed shop page retired into the catalog; /api/find answers a task.
 app.get("/shop", (_req, res) => res.redirect(301, "/tools"));
@@ -14024,7 +14066,7 @@ app.use(createIdempotency({
   ownerOf: (req) => readerCacheScope(req, { payTo: WALLET_ADDRESS, paymentHeld: paymentHeldByGuard }),
   // A run started from a page or a job keeps its own answer, on its own terms.
   keepsFile: (req) => !saleRunKeyOf(req),
-  lostAnswer: { rowOf: lostAnswerRow, book: bookLostAnswer },
+  lostAnswer: { rowOf: lostAnswerRow, book: bookLostAnswer, standing: (row) => { const r = refundByEvidence(row.tx); return r ? publicRefundStatusOf(r) : null; } },
   contact: COMPANY_MAILBOXES.operator,
   // An answer a model not served here wrote is not handed out here.
   withhold: (req, body) => (answerBlockedHere(CATALOG[`${req.method} ${req.path}`], body) ? { status: 403, body: KEPT_ANSWER_REFUSAL } : null),
@@ -17097,6 +17139,10 @@ console.log(`[upstream-costs] ${upstreamCostsLoaded() ? `loaded (${upstreamCosts
 // after a restart is screened at once; until a list is held it is refused.
 startSanctionsPayoutStore();
 setUnloadedStoresProbe(unloadedStores);
+// The router worker threads import their modules while this boot waits on its
+// stores below; they are sent nothing until startRouterPool, after listen
+// (src/router-pool.js "Early start").
+prestartRouterWorkers();
 {
   const t0 = Date.now();
   const r = await stateStoresReady({ timeoutMs: 15_000 });
@@ -17587,7 +17633,11 @@ let drainDeadlineMs = DRAIN_DEADLINE_MS;
 // reads held; the flush round below waits on that write with the others.
 let boardSaveAtDrain = false;
 function flushStateQueues({ timeoutMs = 10_000 } = {}) {
-  const flushes = [() => TRAFFIC.flush(), flushReceiptLog, receiptStoreFlush, salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSearchCounts(), listingActivity.flush(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushOperatorAccess(), flushOperatorSignInWatch(), flushSignInRecord(), flushBlockingDomains(), flushCreditsKeyWatch(), flushCreditsOps(), flushSvmStructureCounts()]).then(() => flushJsonDocuments({ timeoutMs }))]
+  // A durable copy of a large kept answer still on its way (src/idempotency-durable.js)
+  // is waited for in the same round, under the same bound: one that does not
+  // finish is only a copy not made, and a read of it elsewhere answers busy,
+  // then as lost.
+  const flushes = [() => largeAnswerDurableFlush({ timeoutMs }), () => TRAFFIC.flush(), flushReceiptLog, receiptStoreFlush, salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSearchCounts(), listingActivity.flush(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushOperatorAccess(), flushOperatorSignInWatch(), flushSignInRecord(), flushBlockingDomains(), flushCreditsKeyWatch(), flushCreditsOps(), flushSvmStructureCounts()]).then(() => flushJsonDocuments({ timeoutMs }))]
     .map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } });
   let timer;
   const deadline = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref?.(); });
@@ -17611,6 +17661,11 @@ function shutdown(signal, { code = 0, deadlineMs = DRAIN_DEADLINE_MS } = {}) {
   // does not lose them (src/funnel.js closeOpenDay).
   try { if (FUNNEL.closeOpenDay()) TRAFFIC.persist(); } catch { /* never blocks the drain */ }
   console.log(`${signal} received - closing listener, draining in-flight requests (exit ${code})`);
+  // A container stopped before any readiness read was answered ready: where a
+  // deploy healthcheck reads readiness (ours does), it never passed and this
+  // container never took traffic. One line, so a failed deploy is explained
+  // by its own log.
+  if (signal === "SIGTERM" && !readinessFirstReleased) console.warn(`[ready] SIGTERM ${Math.round(sinceProcessStartMs() / 1000)} s after process start, ${listenedAt ? `${Math.round((Date.now() - listenedAt) / 1000)} s after listen` : "before listen"}, with no readiness read answered ready yet: a deploy healthcheck on /health/ready never passed this container`);
   // Cut off every composite in flight NOW: its upstream calls reject, the
   // handler throws, the buyer sees a 503 (never charged) and the replacement
   // container takes the retry - instead of the run finishing the deploy

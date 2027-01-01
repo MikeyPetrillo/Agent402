@@ -20,7 +20,7 @@
 // descriptions are not shown. The page is noindex: its URL space is
 // seller-chosen text.
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
-import { STATUS_WORD_GROUPS, STATUS_WORDS_PATH, SELLER_STATUS_PATH, LICENSED_MARKET_DATA_NEEDS, SELLER_STATED_LABEL, statusWord, statusWordAnchor, sellerStatusHref, bareSeller, sellerLookupForm, SELLER_LOOKUP_CSS, provenLevelText, PROVEN_LEVEL_WORDS, PROVEN_LEVEL_CHAIN } from "./seller-status-words.js";
+import { MOVE_PROOF_HTML, MOVE_RESULT_HTML, STATUS_WORD_GROUPS, STATUS_WORDS_PATH, SELLER_STATUS_PATH, LICENSED_MARKET_DATA_NEEDS, SELLER_STATED_LABEL, statusWord, statusWordAnchor, sellerStatusHref, bareSeller, sellerLookupForm, SELLER_LOOKUP_CSS, provenLevelText, PROVEN_LEVEL_WORDS, PROVEN_LEVEL_CHAIN } from "./seller-status-words.js";
 import { RECHECK_PATH, WINDOW_DAYS, METRIC_LABELS } from "./seller-reputation.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { OWNER_CHOICE_PATH, OWNER_CHOICE_API } from "./owner-listing-choice.js";
@@ -29,6 +29,7 @@ import { reprobeLabel } from "./crawl-cadence.js";
 import { freePreviewLinkHtml, FREE_PREVIEW_LINK_TEXT, FREE_PREVIEW_LABEL, FREE_PREVIEW_STATUS_SUB, FREE_PREVIEW_STATUS_NONE, FREE_PREVIEW_STATUS_FAILING, FREE_PREVIEW_ERRORS } from "./seller-free-preview-copy.js";
 import { sellerAdMention } from "./seller-ads-copy.js";
 import { OWNER_DETAIL_PATH, OWNER_PROOF_PATH, OWNER_PROOF_FIELD } from "./seller-owner-proof.js";
+import { FIRST_SALE_FIELD, FIRST_SALE_BOX, FIRST_SALE_FINE } from "./seller-first-sale-copy.js";
 import { WEEKLY_NOTE_PATH, NOTE_FORM_TITLE, NOTE_FORM_WHAT, NOTE_FORM_FINE, NOTE_FORM_BUTTON } from "./seller-weekly-note-copy.js";
 import { BOARD_PAGE_PATH } from "./request-board-switch.js";
 import { BOARD_H1, RECORD_LABEL, RECORD_NOTE } from "./request-board-copy.js";
@@ -110,7 +111,7 @@ const HOW_TO_LIST = `<ol>
 </ol>`;
 
 const moveAndRemove = (baseUrl, host) => `<h2 id="move">Move or remove the listing</h2>
-<p><b>Move to a new host.</b> Register the new origin at <a href="/sell#register">/sell</a> with <code>"replaces"</code> naming the old one. The answer says whether your history carries over and, if not, what it needs. The old origin then answers here with where it went.</p>
+<p><b>Move to a new host.</b> While the old host is still listed and answering, register the new one at <a href="/sell#register">/sell</a> with <code>"replaces"</code> naming the old one. ${MOVE_PROOF_HTML} ${MOVE_RESULT_HTML}</p>
 ${codeBlock(`curl -X POST ${baseUrl}/api/index/register \\
   -H 'content-type: application/json' \\
   -d '{"origin":"https://YOUR-NEW-HOST","replaces":"https://${host || "YOUR-OLD-HOST"}"}'`, { name: "the move call", wrap: true })}
@@ -163,7 +164,7 @@ ${shown ? `<h2 id="why">If you expected to be listed</h2>
 }
 
 /** The activity section: the owner's numbers when `view` holds them, else the form that asks for them. */
-/** The weekly note's opt-in (src/seller-weekly-note.js), drawn only in the answer to a passed owner proof and only while the note is on: `note` is its signed form fields and the sender. */
+/** The weekly note's opt-in (src/seller-weekly-note.js), drawn only in the answer to a passed owner proof and only while the note is on: `note` is its signed form fields and the sender, and `note.firstSale` draws the unticked box for the first purchase email. */
 function noteForm(note) {
   const hidden = ["seller", "digest", "exp", "sig"].map((k) => `<input type="hidden" name="${k}" value="${esc(note[k])}">`).join("");
   const from = note.from?.name ? ` From ${esc(note.from.name)}${note.from.postal ? `, ${esc(note.from.postal)}` : ""}${note.from.contact ? `, <a href="mailto:${esc(note.from.contact)}">${esc(note.from.contact)}</a>` : ""}.` : "";
@@ -172,10 +173,11 @@ function noteForm(note) {
 <p>${esc(NOTE_FORM_WHAT)}</p>
 <form class="ss-form" method="post" action="${esc(WEEKLY_NOTE_PATH)}">${hidden}
   <label for="ss-note-email">Your email</label>
-  <input id="ss-note-email" class="ph-no-capture" type="email" name="email" maxlength="254" autocomplete="email" required>
+  <input id="ss-note-email" class="ph-no-capture" type="email" name="email" maxlength="254" autocomplete="email" required>${note.firstSale ? `
+  <label class="ss-check"><input type="checkbox" name="${FIRST_SALE_FIELD}" value="1"><span>${esc(FIRST_SALE_BOX)}</span></label>` : ""}
   <button class="btn btn-secondary" type="submit">${esc(NOTE_FORM_BUTTON)}</button>
 </form>
-<p>${esc(NOTE_FORM_FINE)}${from} <a href="/privacy">Privacy</a></p>`;
+<p>${esc(NOTE_FORM_FINE)}${note.firstSale ? ` ${esc(FIRST_SALE_FINE)}` : ""}${from} <a href="/privacy">Privacy</a></p>`;
 }
 
 function activitySection(baseUrl, host, { view = null, refused = null, note = null } = {}) {

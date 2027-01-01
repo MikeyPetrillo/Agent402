@@ -95,7 +95,7 @@ import requests
 from ._shared import (
     UNSET as _UNSET, Agent402Error, AsyncJobPendingError, BadInputError, CallFailedError, InsufficientFundsError,
     NetworkError, OpenJobs, PaymentRedirectError, PaymentRefusedError, RateLimitedError, RequestFailedError, ResponseTooLargeError,
-    ServerError, SpendingLimitError, UnknownToolError, WalletRequiredError, base_url_setting, credits_key_setting as _credits_key,
+    ServerError, SpendingLimitError, UnknownToolError, WalletRequiredError, PaymentSetupRequiredError, PAYMENT_SETUP_REQUIRED, WALLET_REQUIRED, base_url_setting, credits_key_setting as _credits_key,
     LOST, UnreadCalls, credits_refusal, daily_limit_setting, error_of_answer, max_per_call_setting, network_error, read_credits_balance,
     said_of, tool_error_result, wants_job,
 )
@@ -103,7 +103,7 @@ from ._shared import (
 # The first x402 SDK release with register_policy and the before- and
 # after-creation hooks the spending guard registers.
 _MIN_X402 = "2.0.0"
-__version__ = "0.3.3"
+__version__ = "1.0.0"
 DEFAULT_BASE = "https://agent402.tools"
 # The User-Agent product token that names this package on every request.
 _USER_AGENT = f"agent402-structured-tools-py/{__version__}"
@@ -1618,5 +1618,5 @@ def _for_model(out: Any) -> Any:
 
 __all__ = ["Agent402Toolkit", "agent402_tool_specs", "credits_balance", "tool_error_result", "Agent402Error", "AsyncJobPendingError", "BadInputError",
            "CallFailedError", "InsufficientFundsError", "NetworkError", "PaymentRedirectError", "PaymentRefusedError", "RateLimitedError", "RequestFailedError",
-           "ResponseTooLargeError", "ServerError", "SpendingLimitError", "UnknownToolError", "WalletRequiredError",
+           "ResponseTooLargeError", "ServerError", "SpendingLimitError", "UnknownToolError", "WalletRequiredError", "PaymentSetupRequiredError", "PAYMENT_SETUP_REQUIRED", "WALLET_REQUIRED",
            "DEFAULT_MAX_PER_CALL_USD", "MAX_POW_DIFFICULTY", "MAX_VALIDITY_SECONDS", "__version__", "DEFAULT_BASE"]

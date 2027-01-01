@@ -160,6 +160,58 @@ const outB = await myUsage.handler({}, reqFor(PAYER_B));
 ok(outB.refunds.count === 3 && outB.refunds.rows.every((r) => r.tx === TX_B || r.tx === TX_SEND || r.tx === TX_REF) && outB.refunds.rows.every((r) => !("refunds" in r)), "control: the other wallet sees exactly its own rows");
 try { await myUsage.handler({}, { header: () => undefined }); ok(false, "an unsigned caller is refused"); } catch (e) { ok(e?.statusCode === 400, "an unsigned caller is refused (no refunds without the payment identity)"); }
 
+// ---- a kept answer that was lost: owed on the books, `held` to the public
+// Its 409 says "recorded and held for review, and has not been paid"
+// (src/idempotency-files.js), so the lookup must not read `owed` ("sent to
+// the paying wallet"). Only the public word differs: the row stays owed for
+// the operator's list, the alarm and the refund run, which holds it by its
+// note. Booked as the server books it (lostAnswerDebt, bookLostAnswer).
+const TX_LOST = "0x" + "1c".repeat(32), TX_LOST_CUT = "0x" + "2c".repeat(32), TX_CUT = "0x" + "3c".repeat(32), TX_REVIEW = "0x" + "4c".repeat(32);
+const PAYER_C = "0xCcCCccCCCcCCcCCCcCcCccCcCCCcCcccccccCcC3";
+{
+  const { lostAnswerDebt, KEPT_LOST_REASON, NOT_KEPT_HELD_SENTENCE, notKeptAnswer } = await import("../src/idempotency-files.js");
+  const { REVIEW_HELD_REASON, publicRefundStatusOf, publicRefundStatus } = await import("../src/refund-status-word.js");
+  const { isReviewHold, planRefunds, REVIEW_HOLD } = await import("./refund-run.js");
+  const { refundAlarmStatus } = await import("../src/refund-ledger.js");
+  const rowOf = (tx) => ({ slug: "lost-tool", network: "eip155:8453", payer: PAYER_C, priceUsd: 0.4, tx, wire: "x402" });
+  const alarm0 = refundAlarmStatus({ now: Date.now() + 20 * 60_000 }).owedCount;
+  recordRefundOwed(lostAnswerDebt(rowOf(TX_LOST), { lost: true }));
+  recordRefundOwed(lostAnswerDebt(rowOf(TX_LOST_CUT), { lost: true, cut: true }));
+  recordRefundOwed(lostAnswerDebt(rowOf(TX_CUT)));
+  // An existing review-hold class (a referral row's note): its 409 says "recorded as owed", and so does its lookup.
+  recordRefundOwed({ ...rowOf(TX_REVIEW), httpStatus: 499, hangupReason: "referral unproven", note: "held for review: the settle is not proven as this route's sale" });
+  ok(REVIEW_HELD_REASON === KEPT_LOST_REASON, `the lookup's held class is the reason the lost-answer row carries (${REVIEW_HELD_REASON})`);
+  const lost = refundLookup(TX_LOST), lostCut = refundLookup(TX_LOST_CUT);
+  ok(lost.status === "held" && lost.found === true && lost.refundTx === null && lost.priceUsd === 0.4 && lost.refunds.length === 1 && lost.refunds[0].status === "held" && lost.note === "A refund is recorded and held for review; it has not been paid.", `a lost-answer row reads held in the lookup, with the held sentence (${lost.status}: ${lost.note})`);
+  ok(lostCut.status === "held" && lostCut.refunds[0]?.status === "held", `so does one whose first send was cut short (${lostCut.status})`);
+  ok(!/owed|sent to the paying wallet/i.test(JSON.stringify(lost)) && !/kept answer|lost-tool|window|hangup/i.test(JSON.stringify(lost)), "its answer never says owed or sent, and carries no note, reason or tool");
+  const said = notKeptAnswer({ charged: { tx: TX_LOST }, lost: true }, { contact: "help@example.com" });
+  ok(NOT_KEPT_HELD_SENTENCE === "A refund of the charge is recorded and held for review, and has not been paid" && said.refundOwed === true && said.hint.includes(`${NOT_KEPT_HELD_SENTENCE}: to ask about it, write to help@example.com`) && !/sent by hand|repaid|owed back/.test(said.hint), `the 409 that booked it says the same and promises no payment (${said.hint.slice(0, 220)})`);
+  const cutSaid = notKeptAnswer({ charged: { tx: TX_CUT } }, { contact: "help@example.com" });
+  ok(/The charge is owed back to you and is repaid by hand: to ask about it,/.test(cutSaid.hint) && !cutSaid.hint.includes(NOT_KEPT_HELD_SENTENCE), "control: the 409 of an answer cut and not kept still says owed back");
+  ok(refundLookup(TX_CUT).status === "owed" && refundLookup(TX_REVIEW).status === "owed", "control: an answer cut and not kept, and a row of another review-hold class, read owed as before");
+  // The books are unchanged: owed for the operator, the alarm and the refund run.
+  const mineC = listRefunds({ status: "owed", limit: 500 }).filter((r) => r.payer === PAYER_C);
+  const ledgerLost = mineC.filter((r) => r.evidence === TX_LOST || r.evidence === TX_LOST_CUT);
+  ok(ledgerLost.length === 2 && ledgerLost.every((r) => r.status === "owed" && r.hangupReason === KEPT_LOST_REASON && isReviewHold(r)), "on the ledger both rows are owed (the operator's owed list shows them), with the note the refund run holds on");
+  ok(refundAlarmStatus({ now: Date.now() + 20 * 60_000 }).owedCount === alarm0 + 4, "the refunds-owed alarm counts them like any owed refund");
+  const plan = planRefunds(mineC), planWith = planRefunds(mineC, { includeReviewHolds: true });
+  const heldTx = (plan.held[REVIEW_HOLD] || []).map((r) => r.evidence).sort();
+  ok(heldTx.join() === [TX_LOST, TX_LOST_CUT, TX_REVIEW].sort().join() && !plan.send.some((x) => [TX_LOST, TX_LOST_CUT].includes((x.row || x).evidence)) && !planWith.held[REVIEW_HOLD], `the refund run holds them for review until a person includes review holds (${heldTx.length} held)`);
+  // The word follows the row once a person has acted on it.
+  const mineView = ownRefundsView(mineC);
+  ok(mineView.rows.filter((r) => r.status === "held").length === 2 && mineView.owedUsd === 0.8, `the payer's own listing names them held and totals as owed only what is promised (${mineView.owedUsd})`);
+  const lostRow = refundByEvidence(TX_LOST), cutRow = refundByEvidence(TX_LOST_CUT);
+  ok(publicRefundStatusOf({ ...lostRow, status: "sending" }) === "sending" && publicRefundStatusOf({ ...lostRow, status: "paid" }) === "paid" && publicRefundStatusOf({ ...lostRow, status: "blocked" }) === "held" && publicRefundStatusOf(null) === publicRefundStatus(undefined), "only an owed row of the class reads held: sending, paid and blocked read as they always did");
+  ok(markRefundVoid(cutRow.id, "answer sent after all; the earlier debt is void") && refundLookup(TX_LOST_CUT).status === "void", "a lost-answer row voided because the answer was served after all reads void");
+  ok(claimRefundForSend(lostRow.id) && refundLookup(TX_LOST).status === "sending", "and one a reviewer released reads sending once the refund run has claimed it");
+  // The 409 of a call whose answer is not held follows the row: a debt already paid is not said to be owed.
+  const at409 = (refund, note = { charged: { tx: TX_LOST }, lost: true }) => notKeptAnswer(note, { contact: "help@example.com", refund });
+  const words = { owed: [true, /is owed back to you/], held: [true, /held for review, and has not been paid/], sending: [true, /is being sent: to ask/], paid: [false, /A refund of the charge has been paid: to ask/], remitted: [false, /unclaimed property program/], void: [false, /If the answer did not reach you, write to/] };
+  ok(Object.entries(words).every(([w, [owes, re]]) => at409(w).refundOwed === owes && re.test(at409(w).hint) && (owes || !/owed back|has not been paid/.test(at409(w).hint))), `the 409 says what the refund row says now, and a paid, remitted or void one is not owed (${at409("paid").hint.slice(0, 260)})`);
+  ok(at409(null).refundOwed === true && at409(null).hint.includes(NOT_KEPT_HELD_SENTENCE) && at409("paid", { charged: null }).refundOwed === false && !/has been paid/.test(at409("paid", { charged: null }).hint), "control: a row not read keeps what the booking found, and a call with no debt names none");
+}
+
 // ---- the route, booted: free, same shape, rate limited
 // stores: false: the server reads the ledger this process wrote above.
 let log = "";
@@ -179,6 +231,8 @@ try {
   ok(p.status === 200 && (await p.json()).status === "owed", "POST with { tx } answers the same");
   const u = await (await fetch(`${base}/api/refunds/lookup?tx=0x${"99".repeat(32)}`)).json();
   ok(u.status === "none" && Object.keys(u).join() === Object.keys(gj).join(), "unknown tx over HTTP: status none, same key set");
+  const hl = await (await fetch(`${base}/api/refunds/lookup?tx=${TX_REVIEW}`)).json();
+  ok(hl.status === "owed", "control over HTTP: a row of another review-hold class reads owed");
   const bad = await fetch(`${base}/api/refunds/lookup?tx=0xa1a1`);
   ok(bad.status === 400, "a malformed tx is a 400");
   const short = await fetch(`${base}/api/refunds?tx=${TX_SEND}`);
@@ -214,10 +268,11 @@ try {
     ok(r?.status === 200 && typeof rj?.status === "string" && rj.tx === ex, `openapi ${path} publishes a tx example the server answers 200 to (${r?.status ?? "no example"})`);
   }
   const llms = await (await fetch(`${base}/llms.txt`)).text();
-  // The short index names it by link alone (src/seo.js LINK_ONLY); its clause is in llms-full.txt, read below.
-  ok(/^- \[\/api\/refunds\]\([^)\s]*\/api\/refunds\?tx=\)$/m.test(llms), "llms.txt names the refund lookup by its link");
+  // The short index names it by its request alone (src/seo.js REQUEST_ONLY); its clause is in llms-full.txt, read below.
+  // Code-marked, never a link: the bare address (?tx= with no value) answers 400 when followed.
+  ok(/^- `GET \/api\/refunds\?tx=<transaction>`$/m.test(llms) && !/\]\([^)\s]*\/api\/refunds\?tx=\)/.test(llms), "llms.txt names the refund lookup by its request, code-marked");
   const llmsFull = await (await fetch(`${base}/llms-full.txt`)).text();
-  ok(/\/api\/refunds\]\([^)]*\/api\/refunds\?tx=\): free refund status of one transaction's payments/.test(llmsFull) && /`refunds` \(every refund recorded for that transaction/.test(llmsFull) && !/free refund status for one payment/.test(llms + llmsFull), "llms-full.txt names it the same way, with the refunds list");
+  ok(/^- `GET \/api\/refunds\?tx=<transaction>`: free refund status of one transaction's payments/m.test(llmsFull) && !/\]\([^)\s]*\/api\/refunds\?tx=\)/.test(llmsFull) && /`refunds` \(every refund recorded for that transaction/.test(llmsFull) && !/free refund status for one payment/.test(llms + llmsFull), "llms-full.txt names it the same way, with the refunds list");
   let limited = null, n = 0;
   for (let i = 0; i < 40 && !limited; i++) { const r = await fetch(`${base}/api/refunds${i % 2 ? "/lookup" : ""}?tx=0x${"98".repeat(32)}`); n++; if (r.status === 429) limited = r; }
   // Retry-After is the whole seconds until the oldest lookup of the limiter's

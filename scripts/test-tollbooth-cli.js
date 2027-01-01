@@ -15,7 +15,6 @@
 //     network, PAYTO without a facilitator = quote-only with a warning).
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { Receipt } from "mppx";
@@ -26,6 +25,7 @@ import { wrapFetchWithPayment } from "@x402/fetch";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { buildCliX402Middleware, CLI_NETWORKS } from "../tollbooth/index.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { solvePowAsync } from "../client/pow-solver.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0;
@@ -292,10 +292,16 @@ ok(paidX.status === 200 && paidX.headers.get("x-tollbooth-paid") === "x402", `st
 ok(facCalls.settle.length === 2, `x402 buy settled too (settles=${facCalls.settle.length})`);
 
 // PoW first, facilitator untouched
-const lz = (buf) => { let n = 0; for (const b of buf) { if (b === 0) { n += 8; continue; } let x = b; while ((x & 0x80) === 0) { n++; x <<= 1; } break; } return n; };
-const solve = (chal, diff) => { let n = 0; while (lz(createHash("sha256").update(`${chal}:${n}`).digest()) < diff) n++; return n; };
+// Solved as the shipped client solves it, on a worker thread with this
+// thread's event loop free (client/pow-solver.js). A search on this thread
+// holds the loop for as long as it runs (18 bits by default, no upper bound),
+// and past 6 s the server closes the kept connection (Node's 5 s keep-alive
+// and its 1 s buffer; a server in this process does so in its first turn
+// after the search), so the request that carries the solution is lost with
+// it: "fetch failed" (scripts/test-tollbooth-runtime.js read it on 2026-12-28).
+const solve = (challenge, difficulty) => solvePowAsync({ challenge, difficulty });
 const q = await (await fetch(`${B}/page`)).json();
-const sol = `${q.proofOfWork.token}:${solve(q.proofOfWork.challenge, q.proofOfWork.difficulty)}`;
+const sol = `${q.proofOfWork.token}:${await solve(q.proofOfWork.challenge, q.proofOfWork.difficulty)}`;
 const before = { v: facCalls.verify.length, s: facCalls.settle.length };
 const rp = await fetch(`${B}/page`, { headers: { "X-Pow-Solution": sol } });
 ok(rp.status === 200 && rp.headers.get("x-tollbooth-paid") === "pow", "proof-of-work still passes free");

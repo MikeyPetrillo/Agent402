@@ -22,11 +22,11 @@
 import { Agent402, Agent402Error, errorOfAnswer, agent402ErrorOf, isNetworkFailure, noteHost, normalizeCreditsKey, creditsKeySetting, baseUrlSetting, maxPerCallSetting, creditsPayFor } from "agent402-client";
 // The error family of agent402-client: every failure of a tool call is an
 // Agent402Error with a stable `code`, the same classes the client throws.
-export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
+export { Agent402Error, ERROR_CODES, PAYMENT_SETUP_REQUIRED, WALLET_REQUIRED, WalletRequiredError, PaymentSetupRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
 
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-action-provider/0.5.2";
+const USER_AGENT = "agent402-action-provider/0.6.0";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It

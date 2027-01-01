@@ -14,6 +14,8 @@ via built-in proof-of-work - no wallet, no API keys. Live-data tools (market
 data, web search, EDGAR, on-chain) are paid: from a prepaid credits key bought by
 card, or in USDC from a wallet.
 
+> **Breaking in 1.0.0:** the error code `"WALLET_REQUIRED"` is now `"PAYMENT_SETUP_REQUIRED"`. See [When a call fails](#when-a-call-fails).
+
 ## Quickstart
 
 ```bash
@@ -109,7 +111,7 @@ sent and its outcome is not known) say the rest. The codes are the ones `agent40
 |---|---|---|
 | `INSUFFICIENT_FUNDS` | `InsufficientFundsError` | The paying wallet holds too little for this call. `needs` names the network, the asset and the amount. |
 | `PAYMENT_REFUSED` | `PaymentRefusedError` | Another HTTP 402. `reason` says why: from a credits key, `unknown` (the key is not recognized), `insufficient` (its balance is too low), a limit set on it, or a tool that takes a wallet only. |
-| `WALLET_REQUIRED` | `WalletRequiredError` | The tool is paid and no credits key or wallet was passed. |
+| `PAYMENT_SETUP_REQUIRED` | `WalletRequiredError`, `PaymentSetupRequiredError` | `e.code` is `PAYMENT_SETUP_REQUIRED` when a tool needs a way to pay. A credits key, bought by card, pays for most paid tools. A few take only a wallet. **Breaking in 1.0.0:** `e.code` was `"WALLET_REQUIRED"`. Code that compares `e.code` with the string `"WALLET_REQUIRED"` stops matching once you update: compare with `"PAYMENT_SETUP_REQUIRED"`. With `return_errors=True`, `error["code"]` in the result changed the same way. Code that checks `isinstance(e, WalletRequiredError)` keeps working. The old string is on the error as `e.legacy_code`. |
 | `BAD_INPUT` | `BadInputError` | The server refused the input. |
 | `UNKNOWN_TOOL` | `UnknownToolError` | The catalog has no tool with that slug. |
 | `SPENDING_LIMIT` | `SpendingLimitError` | One of your caps refused the call. `limit` names it. |

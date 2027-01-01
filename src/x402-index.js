@@ -2070,7 +2070,10 @@ export function __leftListingForTest({ flush = false, forget = false } = {}) {
 // A dropped route is remembered so the next crawl's merge cannot restore it.
 // A "miss" mark hides only undeclared rows, so a route the seller declares
 // again is listed again at once; a "410" mark hides the route either way. Both
-// lapse after GONE_ROUTE_TTL_MS, and the route is probed afresh.
+// lapse after GONE_ROUTE_TTL_MS, and the route is probed afresh. While the
+// seller's own documents still list a route hidden by a 410 (one 410 can be a
+// bad deploy), it is asked again about once a day and listed again only on a
+// live 402 (reaskDeclaredGone); a route nobody declares waits for the lapse.
 // A "withdrawn" mark is the seller's manifest taking a route back (see
 // manifestWithdrawalSteps): keyed by path under the verb "*", it hides every
 // row on that path whatever its source, never lapses on the clock, outlives a
@@ -2078,6 +2081,10 @@ export function __leftListingForTest({ flush = false, forget = false } = {}) {
 // path again.
 export const GONE_ROUTES_FILE = process.env.GONE_ROUTES_FILE || "/data/x402-gone-routes.json";
 export const GONE_ROUTE_TTL_MS = 30 * 24 * 3600 * 1000;
+/** How long after a 410, or after the last re-ask, a declared route is asked again. */
+export const GONE_REASK_AFTER_MS = 24 * 3600 * 1000;
+/** The most hidden routes one crawl of a seller asks again. */
+export const GONE_REASK_PER_CRAWL = 3;
 const GONE_ROUTES_MAX = 20_000;
 // The most withdrawn marks one party holds (its origins together, keyed on
 // operatorKey: the registrable domain, so subdomains and ports are one
@@ -2232,6 +2239,8 @@ const GONE_VIA_LIVE_PROOF = "live-proof";
 function goneValueOf(v) {
   const m = { at: Number(v.at), kind: goneKindOf(v.kind) };
   if (v.via === GONE_VIA_LIVE_PROOF && m.kind === "miss") m.via = GONE_VIA_LIVE_PROOF;
+  // When a route hidden by a 410 was last asked again (reaskDeclaredGone).
+  if (m.kind === "410" && Number(v.asked) > m.at) m.asked = Number(v.asked);
   return m;
 }
 const GONE_ADAPTER = {
@@ -2303,16 +2312,16 @@ function makeWithdrawnRoom(origin) {
 }
 /** Set a mark. A new withdrawn mark is always set: room is made by
  *  makeWithdrawnRoom. Answers true. */
-function setGoneMark(origin, method, route, at, kind, via) {
+function setGoneMark(origin, method, route, at, kind, via, asked) {
   const k = goneKey(origin, method, route);
   if (goneKindOf(kind) === "withdrawn" && goneRoutes.get(k)?.kind !== "withdrawn") makeWithdrawnRoom(origin);
   goneRoutes.delete(k);
   while (goneRoutes.size >= GONE_ROUTES_MAX) goneRoutes.delete(goneRoutes.evictionKey());
-  goneRoutes.set(k, goneValueOf({ at, kind, via }));
+  goneRoutes.set(k, goneValueOf({ at, kind, via, asked }));
   return true;
 }
-export function markRouteGone(origin, method, route, { at = Date.now(), kind = "410", soon = false, via } = {}) {
-  setGoneMark(origin, method, route, at, kind, via);
+export function markRouteGone(origin, method, route, { at = Date.now(), kind = "410", soon = false, via, asked } = {}) {
+  setGoneMark(origin, method, route, at, kind, via, asked);
   if (soon) persistGoneRoutesSoon(); else persistGoneRoutes();
 }
 
@@ -5186,6 +5195,19 @@ function openapiPathNeverSold(path) {
   for (const word of UNSOLD_PATH_WORDS) if (lower.startsWith(word, 1)) return true;
   return false;
 }
+/** Whether an operation that says nothing of payment may still ask for it:
+ *  its route is a template, or it documents a 402 answer. */
+function silentOperationMayCharge(op, route) {
+  if (URL_TEMPLATE_RE.test(String(route || ""))) return true;
+  const answers = op?.responses;
+  return Boolean(answers) && typeof answers === "object" && Object.hasOwn(answers, "402");
+}
+/** Whether a row counts in paidToolCount: every row not marked free, except a
+ *  template whose documents say neither a price nor that it is paid. */
+function countsAsPaid(t) {
+  if (t.paid === false) return false;
+  return t.paid === true || priceToMicroUsd(t.price) != null || t.pricing !== undefined || !URL_TEMPLATE_RE.test(String(t.route || ""));
+}
 function* normaliseOpenapiToolsSteps(openapi, originUrl) {
   if (!openapi || typeof openapi !== "object" || !openapi.paths) return [];
   const base = openapiBasePath(openapi, originUrl);
@@ -5304,7 +5326,11 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
         // sibling is free (paid:false) - the seller's own free routes list
         // rather than vanish. An explicit `x-payment-required: false` reads
         // free the same way; a priced or payment-declared op reads paid.
-        ...(documentDistinguishesPaidOperations ? { paid: pay.paid ?? false } : {}),
+        // Two silent operations are not free, so they carry no `paid`: one
+        // that documents a 402 answer, and a template, whose path may stand
+        // for routes the seller prices one by one ("/api/agents/{kind}"
+        // beside a priced "/api/agents/yields", reported 2026-12-31).
+        ...(documentDistinguishesPaidOperations && (pay.paid != null || !silentOperationMayCharge(op, pathStr)) ? { paid: pay.paid ?? false } : {}),
         ...answerTuple,
         ...sendTuple,
       });
@@ -7073,6 +7099,9 @@ function templateRouteSlug(route) {
   return bare.split("/").join("-");
 }
 
+// How many paid instances of a template its seller marks free are listed.
+const FREE_TEMPLATE_PAID_ROWS = 5;
+
 export function mergeOpenapiIntoBazaar(openapiTools = [], bazaarTools = [], { allRoutes = [], ownRoutes = [] } = {}) {
   return runSteps(mergeOpenapiIntoBazaarSteps(openapiTools, bazaarTools, { allRoutes, ownRoutes }));
 }
@@ -7126,6 +7155,7 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
   // path in order, never the order the registry happened to send them in (an
   // operation with no price of its own flipped between its instances' prices).
   const standsFor = new Map(); // operation, or "METHOD template" -> { at, b }
+  const paidBeside = new Map(); // a template marked free -> [{ at, b }], its paid instances kept as rows
   const outranks = (b, held) => {
     const p = priceToMicroUsd(b.price) ?? -1, h = priceToMicroUsd(held.price) ?? -1;
     return p !== h ? p > h : String(b.route) < String(held.route);
@@ -7247,6 +7277,18 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
     // outranks) becomes the operation's row (templated route, registry payment
     // truth); every other instance of the same operation is dropped.
     const t = templateMatch(b, templatedOps);
+    // A template the seller marks free takes no paid instance: the settled
+    // route stays its own row at its own price, and the template stays free.
+    // At most FREE_TEMPLATE_PAID_ROWS of them (the first by outranks), since a
+    // registry names every settled item of a template.
+    if (t && t.paid === false && priceToMicroUsd(b.price) > 0) {
+      const kept = paidBeside.get(t) || [];
+      if (!kept.length) paidBeside.set(t, kept);
+      if (kept.length < FREE_TEMPLATE_PAID_ROWS) { kept.push({ at: merged.length, b }); return withoutRegistryContracts(b); }
+      const last = kept.reduce((x, y) => (outranks(x.b, y.b) ? y : x));
+      if (outranks(b, last.b)) { last.b = b; merged[last.at] = withoutRegistryContracts(b); }
+      return null;
+    }
     if (t) {
       if (used.has(t) && !standsFor.has(t)) return null; // the registry names the template itself
       used.add(t);
@@ -8248,6 +8290,70 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
   }
   return enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudget, maxProbes, onProbed, deadlineAt, redirectedTo, probeExamples, candidatePass, gated, x402Listed, laneTurn, copyOnWrite });
 }
+/**
+ * Ask again the routes of `tools` a 410 hid while the seller's own documents
+ * still list them: each about once a day, at most GONE_REASK_PER_CRAWL a
+ * crawl, the longest unasked first, one after another and inside the crawl's
+ * probe budget and the seller's load controls. Only a live 402 takes the mark
+ * away (the row then stays and the ordinary pass reads its quote); another 410
+ * renews it, and any other answer leaves the route hidden. Runs before the
+ * marked rows are dropped.
+ */
+async function reaskDeclaredGone(tools, originUrl, probeOrigin, { deadlineAt, probeExamples, gated, x402Listed, laneTurn }) {
+  if (!goneRoutes.size || !(liveQuoteBudget > 0)) return;
+  const now = Date.now();
+  const due = laneSpan("crawl-gone-reask", () => {
+    const out = new Map();
+    let postMarks = null;
+    for (const t of tools) {
+      if (!t || t.declared !== true || typeof t.route !== "string" || !t.route.startsWith("/") || t.seller === LOCAL_SELLER) continue;
+      const m = goneMark(originUrl, t.method, t.route, now);
+      if (m?.kind !== "410" || now - (m.asked || m.at) < GONE_REASK_AFTER_MS || withdrawnMark(originUrl, t.route) || sellerDeclaresFree(t)) continue;
+      const own = String(t.method || "GET").toUpperCase();
+      if (!quoteProbeVerbsFor(t, x402Listed, postMarks ||= postMarksOf(tools, x402Listed)).includes(own)) continue;
+      const k = `${own} ${t.route}`;
+      if (!out.has(k)) out.set(k, { t, m, own });
+    }
+    return [...out.values()].sort((a, b) => (a.m.asked || a.m.at) - (b.m.asked || b.m.at)).slice(0, Math.min(GONE_REASK_PER_CRAWL, liveQuoteBudget));
+  });
+  for (const { t, m, own } of due) {
+    if (deadlineAt > 0 && Date.now() >= deadlineAt) return;
+    let said = null, live = false, asked = false;
+    for (const { target, method, body } of probeAttemptsFor(probeOrigin, t, { example: probeExampleFor(probeExamples, "POST", t.route) })) {
+      if (method !== own) continue;
+      if (deadlineAt > 0 && Date.now() >= deadlineAt) break;
+      try {
+        const { res } = await probeSellerRoute(target, {
+          method,
+          headers: { Accept: "application/json", ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
+          ...(method === "POST" ? { body } : {}),
+          load: { kind: "quote", gate: gated, chargeTo: originUrl },
+        });
+        if (!asked) { asked = true; liveQuoteBudget--; }
+        said = res.status;
+        if (res.status === 402) {
+          const text = await readTextCapped(res, 64_000).catch(() => "");
+          if (laneTurn) await laneTurn();
+          live = isMppChallenge(res.headers.get("www-authenticate"))
+            || Boolean(quoteFromAccepts(acceptsOfChallenge(challengeFromLive402({ header: res.headers.get("payment-required"), body: text }))));
+          if (!live) said = "402 with no readable quote";
+        } else await res.body?.cancel?.().catch?.(() => {});
+      } catch (e) {
+        if (e?.sellerLoadSkip) { if (!asked) return; break; } // not sent: left for the next crawl
+        if (!asked) { asked = true; liveQuoteBudget--; }
+        said = probeFailureCode(e);
+      }
+      // One body at most, and nothing more after an answer that settles it.
+      if (method === "POST" || said === 200 || said === 402 || said === 410) break;
+    }
+    if (!asked) return;
+    const since = new Date(m.at).toISOString();
+    if (live) clearGoneMark(originUrl, own, t.route);
+    else if (said === 410) markRouteGone(originUrl, own, t.route, { kind: "410" });
+    else markRouteGone(originUrl, own, t.route, { kind: "410", at: m.at, asked: Date.now() });
+    console.log(`[x402-index] gone-reask: ${originUrl}${t.route} is in the seller's own documents and hidden since ${since} after ${own} 410; asked again, answered ${said}: ${live ? "listed again" : "still hidden"}`);
+  }
+}
 async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudget, maxProbes, onProbed, deadlineAt, redirectedTo, probeExamples, candidatePass, gated, x402Listed, laneTurn, copyOnWrite }) {
   // copyOnWrite: `tools` are rows a stored entry holds (a read that keeps its
   // rows). The list is a new array, and a row a pass or probe would write is
@@ -8258,6 +8364,8 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
     // that is not the stored one is copied whole.
     tools = held === tools ? tools.slice() : tools.map((t) => (t && typeof t === "object" ? { ...t } : t));
   }
+  // A re-registration or a re-price has its own rule (it clears the marks).
+  if (!ignoreBudget) await reaskDeclaredGone(tools, originUrl, probeOrigin, { deadlineAt, probeExamples, gated, x402Listed, laneTurn });
   // The passes over every row before the probes (the gone-route drop, the
   // hold and ask carries, the POST marks and, with no pass runner handed in,
   // the candidate pick) are one stretch, timed as the span `crawl-quote-prep`
@@ -15175,7 +15283,7 @@ function* sellerListingFieldsSteps(tools, bazaarRows) {
     for (const t of l === 0 ? tools : bazaarRows) {
       if (l === 0) {
         if (t.paid !== undefined) flagged = true;
-        if (t.paid !== false) paid++;
+        if (countsAsPaid(t)) paid++;
       }
       const ns = t.networks || [];
       if (Array.isArray(ns)) { for (const x of ns) if (servableNetwork(x)) networks.add(x); } else if (servableNetwork(ns)) networks.add(ns);
@@ -15564,7 +15672,7 @@ function sellerDetailOf(origin, v, rows = null) {
       ? { declaredToolCount: manifestToolCount(v.manifest), declaredToolCountNote: "the tool count the seller's own manifest states (capabilities.tools); toolCount is the routes this index holds and returns" }
       : {}),
     ...(v.tools?.some((t) => t.paid !== undefined)
-      ? { paidToolCount: v.tools.filter((t) => t.paid !== false).length }
+      ? { paidToolCount: v.tools.filter(countsAsPaid).length }
       : {}),
     fetchedAt: v.fetchedAt ?? null,
     error: v.error || null,
@@ -15646,7 +15754,7 @@ function sellerDetailOf(origin, v, rows = null) {
     healthWindow: HEALTH_WINDOW,
     priceLegend: PRICE_FIELDS_LEGEND,
     paywallEvidenceLegend: PAYWALL_EVIDENCE_LEGEND,
-    listingLegend: "Per tool: declared = your own manifest, OpenAPI, agents.json or llms.txt names the route; source = manifest, or registry for a row minted by a settled payment (omitted for rows read from your OpenAPI, agents.json or llms.txt); lastVerifiedAt = when the route last answered us live. A route you do not declare must answer a live 402 at least every 7 days: one that answers our reads without a 402 for 7 days leaves the listing (we read a route about once a week, so that takes about two weeks or more), as does one whose method answers 404 or 405 twice at least an hour apart, or 410 once. A 410 removes even a declared route. A route your /.well-known/x402 listed and no longer lists leaves the listing at our next complete read of it, whatever else lists it, and returns when the manifest lists it again. Re-registering at /sell re-checks every route now.",
+    listingLegend: "Per tool: declared = your own manifest, OpenAPI, agents.json or llms.txt names the route; source = manifest, or registry for a row minted by a settled payment (omitted for rows read from your OpenAPI, agents.json or llms.txt); lastVerifiedAt = when the route last answered us live. A route you do not declare must answer a live 402 at least every 7 days: one that answers our reads without a 402 for 7 days leaves the listing (we read a route about once a week, so that takes about two weeks or more), as does one whose method answers 404 or 405 twice at least an hour apart, or 410 once. A 410 removes even a declared route; while your own documents still list it we usually ask it again about once a day, and it returns when it answers a live 402. A route your /.well-known/x402 listed and no longer lists leaves the listing at our next complete read of it, whatever else lists it, and returns when the manifest lists it again. Re-registering at /sell re-checks every route now.",
     historyLegend: `the last ${HEALTH_WINDOW} crawl outcomes, oldest first: 1 = the crawl found routes (the manifest parsed, or an OpenAPI, agents.json or llms.txt read listed them), 0 = it found none. Fewer than ${HEALTH_WINDOW} entries means we have crawled this origin that many times, not that entries were dropped. Paywall liveness is measured separately and reported as \`paywall\`.`,
     // THE CAP HAS TO ANNOUNCE ITSELF. This list has been cut at 500 with
     // nothing saying so, on the one surface we tell a seller to use to check

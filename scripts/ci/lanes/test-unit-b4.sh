@@ -90,6 +90,7 @@ t node scripts/test-per-request-pricing.js
 t node scripts/test-per-request-requote.js
 # A route the seller answers 410 Gone leaves the index and stays out across the Bazaar merge (offline)
 t node scripts/test-gone-routes.js
+t node scripts/test-gone-reask.js
 # An undeclared route our reads find without a live 402 for 7 days leaves the index; declared and freshly proven routes stay (offline, fake clock)
 t node scripts/test-index-live-proof.js
 # A price belongs to the verb it was written for: a free GET beside a priced POST stays unpriced and the paywall probe asks the POST (offline, loopback)

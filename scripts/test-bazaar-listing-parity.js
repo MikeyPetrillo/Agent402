@@ -124,7 +124,10 @@ export function withCurrentCredits(text) {
 // weather-daily and weather-hourly (2026-12-16, c8f34964f): the field and unit list
 // moved from the description into the listing's output schema, inside the
 // listing byte budget. llm and llm-pro (2026-12-27, 675b05d96): the ids that
-// shut down on 2027-01-14 left the list of models to ask for.
+// shut down on 2027-01-14 left the list of models to ask for. 2026-12-31
+// (2.29.22): multi-search and tts-lite dropped a price comparison that did not
+// hold, evm-rpc dropped "and cost less" of the named reads, and
+// world-bank-search says the same in fewer words; no fact left any of them.
 export const RESOURCED_DESCRIPTIONS = Object.freeze({
   "github-repo": "2026-12-05",
   "favicon-grab": "2026-12-14 29e97443c",
@@ -135,6 +138,10 @@ export const RESOURCED_DESCRIPTIONS = Object.freeze({
   "weather-hourly": "2026-12-16 c8f34964f",
   "llm": "2026-12-27 675b05d96",
   "llm-pro": "2026-12-27 675b05d96",
+  "multi-search": "2026-12-31",
+  "tts-lite": "2026-12-31",
+  "evm-rpc": "2026-12-31",
+  "world-bank-search": "2026-12-31",
 });
 
 /** A base listing's text with each spaced dash closed up: the no-dash copy

@@ -27,7 +27,7 @@ import { markEndsAtCeiling, ceilingLeftMs } from "../run-ceiling.js";
 import { attribute, creditAnswers, ECB_ATTRIBUTION, US_AGENCIES_ATTRIBUTION, BLS_ATTRIBUTION, NYFED_ATTRIBUTION, WORLD_BANK_LICENSE, WORLD_BANK_LICENSE_URL, worldBankCredit } from "../data-attribution.js";
 import { notChargedOn, notChargedHere } from "../not-charged.js";
 import { markSourceOutage, isFetchSourceOutage } from "../source-outage.js";
-import { useHeldTreasuryYields, treasuryArchiveUrl, treasuryCsvDate, treasuryCsvHeader, usMacroSeries, unsupportedSeriesError, SUPPORTED_IDS as US_MACRO_SUPPORTED_IDS, SUPPORTED_FREQ as US_MACRO_SUPPORTED_FREQ, TERMS as US_MACRO_TERMS } from "./us-macro-series.js";
+import { useHeldTreasuryYields, inTreasuryNewYear, noteTreasuryFileRead, treasuryFileNotUpYet, _resetTreasuryFilesReadForTest, treasuryArchiveUrl, treasuryCsvDate, treasuryCsvHeader, usMacroSeries, unsupportedSeriesError, SUPPORTED_IDS as US_MACRO_SUPPORTED_IDS, SUPPORTED_FREQ as US_MACRO_SUPPORTED_FREQ, TERMS as US_MACRO_TERMS } from "./us-macro-series.js";
 import { ratesUrl, latestShape, seriesShape, isUnknownCurrency, ECB_FX_SOURCE, fxSourceUnavailable, ecbRateBasis } from "./frankfurter.js";
 import { markResaleCleared, markResaleBarred, NYFED_PASS_ON_RESALE_REASON } from "../resale-terms.js";
 
@@ -227,12 +227,12 @@ const TREASURY_YIELD_RETRY_AFTER_S = 30;
 const TREASURY_YIELD_FAIL_BACKOFF_MS = 60_000;
 /** The oldest last good read whose rows are still served (marked stale). */
 export const TREASURY_YIELD_MAX_AGE_MS = 3 * 24 * 3600 * 1000;
-const treasuryYieldYears = new Map(); // year -> { at, rows, failedAt }
+const treasuryYieldYears = new Map(); // year -> { at, rows, failedAt, notUp: true while the year's file is not up yet }
 const treasuryYieldReads = new Map(); // year -> in-flight read (single flight)
 const treasuryYieldTimer = { interval: null, boot: null };
 // us-macro-series' Treasury constant maturities read the years held here.
 useHeldTreasuryYields((year) => treasuryYieldYears.get(year) || null);
-export function _resetTreasuryYieldCacheForTest() { stopTreasuryYieldRefresh(); treasuryYieldYears.clear(); treasuryYieldReads.clear(); }
+export function _resetTreasuryYieldCacheForTest() { stopTreasuryYieldRefresh(); treasuryYieldYears.clear(); treasuryYieldReads.clear(); _resetTreasuryFilesReadForTest(); }
 // Settles once every read in flight now has ended and filled (or marked) the cache.
 export function _treasuryYieldReadsSettledForTest() { return Promise.allSettled([...treasuryYieldReads.values()]); }
 // Moves every held year's read and failure times `ms` into the past.
@@ -255,11 +255,18 @@ function readTreasuryYear(year) {
       const { html } = await safeFetchRetry(treasuryYieldCsvUrl(year), { maxBytes: 5 * 1024 * 1024, retries: 0, timeoutMs: TREASURY_YIELD_READ_MS });
       // A multi-year archive file holds other years too: this year's rows only.
       const rows = parseTreasuryYieldCsv(html).filter((r) => r.recordDate.startsWith(`${year}-`));
+      noteTreasuryFileRead(year);
       treasuryYieldYears.set(year, { at: Date.now(), rows, failedAt: 0 });
       const keep = new Date().getUTCFullYear() - 2;
       for (const y of [...treasuryYieldYears.keys()]) if (y < keep) treasuryYieldYears.delete(y);
       return rows;
     } catch (e) {
+      // The first days of January, before the year's file is up: an empty year
+      // (us-macro-series treasuryFileNotUpYet), read again like any current year.
+      if (treasuryFileNotUpYet(e, year)) {
+        treasuryYieldYears.set(year, { at: Date.now(), rows: [], failedAt: 0, notUp: true });
+        return [];
+      }
       const held = treasuryYieldYears.get(year);
       if (held) held.failedAt = Date.now();
       console.warn(`[treasury-yield] ${year} file read failed (${String(e?.message || e).slice(0, 120)})`);
@@ -274,14 +281,17 @@ function readTreasuryYear(year) {
 }
 
 /** One refresh pass: the current year's file when older than the refresh
- *  period, last year's when older than a day. Never throws. */
+ *  period, last year's when older than a day, or, while the current year holds
+ *  no row (the answers are then last year's last days), than the refresh
+ *  period too. Never throws. */
 export async function refreshTreasuryYields(now = Date.now()) {
   const year = new Date(now).getUTCFullYear();
   const due = [];
   const cur = treasuryYieldYears.get(year);
   if (!cur || now - cur.at >= TREASURY_YIELD_REFRESH_MS - 60_000) due.push(year);
   const prev = treasuryYieldYears.get(year - 1);
-  if (!prev || now - prev.at >= TREASURY_YIELD_PAST_TTL_MS) due.push(year - 1);
+  const prevTtl = cur?.rows.length ? TREASURY_YIELD_PAST_TTL_MS : TREASURY_YIELD_REFRESH_MS - 60_000;
+  if (!prev || now - prev.at >= prevTtl) due.push(year - 1);
   const results = await Promise.allSettled(due.map(readTreasuryYear));
   return { read: due, failed: results.filter((r) => r.status === "rejected").length };
 }
@@ -347,6 +357,8 @@ function rowsSoFar(now) {
 async function fetchTreasuryYields(count = 1) {
   const now = Date.now();
   const year = new Date(now).getUTCFullYear();
+  // Past the window a year held as "not up yet" is not held: it is read again, and its 404 is a failure.
+  if (treasuryYieldYears.get(year)?.notUp && !inTreasuryNewYear(year, now)) treasuryYieldYears.delete(year);
   const cur = treasuryYieldYears.get(year);
   // Refresh, not awaited; held off for a while after a failed read.
   if (cur && now - cur.at >= TREASURY_YIELD_REFRESH_MS && !(cur.failedAt > cur.at && now - cur.failedAt < TREASURY_YIELD_FAIL_BACKOFF_MS)) readTreasuryYear(year);
@@ -383,7 +395,15 @@ async function fetchTreasuryYields(count = 1) {
   for (let y = year; y >= year - 2 && rows.length < count; y--) {
     const e = treasuryYieldYears.get(y);
     if (!e) break;
-    if (!e.rows.length) continue;
+    if (!e.rows.length) {
+      // No row of this year yet: last year's are the answer, and how lately
+      // that was checked follows the same rules as held rows do.
+      if (y === year) {
+        if (now - e.at >= TREASURY_YIELD_MAX_AGE_MS) throw treasuryYieldUnavailable(new Error(`${y} was last found empty ${Math.round((now - e.at) / 3_600_000)} h ago`));
+        if (e.failedAt > e.at || now - e.at >= TREASURY_YIELD_STALE_MS) staleAt = e.at;
+      }
+      continue;
+    }
     // Past the age limit the held rows are not an answer (the read the call
     // started above, or the timer's, brings them back).
     if (now - e.at >= TREASURY_YIELD_MAX_AGE_MS) throw treasuryYieldUnavailable(new Error(`held ${y} yields are ${Math.round((now - e.at) / 3_600_000)} h old, past the ${TREASURY_YIELD_MAX_AGE_MS / 3_600_000} h limit`));
@@ -788,7 +808,7 @@ export const MACRO_TOOLS = [
   {
     route: "GET /api/world-bank-search", name: "Search World Bank indicators", slug: "world-bank-search", category: "data", price: "$0.002",
     description:
-      "Search the World Bank indicator catalog (1,400+ indicators across GDP, demographics, health, environment, education, etc.) by keyword. Returns indicator codes you can feed into /api/world-bank-indicator. ?q=inflation&rows=10",
+      "Search the World Bank indicator catalog (1,400+ indicators across GDP, demographics, health, environment, education, etc.) by keyword. Returns indicator codes that /api/world-bank-indicator takes. ?q=inflation&rows=10",
     tags: ["world-bank", "indicators", "search", "macro", "economic-data", "catalog"],
     discovery: {
       input: { q: "inflation", rows: 5 },

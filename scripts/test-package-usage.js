@@ -81,7 +81,7 @@ export function describe(e: unknown): string {
     case "${code}": { const usd: number | undefined = e.needs?.usd; const s: 402 = e.status; return \`fund \${usd} \${s}\`; }
     case "BAD_INPUT": { const s: 400 | 413 | 414 | 415 | 422 | null = e.status; return \`input \${s}\`; }
     case "UNKNOWN_TOOL": { const s: 404 = e.status; return \`unknown \${e.slug} \${s}\`; }
-    case "WALLET_REQUIRED": return e.slug;
+    case "PAYMENT_SETUP_REQUIRED": return e.slug;
     case "SERVER_ERROR": { const s: number = e.status; return \`server \${s} \${e.retryAfterSeconds}\`; }
     case "RATE_LIMITED": return String(e.retryAfterSeconds);
     case "SPENDING_LIMIT": return e.limit;
@@ -537,7 +537,7 @@ const names = ${JSON.stringify(names)};
       const firstPara = text.split("\n\n")[1] || "";
       ok(/the package table\]\(https:\/\/github\.com\/MikeyPetrillo\/Agent402\/blob\/main\/client\/README\.md#which-package-for-which-framework\)/.test(firstPara) && (SHAPED.includes(a) ? /exports no `agent402Tools`/.test(firstPara) : /resolves to (an object|an array)/.test(firstPara) && /a function of the same name resolves to/.test(firstPara)),
         `${pkg.name} README: its first paragraph says what the main export gives and that the same name differs elsewhere`);
-      for (const code of ["INSUFFICIENT_FUNDS", "WALLET_REQUIRED", "BAD_INPUT", "UNKNOWN_TOOL", "SERVER_ERROR"]) if (!text.includes(`\`${code}\``)) ok(false, `${pkg.name} README: names the code ${code}`);
+      for (const code of ["INSUFFICIENT_FUNDS", "PAYMENT_SETUP_REQUIRED", "BAD_INPUT", "UNKNOWN_TOOL", "SERVER_ERROR"]) if (!text.includes(`\`${code}\``)) ok(false, `${pkg.name} README: names the code ${code}`);
       ok(/When a call fails/.test(text), `${pkg.name} README: has a "When a call fails" section`);
       // Every payment package a snippet imports has an install line.
       const imported = new Set([...text.matchAll(/from "((?:@x402\/[a-z]+)|viem|mppx)(?:\/[^"]*)?"/g)].map((m) => m[1]));

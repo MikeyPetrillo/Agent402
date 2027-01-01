@@ -217,7 +217,7 @@ export function whyHomeClaims({ mpp = true } = {}) {
   return [
     { id: "never-charged", t: WHY_POINTS.find((w) => w.id === "never-charged").t, s: "An error cancels settlement; a Tempo payment sent first is recorded as a refund owed.", note: SETTLE_FIRST_SENTENCE, link: ["/docs#why-never-charged", "how it settles"] },
     creditsSalesEnabled()
-      ? { id: "one-key", t: "One card balance or one wallet.", s: "A wallet pays 500+ tools, model tiers, media and reports per call; prepaid credits bought by card pay most of them.", link: ["/docs#why-one-key", "what it covers"] }
+      ? { id: "one-key", t: "One card balance or one wallet.", s: "A wallet pays 500+ tools, model tiers, media and reports per call; prepaid credits pay most of them.", link: ["/docs#why-one-key", "what it covers"] }
       : { id: "one-key", t: "One wallet pays for all of it.", s: "500+ tools, model tiers, media and reports, each paid per call from the same wallet.", link: ["/docs#why-one-key", "what it covers"] },
     { id: "chains", t: isHostedService() ? `Pay on ${liveRails().length} chains or over MPP.` : `Pay on ${liveRails().length === 1 ? `one network, ${liveRails()[0].name}` : `${liveRails().length} networks`}${mpp ? ", or over MPP" : ""}.`, s: "Every settled x402 call returns a receipt naming its chain transaction, or its batch transfer id.", link: ["/proof", "receipts"] },
   ];

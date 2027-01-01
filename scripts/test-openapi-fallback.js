@@ -510,7 +510,7 @@ console.log("openapi-fallback tests passed");
   };
   const openapiTools = normaliseOpenapiTools(doc, origin);
   ok(openapiTools.length === 3, `annotated doc lists paid + flagged-free ops (got ${openapiTools.length})`);
-  ok(openapiTools.find((t) => t.route === "/sims/{simId}/batch")?.paid === false, "the unannotated op carries paid:false");
+  ok(openapiTools.find((t) => t.route === "/sims/{simId}/batch")?.paid === undefined, "the unannotated template is not marked free: it says nothing of a price");
   const inst = (route) => ({ seller: origin, method: "POST", route, slug: route, name: route, description: "", category: "other", tags: [], price: 0.001 });
   const registry = [
     inst("/sims/aaaa-1111/step"),

@@ -348,7 +348,7 @@ export function placeTopics(rows, { asks, separate = asks, paid = null, tools = 
       gaps: list.filter((r) => r.list === "gaps" && r.callers > 1).map((r) => ({ callers: r.callers, count: r.count })).sort((a, b) => b.callers - a.callers || b.count - a.count),
       // Our own sentence, never for a need only one caller had, and never while a
       // tool listed here may end it.
-      missing: says ? { text: says, callers: need.callers, last30: need.last30, last: need.last } : null,
+      missing: says ? { need: m.need, text: says, callers: need.callers, last30: need.last30, last: need.last } : null,
       closestTools: [...closest.values()].sort((x, y) => y.requests - x.requests || (y.buyers || 0) - (x.buyers || 0) || (x.slug < y.slug ? -1 : 1)).slice(0, 3),
     };
   };
@@ -421,16 +421,16 @@ function whatToBuild(topics, supply, sold, { windowDays, searches = null }) {
     if (looked) why.push(`Counted apart from those callers, the whole topic had ${looked.searches} searches over ${weeks} weeks, ${looked.missed} of them with no tool matched${looked.trend ? `, and searches are ${looked.trend}` : ""}.`);
     // Buyers beside every sales figure: 84 sales can be one buyer.
     if (sales) why.push(`Our own tools here, last 30 days: ${near.slice(0, 3).map((x) => `${x.slug}, ${s(x.sales, "sale")}${x.buyers ? ` to ${s(x.buyers, "known buyer")}` : ", buyers not known"}`).join("; ")}.`);
-    return { rank: i + 1, topic: t.topic, build: m.text, callers: m.callers, callersLast30Days: m.last30, lastAsked: day(m.last), outsideSellers: outside, ...(looked ? { searchesInTopic: { searches: looked.searches, noToolMatched: looked.missed, weeks, ...(looked.trend ? { trend: looked.trend } : {}) } } : {}), ...(sales ? { ourSalesInTopicLast30Days: sales, ourSellingTools: near.slice(0, 3).map((x) => ({ slug: x.slug, sales: x.sales, buyers: x.buyers || null })) } : {}), why: why.join(" ") };
+    return { rank: i + 1, need: m.need ?? t.topic, topic: t.topic, build: m.text, callers: m.callers, callersLast30Days: m.last30, lastAsked: day(m.last), outsideSellers: outside, ...(looked ? { searchesInTopic: { searches: looked.searches, noToolMatched: looked.missed, weeks, ...(looked.trend ? { trend: looked.trend } : {}) } } : {}), ...(sales ? { ourSalesInTopicLast30Days: sales, ourSellingTools: near.slice(0, 3).map((x) => ({ slug: x.slug, sales: x.sales, buyers: x.buyers || null })) } : {}), why: why.join(" ") };
   });
 }
 /** One honest line on whether anything here is strong. */
 function standsOut(build) {
   const strong = build.filter((b) => b.callers >= 5 && b.callersLast30Days > 0 && b.outsideSellers.state === "none found");
-  if (strong.length) return `Stands out: ${strong.map((b) => b.topic).join("; ")}. Five callers or more, counted per day, needed the same thing, at least one of them in the last 30 days, and our searches of outside listings found none for it.`;
+  if (strong.length) return `Stands out: ${strong.map((b) => b.need).join("; ")}. Five callers or more, counted per day, needed the same thing, at least one of them in the last 30 days, and our searches of outside listings found none for it.`;
   if (!build.length) return "Nothing stands out yet: no unmet need that we could describe came from two callers.";
   const top = build[0];
-  return `Nothing stands out yet. The best supported need (${top.topic}) had ${s(top.callers, "caller")}, counted per day, last on ${top.lastAsked}: a place to look, not proof that a tool would sell.`;
+  return `Nothing stands out yet. The best supported need (${top.need}) had ${s(top.callers, "caller")}, counted per day, last on ${top.lastAsked}: a place to look, not proof that a tool would sell.`;
 }
 
 /** What one caller is, said once for every count of them (asksOf and separateCallers, src/wish.js). */

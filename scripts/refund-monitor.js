@@ -14,6 +14,10 @@
 //           only one that can silently cost money twice if mishandled.
 //   OWED    debts are on the books and nobody has repaid them. Each row is a
 //           buyer who paid and got nothing. Ageing matters more than count.
+//           A row the server marks ownPayer (its payer is one of our own
+//           wallets or our own credits key: a test purchase of ours, the CI
+//           burner) is not a buyer waiting, so it never ages into this alarm;
+//           it is counted in the summary and stays owed in the ledger.
 //   PAID    money left. Reported, never alarmed - it is the pipeline working.
 //
 // COUNTS AND AGES ONLY, NEVER ADDRESSES. This writes to a PUBLIC issue on a
@@ -63,7 +67,8 @@ export function classifyLedger({ totals = {}, rows = [], now = Date.now(),
 
   // OWED: real buyers waiting. Report the OLDEST age, since one ancient debt
   // matters more than many fresh ones.
-  const owed = rows.filter((r) => r.status === "owed");
+  const ownOwed = rows.filter((r) => r.status === "owed" && r.ownPayer === true).length;
+  const owed = rows.filter((r) => r.status === "owed" && r.ownPayer !== true);
   const oldest = owed.reduce((a, r) => Math.min(a, Number(r.createdAt) || now), now);
   if (owed.length && now - oldest > owedAgeHours * 3_600_000) {
     reasons.push(
@@ -77,7 +82,8 @@ export function classifyLedger({ totals = {}, rows = [], now = Date.now(),
   // /__operator/refunds.json carries the amounts.
   const summary =
     `owed ${t("owed").n} · sending ${t("sending").n} · ` +
-    `paid ${t("paid").n} · void ${t("void").n}`;
+    `paid ${t("paid").n} · void ${t("void").n}` +
+    (ownOwed ? ` · ${ownOwed} of the owed listed pay our own wallets (not aged)` : "");
   return { level: reasons.length ? "attention" : "clean", reasons, summary };
 }
 

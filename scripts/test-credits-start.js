@@ -247,6 +247,26 @@ const bal = (k = A) => credits.balance(k.key).balanceUsd;
 // ---- the pages, in a browser
 // A fresh balance, as after a purchase.
 A = await buy("cs_d", "d@x.com"); sidA = await signIn("d@x.com");
+// What is left after a run: cut, never more than the balance holds.
+{
+  const { JSDOM } = await import("jsdom");
+  const said = async (balanceUsd) => {
+    const w = new JSDOM(`<body>${startTemplate(startChoices(CATALOG, U))}<div id="h"></div></body>`, { url: "https://agent402.tools/credits/account", runScripts: "outside-only", pretendToBeVisual: true }).window;
+    w.scrollBy = () => {};
+    w.fetch = async () => ({});
+    w.a402CreditsRun = { keepPress() {}, showLast() {}, pressSeen() {}, pressOver() {}, showShown() {}, reveal() {}, answerOf: async () => ({ _status: 200, shown: {}, chargedUsd: 0.002, balanceUsd }) };
+    w.eval(readFileSync(join(ROOT, "assets/js/credits-start.js"), "utf8"));
+    w.document.getElementById("h").appendChild(w.a402CreditsStart.mount(w.document.getElementById("h"), { keyId: A.keyId }) || w.document.createElement("i"));
+    const b = w.document.querySelector("#h [data-run]"), line = b.closest(".st-panel").querySelector(".st-said");
+    b.closest(".st-panel").querySelector(".st-field input").value = "https://example.com";
+    b.click();
+    await waitUntil(() => / left\.$/.test(line.textContent), { deadlineMs: 5_000 });
+    const t = line.textContent; w.close(); return t;
+  };
+  const [cut, plain, whole] = [await said(1.9996), await said(1.996), await said(4.35)];
+  ok(/ \$1\.999 left\.$/.test(cut) && / \$1\.996 left\.$/.test(plain) && / \$4\.35 left\.$/.test(whole), `what is left is never stated above the balance ("${cut}", "${plain}", "${whole}")`);
+}
+
 const { chromium } = await import("playwright");
 const browser = await chromium.launch({ args: ["--font-render-hinting=none"] });
 try {

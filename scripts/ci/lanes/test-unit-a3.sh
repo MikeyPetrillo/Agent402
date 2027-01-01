@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (57 scripts, one process each)
+# @step 1: Offline suites (58 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -19,6 +19,8 @@ t node scripts/test-find-misses-corpus.js
 t node scripts/test-find-quality.js
 # Tool page text: a page summary fits 120 words with a short first sentence and keeps the description's credits and markings; listings keep the full description (booted, free mode)
 t node scripts/test-description-length.js
+# Price comparisons in tool text: every discount, cheaper, lower-priced, fraction-of or N% off sentence in a description, page summary, tool line or find phrase has a registered proof computed from the live catalog prices; a from price is one a served request pays (booted, free mode)
+t node scripts/test-price-comparisons.js
 # /api/find and catalog.find: a search with the operator token records no find-miss; Vary and no-store on the header (booted)
 t node scripts/test-find-operator-quiet.js
 # Free routing counts: /api/route, /api/find, /.well-known/search, catalog.find/search/call bump one per-day counter per answer; own traffic and refusals bump nothing; operator route only (booted)

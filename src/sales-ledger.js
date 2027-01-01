@@ -2315,60 +2315,8 @@ export function mppLedgerRows(sinceMs, untilMs = Date.now(), { limit = 50_000 } 
 /** Recent MPP-wire settlements (Authorization: Payment) with on-chain tx + payer. */
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
 export function mppSales({ limit = 30, detailed = false } = {}) {
+  if (!detailed) return runSteps(mppSalesPublicSteps());
   const rows = qMppRecent.all(Math.min(Math.max(1, limit | 0), 100));
-  // Dropping the payer was not enough. Each row still pairs a TOOL NAME with a
-  // PRICE and a TIMESTAMP, which is a per-call purchase feed - the same thing
-  // salesSummary was reduced to aggregates for, and the same thing the paid
-  // bestsellers tool sells. This endpoint was missed in that pass, and it only
-  // surfaced later because the leak gate had no MPP rows to look at and was
-  // passing vacuously.
-  //
-  // The feed exists to make MPP-wire adoption VERIFIABLE, and that needs a
-  // count and chain-resolvable tx hashes, not a shopping list. Unauthenticated
-  // callers get exactly that; the operator view keeps the full rows.
-  if (!detailed) {
-    // All-time totals per network x internal (see qMppTotals) - never "the 30
-    // newest rows", which our own volume runner now dominates.
-    const totals = qMppTotals.all();
-    const rails = {};
-    let count = 0, externalCount = 0, firstTs = null, lastTs = null;
-    for (const t of totals) {
-      const n = canonRail(t.network);
-      const e = rails[n] || (rails[n] = { count: 0, external: 0, externalUsd: 0, internal: 0, lastAt: null, lastExternalAt: null, txs: [], txsInternal: false });
-      e.count += t.n; count += t.n;
-      if (t.internal) e.internal += t.n; else { e.external += t.n; e.externalUsd = +(e.externalUsd + Number(t.usd || 0)).toFixed(6); externalCount += t.n; if (!e.lastExternalAt || t.last_ts > Date.parse(e.lastExternalAt)) e.lastExternalAt = new Date(t.last_ts).toISOString(); }
-      if (!e.lastAt || t.last_ts > Date.parse(e.lastAt)) e.lastAt = new Date(t.last_ts).toISOString();
-      if (firstTs === null || t.first_ts < firstTs) firstTs = t.first_ts;
-      if (lastTs === null || t.last_ts > lastTs) lastTs = t.last_ts;
-    }
-    // On-chain proof: OUR OWN settlements only (daily canary, Tempo volume
-    // runner). An outside buyer's tx hash resolves to that buyer's wallet on
-    // chain, so publishing it would publish who pays us; outside settlements
-    // are counted above and never listed.
-    const own = qMppRecentOwnByNetwork.all();
-    for (const r of own) { const e = rails[canonRail(r.network)]; if (e && e.txs.length < 12) { e.txs.push(r.tx); e.txsInternal = true; } }
-    return {
-      persistent: salesPersistent,
-      count,
-      // Adoption evidence without the purchase pattern: WHEN the wire was used,
-      // on WHICH rails, and the tx hashes that prove it on-chain.
-      firstAt: firstTs !== null ? new Date(firstTs).toISOString() : null,
-      lastAt: lastTs !== null ? new Date(lastTs).toISOString() : null,
-      byNetwork: Object.fromEntries(Object.entries(rails).map(([n, e]) => [n, e.count])),
-      externalCount,
-      internalCount: count - externalCount,
-      txs: own.map((r) => r.tx),
-      txsInternal: true,
-      // Per-rail slice of the same evidence (all-time count, external/internal
-      // split, newest settlement, recent external hashes) so /revenue can give
-      // each MPP rail its own card and link every hash to the RIGHT explorer.
-      // Still aggregate: no tool, no per-call price, no payer, no per-tx
-      // timestamp. externalUsd is the rail's all-time outside total, the same
-      // aggregate the x402 table shows per chain.
-      rails,
-      note: "Aggregate view, all-time. internal = settlements paid by our own wallets (daily canary, Tempo volume runner); external = everyone else. Per-settlement tool/price rows are operator-only. The tx hashes are our own settlements only and resolve on-chain for independent verification; outside buyers' hashes are never listed, because a hash names its payer on chain.",
-    };
-  }
   return {
     persistent: salesPersistent,
     // `returned`, not `count`: rows is capped at the requested limit, so its
@@ -2386,6 +2334,66 @@ export function mppSales({ limit = 30, detailed = false } = {}) {
       at: new Date(r.ts).toISOString(), slug: r.slug, priceUsd: r.price_usd,
       rail: r.rail, network: r.network, tx: r.tx, internal: !!r.internal,
     })),
+  };
+}
+/** The public view of mppSales, built across event-loop turns (the same value):
+ *  each of its two all-time statements reads every MPP sale, and in one turn
+ *  with the figures around them they held the loop (src/server.js revenueAllTime). */
+export function mppSalesAsync() { return runStepsAsync(mppSalesPublicSteps()); }
+function* mppSalesPublicSteps() {
+  // Dropping the payer was not enough. Each row still pairs a TOOL NAME with a
+  // PRICE and a TIMESTAMP, which is a per-call purchase feed - the same thing
+  // salesSummary was reduced to aggregates for, and the same thing the paid
+  // bestsellers tool sells. This endpoint was missed in that pass, and it only
+  // surfaced later because the leak gate had no MPP rows to look at and was
+  // passing vacuously.
+  //
+  // The feed exists to make MPP-wire adoption VERIFIABLE, and that needs a
+  // count and chain-resolvable tx hashes, not a shopping list. Unauthenticated
+  // callers get exactly that; the operator view keeps the full rows.
+  // All-time totals per network x internal (see qMppTotals) - never "the 30
+  // newest rows", which our own volume runner now dominates.
+  const totals = qMppTotals.all();
+  yield;
+  const rails = {};
+  let count = 0, externalCount = 0, firstTs = null, lastTs = null;
+  for (const t of totals) {
+    const n = canonRail(t.network);
+    const e = rails[n] || (rails[n] = { count: 0, external: 0, externalUsd: 0, internal: 0, lastAt: null, lastExternalAt: null, txs: [], txsInternal: false });
+    e.count += t.n; count += t.n;
+    if (t.internal) e.internal += t.n; else { e.external += t.n; e.externalUsd = +(e.externalUsd + Number(t.usd || 0)).toFixed(6); externalCount += t.n; if (!e.lastExternalAt || t.last_ts > Date.parse(e.lastExternalAt)) e.lastExternalAt = new Date(t.last_ts).toISOString(); }
+    if (!e.lastAt || t.last_ts > Date.parse(e.lastAt)) e.lastAt = new Date(t.last_ts).toISOString();
+    if (firstTs === null || t.first_ts < firstTs) firstTs = t.first_ts;
+    if (lastTs === null || t.last_ts > lastTs) lastTs = t.last_ts;
+  }
+  // On-chain proof: OUR OWN settlements only (daily canary, Tempo volume
+  // runner). An outside buyer's tx hash resolves to that buyer's wallet on
+  // chain, so publishing it would publish who pays us; outside settlements
+  // are counted above and never listed.
+  yield;
+  const own = qMppRecentOwnByNetwork.all();
+  yield;
+  for (const r of own) { const e = rails[canonRail(r.network)]; if (e && e.txs.length < 12) { e.txs.push(r.tx); e.txsInternal = true; } }
+  return {
+    persistent: salesPersistent,
+    count,
+    // Adoption evidence without the purchase pattern: WHEN the wire was used,
+    // on WHICH rails, and the tx hashes that prove it on-chain.
+    firstAt: firstTs !== null ? new Date(firstTs).toISOString() : null,
+    lastAt: lastTs !== null ? new Date(lastTs).toISOString() : null,
+    byNetwork: Object.fromEntries(Object.entries(rails).map(([n, e]) => [n, e.count])),
+    externalCount,
+    internalCount: count - externalCount,
+    txs: own.map((r) => r.tx),
+    txsInternal: true,
+    // Per-rail slice of the same evidence (all-time count, external/internal
+    // split, newest settlement, recent external hashes) so /revenue can give
+    // each MPP rail its own card and link every hash to the RIGHT explorer.
+    // Still aggregate: no tool, no per-call price, no payer, no per-tx
+    // timestamp. externalUsd is the rail's all-time outside total, the same
+    // aggregate the x402 table shows per chain.
+    rails,
+    note: "Aggregate view, all-time. internal = settlements paid by our own wallets (daily canary, Tempo volume runner); external = everyone else. Per-settlement tool/price rows are operator-only. The tx hashes are our own settlements only and resolve on-chain for independent verification; outside buyers' hashes are never listed, because a hash names its payer on chain.",
   };
 }
 

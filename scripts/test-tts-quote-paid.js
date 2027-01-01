@@ -209,7 +209,9 @@ try {
   ok(page.includes(ttsQuoteFormula("tts-hd").replace(/&/g, "&amp;")), "the tool page states the formula");
   const llmsFull = await (await fetch(`${B}/llms-full.txt`)).text();
   const line = llmsFull.split("\n").find((l) => l.startsWith("- tts | POST /api/tts |"));
-  ok(line && line.includes("| from $0.005 |") && line.includes(ttsQuoteFormula("tts")), `/llms-full.txt: the catalog line reads "from" the floor and carries the formula`);
+  // "from" the least a served request pays (one character), never the list
+  // floor, which is the refused empty text's quote (src/quoted-from.js).
+  ok(line && line.includes(`| from $${ttsQuoteUsd("tts", 1).toFixed(3)} |`) && !line.includes(`| from $${ttsQuoteUsd("tts", 0).toFixed(3)} |`) && line.includes(ttsQuoteFormula("tts")), `/llms-full.txt: the catalog line reads "from" the one-character quote and carries the formula`);
 
   // 7. the card rail stays off tts and tts-hd at every length; a metered chat
   // quote that clears the card minimum keeps its stripe/charge challenge.

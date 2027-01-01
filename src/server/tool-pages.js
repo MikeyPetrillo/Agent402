@@ -12,7 +12,7 @@ import { CACHEABLE_ROUTES } from "../cache.js";
 import { toolCardSvg } from "../og-cards.js";
 import { CATEGORIES, categoryPage, relatedTools, toolList, toolMarkdownPath, toolPage } from "../pages.js";
 import { POW_DIFFICULTY } from "../pow.js";
-import { retiredEntryForSlug } from "../retired-tools.js";
+import { retiredEntryForSlug, retirementHeaders } from "../retired-tools.js";
 import { mppOffered } from "../site-org.js";
 import { skillPackOfToolSlug } from "../skills.js";
 import { withTierCanonical } from "../tier-canonical.js";
@@ -87,7 +87,17 @@ const toolCardCache = new Map();
 app.get("/tools/:slug/card.png", async (req, res) => {
   const tools = toolList(CATALOG);
   const tool = tools.find((t) => t.slug === req.params.slug);
-  if (!tool) return res.status(404).json({ error: "not found" });
+  if (!tool) {
+    // A retired tool's card follows its page (retiredPage in server.js): a
+    // 301 to the replacement's card, else a dated 410 with the fields the
+    // retired route's own 410 carries. An unknown slug stays the 404.
+    const gone = retiredEntryForSlug(req.params.slug);
+    if (!gone) return res.status(404).json({ error: "not found" });
+    const rep = gone.replacement ? tools.find((t) => t.slug === gone.replacement) : null;
+    res.set(retirementHeaders(gone.retiredAt, rep ? `${BASE_URL}/tools/${rep.slug}/card.png` : null)).set("Cache-Control", "public, max-age=300");
+    if (rep) return res.redirect(301, `/tools/${rep.slug}/card.png`);
+    return res.status(410).json({ ok: false, error: "gone", slug: gone.slug, retiredAt: gone.retiredAt, replacement: null });
+  }
   const svg = toolCardSvg({ name: tool.name, description: tool.description, price: tool.price, method: tool.method, path: tool.path, categoryLabel: CATEGORIES[tool.category]?.label ?? tool.category, free: POW_SLUGS.has(tool.slug) }, { BRAND, BRAND_DEFS, BRAND_FONT_STYLE });
   try {
     if (!toolCardCache.has(tool.slug)) toolCardCache.set(tool.slug, await rasterizeSvg(svg, { width: 1200, height: 630 }));

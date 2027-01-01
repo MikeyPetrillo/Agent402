@@ -94,6 +94,31 @@ function parseJson(text, label) {
 // (src/tools/hyperliquid-shared.js). Everything else reads straight through.
 function hlInfo(payload) { return hlSharedInfo(payload, hlInfoDirect); }
 
+/** The hours between funding payments on Binance's and Bybit's USDT contract
+ *  for each coin, as Hyperliquid's predictedFundings states them:
+ *  { BTC: { binance: 8, bybit: 8 }, KPEPE: { bybit: 4 } }, coins in capitals.
+ *  A venue with no figure is left out. Kept 30 minutes: a venue changes a
+ *  contract's hours rarely, and announces it. */
+const VENUE_HOURS_TTL_MS = 30 * 60_000;
+export function venueFundingIntervals() {
+  return hlSharedInfo({ type: "predictedFundings" }, async (payload) => {
+    // A refusal here is never the caller's input: this read takes none of it.
+    const rows = await hlInfoDirect(payload).catch((e) => { throw e?.statusCode === 422 ? bad("Hyperliquid refused the read of venue funding intervals - try again later", 502) : e; });
+    const out = Object.create(null);
+    for (const entry of Array.isArray(rows) ? rows : []) {
+      if (!Array.isArray(entry) || typeof entry[0] !== "string" || !Array.isArray(entry[1])) continue;
+      const at = {};
+      for (const [venue, v] of entry[1].filter(Array.isArray)) {
+        const key = venue === "BinPerp" ? "binance" : venue === "BybitPerp" ? "bybit" : null, hours = num(v?.fundingIntervalHours);
+        if (key && hours > 0 && hours <= 24) at[key] = hours;
+      }
+      if (Object.keys(at).length) out[entry[0].toUpperCase()] = at;
+    }
+    if (!Object.keys(out).length) throw bad("Hyperliquid returned no funding intervals - try again later", 502);
+    return out;
+  }, { cacheKey: "venue-funding-hours", ttlMs: VENUE_HOURS_TTL_MS });
+}
+
 async function hlInfoDirect(payload) {
   const { status, text } = await rawFetch(HL_INFO, { method: "POST", body: JSON.stringify(payload), label: "Hyperliquid", step: String(payload?.type || "info") });
   const trimmed = text.trim();
@@ -787,8 +812,9 @@ const DERIVATIVES_TOOLS_RAW = [
       const entry = (Array.isArray(predicted) ? predicted : []).find((e) => Array.isArray(e) && e[0] === coin);
       const venues = (entry && Array.isArray(entry[1]) ? entry[1] : []).map(([venue, v]) => {
         const rate = num(v?.fundingRate);
-        const hours = num(v?.fundingIntervalHours) || 8;
-        const hourly = rate == null ? null : rate / hours;
+        // No interval stated, no conversion: never read as 8 hours.
+        const hours = num(v?.fundingIntervalHours) > 0 ? num(v.fundingIntervalHours) : null;
+        const hourly = rate == null || hours == null ? null : rate / hours;
         return {
           venue: String(venue),
           fundingRate: rate,

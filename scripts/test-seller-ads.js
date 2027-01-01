@@ -13,6 +13,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createJsonDocument } from "../src/json-document.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { serverSource } from "./lib/server-source.js";
 
 // SELLER_ADS_REVIEW=off for the sections below: an ad starts at its payment, as it
 // did before ads were read first. The read-first sections (the default) are at
@@ -2215,6 +2216,24 @@ const EVERYDAY = {
   const page = (env = FIRST, over = {}) => C.sellerAdsOrderPage("https://agent402.test", { adShell: (_b, _p, _t, _d, _h, html) => html, jsSrc: (f) => f, countries: AD_COUNTRIES, max: 5, env, ...over }), html = page(), own = C.sellerAdManagePage("https://agent402.test", { adShell: (_b, _p, _t, _d, _h, x) => x, jsSrc: (f) => f, env: FIRST });
   const EARLY = /To end your ad early, write to <a href="mailto:[^"]+">[^<]+<\/a> from the email on the order\. If you ask us to end it early, the price is not refunded\./;
   ok(EARLY.test(html) && EARLY.test(own), "the order page and the private page say how to end an ad early, and that nothing is refunded then");
+  {
+    // The terms a buyer accepts. The hosted service: its advertising terms, in the words it had. Another operator's
+    // server: its own terms at OPERATOR_TERMS_URL, and no ad for sale until that is set.
+    const HOSTED_BOX = '<label class="sa-agree"><input id="sa-agree" name="agree" type="checkbox" required><span>I accept the <a href="/advertising-terms#outside-services">advertising terms</a>. My service is none of the kinds they refuse, and no owner, director or controller of this business is on a U.S. sanctions list.</span></label>';
+    const theirs = page(FIRST, { termsUrl: "https://seller.example/terms?a=1&b=2" });
+    ok(html.includes(HOSTED_BOX) && page(FIRST, { termsUrl: "" }) === html && !html.includes("this server's terms"), "the hosted order form asks the buyer to accept the advertising terms, in the words it had");
+    ok(theirs.includes('<label class="sa-agree"><input id="sa-agree" name="agree" type="checkbox" required><span>I accept <a href="https://seller.example/terms?a=1&amp;b=2">this server\'s terms</a>.</span></label>') && !theirs.includes("advertising terms</a>. My service") && theirs.replace(/<label class="sa-agree"><input id="sa-agree"[\s\S]*?<\/label>/, "") === html.replace(HOSTED_BOX, ""), "another operator's order form asks the buyer to accept that server's terms, linked to OPERATOR_TERMS_URL, and differs in nothing else");
+    const sw = await import("../src/sponsored-switch.js");
+    const before = [sw.sellerAdsForSale(FIRST), sw.sellerAdPlaceForSale(FIRST)];
+    sw.setSellerAdTermsPublished(false);
+    const without = [sw.sellerAdsForSale(FIRST), sw.sellerAdPlaceForSale(FIRST), sw.sellerAdsFreeWeeks({ ...FIRST, SELLER_ADS_FREE_WEEKS: "on" }), page(), sw.sellerAdsShown(FIRST)];
+    sw.setSellerAdTermsPublished(true);
+    ok(before[0] === true && without[0] === false && without[1] === false && without[2] === false && without[3] === null && without[4] === true && sw.sellerAdsForSale(FIRST) === true, "with no terms published no ad is for sale, no free week is given and the order page is not served; an ad already paid for is still shown");
+    const fs = await import("node:fs");
+    const server = serverSource(), routes = fs.readFileSync(new URL("../src/seller-ads-routes.js", import.meta.url), "utf8"), swSrc = fs.readFileSync(new URL("../src/sponsored-switch.js", import.meta.url), "utf8");
+    ok(/const OWN_AD_TERMS_URL = isHostedService\(BASE_URL\) \? "" : operatorIdentity\(BASE_URL\)\.termsUrl;\nsetSellerAdTermsPublished\(isHostedService\(BASE_URL\) \|\| Boolean\(OWN_AD_TERMS_URL\)\);/.test(server) && /mountSellerAds\(app, \{ termsUrl: OWN_AD_TERMS_URL,/.test(server) && /audience: audience\(\), termsUrl \}\)/.test(routes)
+      && [...swSrc.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]).join() === "./ad-countries.js", "the server says at boot whether terms are published (the hosted service, or OPERATOR_TERMS_URL), hands the address to the order page, and the switch still imports nothing but the ad countries");
+  }
   ok(/A directory search that lists no service shows no ad\./.test(html), "the order page says that a directory search with no listings shows no ad");
   ok(html.indexOf('href="#sa-order"') > 0 && html.indexOf('href="#sa-order"') < html.indexOf("<ul>") && html.includes('<h2 id="sa-order">'), "the order page opens with a link to its form");
   ok(["link", "record", "doc"].every((x) => own.includes(`id="sa-copy-${x}"`)), "the private link, the DNS record and the JSON each have a copy button");

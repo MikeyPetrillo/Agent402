@@ -247,7 +247,7 @@ try {
     try { ok((await build({})())?.paidBy === "credits", `${a}: AGENT402_CREDITS_KEY is read and trimmed the same way`); } finally { delete process.env.AGENT402_CREDITS_KEY; }
 
     const none = await errOf(build({}));
-    ok(none?.code === "WALLET_REQUIRED" && !/wallet-only/.test(none.message) && none.message.indexOf("creditsKey") > 0 && none.message.indexOf("creditsKey") < none.message.indexOf("x402Client"), `${a}: WALLET_REQUIRED names the credits key first, a wallet second (${none?.message?.slice(0, 100)})`);
+    ok(none?.code === "PAYMENT_SETUP_REQUIRED" && !/wallet-only/.test(none.message) && none.message.indexOf("creditsKey") > 0 && none.message.indexOf("creditsKey") < none.message.indexOf("x402Client"), `${a}: PAYMENT_SETUP_REQUIRED names the credits key first, a wallet second (${none?.message?.slice(0, 100)})`);
 
     const low = await errOf(build({ creditsKey: LOW }));
     const told = toolErrorResult(low).error;
@@ -272,7 +272,7 @@ try {
     const e = await errOf(() => call().execute({ slug: 5 }));
     ok(e instanceof TypeError && !(e instanceof mod.Agent402Error) && /string/.test(e.message), `${a}: a slug that is not a string is a TypeError (${e?.message})`);
     const bound = await errOf(() => call().execute({ slug: "memory-read", params: {} }));
-    ok(bound?.code === "WALLET_REQUIRED" && !/creditsKey/.test(bound.message) && /x402Client/.test(bound.message), `${a}: a tool a credits key does not pay for is not said to take one`);
+    ok(bound?.code === "PAYMENT_SETUP_REQUIRED" && !/creditsKey/.test(bound.message) && /x402Client/.test(bound.message), `${a}: a tool a credits key does not pay for is not said to take one`);
     // A connection lost once the key was sent: never said to be unpaid.
     let n = 0;
     const lost = await errOf(() => call({ creditsKey: KEY, maxPerCallUsd: "off", fetchImpl: (u, i) => { if (i?.headers?.Authorization) { n++; throw new TypeError("fetch failed"); } return fetch(u, i); } }).execute({ slug: "paid", params: {} }));
@@ -425,7 +425,7 @@ try {
       ok((await callers.agentkit({ creditsKey: KEY }, { toSigner: async () => signer })())?.paidBy === "credits", "agentkit: a creditsKey passed as the option pays");
       seen.length = 0;
       const off = await errOf(callers.agentkit({ creditsKey: null }));
-      ok(off?.code === "WALLET_REQUIRED" && !seen.includes(`Bearer ${KEY}`), "agentkit: creditsKey: null leaves the variable unread");
+      ok(off?.code === "PAYMENT_SETUP_REQUIRED" && !seen.includes(`Bearer ${KEY}`), "agentkit: creditsKey: null leaves the variable unread");
     } finally { delete process.env.AGENT402_CREDITS_KEY; }
   }
   // The worker functions answer in words and never throw.

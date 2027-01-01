@@ -216,6 +216,8 @@ export const BLOG_POSTS = [
     excerpt: "Most pure-CPU tools on Agent402 are free if you solve a small proof-of-work challenge. Here's how it works, why we built it, and what it means for agents.",
     body: `<p><em>Correction (2026-10-02): the catalog is 500+ tools, not over a thousand; free-tier tools are listed at their USDC price on <a href="/api/pricing">/api/pricing</a> with <code>computePayable: true</code>, not at $0.000; and <code>agent402-client</code> solves the challenge with <code>node:crypto</code>, not Web Crypto.</em></p>
 
+<p><em>Update (2027-01-01): the current reference is the guide, <a href="/guides/proof-of-work-free-tier">The proof-of-work free tier</a>, with a complete solver in a few lines of code. The server that issues and checks each puzzle is <a href="${REPO_URL}">open source</a> (AGPL-3.0), so the verification can be read and run on your own machine. Tools outside the free tier are paid per call: see <a href="/pricing">pricing</a>.</em></p>
+
 <p>Agent402 has 500+ tools, and many of them are pure CPU, no external API calls, no network I/O, just computation. Things like JSON formatting, hash generation, regex matching, unit conversion, and text analysis.</p>
 
 <p>For these tools, we offer a <strong>proof-of-work free tier</strong>: instead of paying USDC, the caller solves a small computational challenge. It's the same idea as Hashcash (the precursor to Bitcoin mining), adapted for API access control.</p>

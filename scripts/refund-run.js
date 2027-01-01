@@ -389,6 +389,7 @@ export function reviewHoldKind(row) {
   if (/not proven as this route's sale/.test(n)) return "the settle is not proven as this route's sale";
   if (/partly sent/.test(n)) return "the answer was partly sent";
   if (/send was not confirmed/.test(n)) return "the answer's send was not confirmed";
+  if (/kept answer lost/.test(n)) return "a kept answer was lost before its window ended";
   return "see the row's note";
 }
 /** A disconnect booked because a forgiveness budget was spent, or one whose

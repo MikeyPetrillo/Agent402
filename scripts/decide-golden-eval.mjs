@@ -1,4 +1,6 @@
 // Golden-set evaluation for /api/decide. NOT in CI: it makes real model calls.
+// The decide-golden job of spend.yml runs it on dispatch, and weekly while the
+// repository variable DECIDE_GOLDEN_WEEKLY is "on" (unset: never).
 //
 // For each task it buys a decision (FREE_MODE boot: no payment) and checks the
 // plan is EXECUTABLE: every step's tool is in the catalog (or a live row in the
@@ -7,15 +9,27 @@
 // average decision price and average latency.
 //
 //   TARGET_URL=http://127.0.0.1:PORT node scripts/decide-golden-eval.mjs [--depth plan] [--out file.json]
+//     [--max-usd 3] [--min-pass 80]
+//
+// --max-usd (or DECIDE_GOLDEN_MAX_USD) holds the run under a spending cap
+// (scripts/lib/decide-golden-cap.js). It reads each decision's cost from the
+// decision service, so DECIDE_SERVICE_URL and DECIDE_INTERNAL_TOKEN must name
+// the one the target uses; a cap it cannot hold stops the run before the first
+// call. --min-pass (or DECIDE_GOLDEN_MIN_PASS) is the pass rate, in percent,
+// under which the run fails. Exit 1: under the floor, or stopped by the cap.
+// Exit 2: not started.
 
 import { pathToFileURL } from "node:url";
 import { writeFileSync } from "node:fs";
 import { validateParams } from "../src/decide/params.js";
+import { countedCostUsd, DECISION_CEILING_USD, fitsCap, goldenProblems, readGoldenCap, readPassFloor } from "./lib/decide-golden-cap.js";
+import { figure, forPublicFile, installPublicLog } from "./lib/public-log.js";
 
 const TARGET = (process.env.TARGET_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const DEPTH = arg("--depth", "plan");
 const OUT = arg("--out", null);
+const SERVICE = String(process.env.DECIDE_SERVICE_URL || "").replace(/\/+$/, "");
 
 // Each task says whether it carries its own data. A task WITH its data must
 // plan with every value filled (from the task, or as {{step N}} from an earlier
@@ -75,11 +89,31 @@ export const GOLDEN = [
   { task: "Translate a paragraph of English text to Spanish", budget: 0.1, data: false },
 ];
 
+/** One decision's cost record from the decision service, or null. */
+async function costOf(decisionId) {
+  try {
+    const r = await fetch(`${SERVICE}/internal/decision-cost`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.DECIDE_INTERNAL_TOKEN}` }, body: JSON.stringify({ decisionId }), signal: AbortSignal.timeout(10_000) });
+    return r.ok ? (await r.json()).cost : null;
+  } catch { return null; }
+}
+
 async function main() {
+  installPublicLog(); // under PUBLIC_LOG=1 no dollar figure is printed
+  const CAP = readGoldenCap(arg("--max-usd", process.env.DECIDE_GOLDEN_MAX_USD)), FLOOR = readPassFloor(arg("--min-pass", process.env.DECIDE_GOLDEN_MIN_PASS));
+  for (const bad of [CAP, FLOOR]) if (bad instanceof Error) { console.error(bad.message); process.exit(2); }
+  // The meter has to answer before anything is bought: a service that does not
+  // know the token answers 404, and one that is not there answers nothing.
+  if (CAP !== null) {
+    const r = SERVICE && process.env.DECIDE_INTERNAL_TOKEN ? await fetch(`${SERVICE}/internal/decision-cost`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.DECIDE_INTERNAL_TOKEN}` }, body: "{}", signal: AbortSignal.timeout(10_000) }).catch(() => null) : null;
+    if (!r?.ok) { console.error("a spending cap needs the decision service's cost meter, and it did not answer (DECIDE_SERVICE_URL, DECIDE_INTERNAL_TOKEN): nothing was asked"); process.exit(2); }
+    if (!fitsCap(0, CAP)) { console.error("the spending cap is under one decision's ceiling: nothing was asked"); process.exit(2); }
+  }
+  let counted = 0;
   const pricing = await (await fetch(`${TARGET}/api/pricing`)).json();
   const bySlug = new Map((pricing.tools || pricing.endpoints || []).map((t) => [t.slug, t]));
   const rows = [];
   for (const g of GOLDEN) {
+    if (!fitsCap(counted, CAP)) break;
     const t0 = Date.now();
     let d = null, error = null;
     try {
@@ -88,6 +122,7 @@ async function main() {
       if (!r.ok) error = `HTTP ${r.status} ${d?.error || ""}`;
     } catch (e) { error = String(e?.message || e); }
     const ms = Date.now() - t0;
+    if (CAP !== null) counted += d?.decisionId ? countedCostUsd(await costOf(d.decisionId)) : DECISION_CEILING_USD;
     const problems = [];
     if (!error) {
       if (!d.plan?.length) problems.push("empty plan");
@@ -118,7 +153,12 @@ async function main() {
   const summary = { depth: DEPTH, tasks: n, passed, passRate: Math.round((passed / n) * 1000) / 10, avgDecisionPriceUsd: Math.round(avg(rows.map((r) => r.priceUsd || 0)) * 1e6) / 1e6, avgLatencyMs: Math.round(avg(lat)), p95LatencyMs: lat[Math.floor(lat.length * 0.95)] || 0, avgConfidence: Math.round(avg(rows.map((r) => r.confidence || 0)) * 1000) / 1000, partial: rows.filter((r) => r.partial).length, withGaps: rows.filter((r) => r.gaps.length).length };
   summary.byKind = Object.fromEntries(["data", "chain", "no-data"].map((k) => { const r = rows.filter((x) => x.kind === k); return [k, `${r.filter((x) => x.pass).length}/${r.length}`]; }));
   console.log(JSON.stringify(summary, null, 2));
-  if (OUT) writeFileSync(OUT, JSON.stringify({ summary, rows }, null, 2));
+  if (CAP !== null) { summary.countedUsd = Math.round(counted * 1e6) / 1e6; console.log(`counted against the cap: ${figure(summary.countedUsd)} USD`); }
+  if (OUT) writeFileSync(OUT, JSON.stringify(forPublicFile({ summary, rows }), null, 2));
+  const problems = goldenProblems({ tasks: GOLDEN.length, asked: n, passed, floorPct: FLOOR });
+  // With neither a cap nor a floor given, a run only reports, as before.
+  for (const p of problems) console.error(`decide-golden: ${p}`);
+  if (problems.length) process.exitCode = 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((e) => { console.error(e); process.exit(1); });

@@ -31,6 +31,7 @@ const { createCardReversalHooks } = await import("../src/card-reversal-hooks.js"
 const { mountSellerAds } = await import("../src/seller-ads-routes.js");
 const S = await import("../src/sponsored-switch.js");
 const C = await import("../src/seller-ads-copy.js");
+const { addBusinessDays } = await import("../src/business-days.js");
 const { saleLocationOf } = await import("../src/buyer-location.js");
 const { adShell } = await import("../src/sponsored-listing-copy.js");
 
@@ -212,8 +213,12 @@ const offers = (p) => p.allowed_payment_method_types.join();
   ok(w.sends() === 0 && (await w.get(a.id)).refunds[0].state === "approval" && /we owe you your whole payment of \$10\.00\. We send it back to your card by Wednesday, January 6, 2027 \(2027-01-06 12:00 UTC\)\. That time does not apply while the payment is disputed, while a sanctions check holds the refund, or if the card processor refuses it\./.test(w.mails.at(-1).text), "declined: its price is owed back to the card, and nothing is sent");
   const x = rig(), b = await x.open(1); x.pay(b.sid, { card: true, address: { country: "CA" } }); await x.event("completed", b.sid);
   ok((await x.get(b.id)).reason === "country" && x.sends() === 0 && (await x.ads.report()).refundsOwed[0].why === "country", "a card billed in another country is owed back in full, and waits the same way");
-  // The terms name a time for a declined or unread ad alone: this mail gives the amount and no day.
-  ok(C.refundSendBy({ why: "country", at: "2026-12-28T00:00:00Z" }) === null && /we owe you your whole payment of \$10\.00\. It goes back to your card, once we approve the refund\./.test(x.mails.at(-1).text) && !/business day|We send it back/.test(x.mails.at(-1).text), "its seller is told the amount, and no day that the terms do not name");
+  // The terms name five business days from turning the payment away: the mail gives the amount and that day, counted from the refund's own moment.
+  const xr = (await x.get(b.id)).refunds[0], xBy = C.refundSendBy(xr);
+  ok(xBy === new Date(addBusinessDays(Date.parse(xr.at), 5)).toISOString() && xr.at === (await x.get(b.id)).endedAt && (await x.ads.report()).refundsOwed[0].sendBy === xBy && (await x.ads.report()).refundsOwed[0].overdue === false, `its time is five business days from the moment the payment was turned away, and our list carries it (${xr.at} to ${xBy})`);
+  ok(x.mails.at(-1).text.includes(`Your card is billed in a different country from the one you gave. It did not run, and we owe you your whole payment of $10.00. We send it back to your card by ${C.dayWords(xBy)}. ${C.SELLER_AD_SEND_EXCEPT} A refund it refuses is still owed to you.`) && !/once we approve the refund/.test(x.mails.at(-1).text), `its seller is told the amount and the day the terms name (${x.mails.at(-1).text.split("\n\n")[0]})`);
+  const xs = await x.ads.status(b.id, b.token);
+  ok((xs.refunds?.[0]?.sendBy === xBy && xs.refunds[0].state === `owed to you. A person here approves it, and we send it to the card that paid by ${C.dayWords(xBy)}. ${C.SELLER_AD_SEND_EXCEPT.slice(0, -1)}`), `its private page names the same day (${JSON.stringify(xs?.refunds?.[0])})`);
   const y = rig({ SELLER_ADS_USDC: "" }), c = await y.open(1); y.pay(c.sid, { card: true }); await y.event("completed", c.sid);
   ok((await y.get(c.id)).status === "waiting" && !y.calls.some((x) => x[0] === "pi"), "switch off: the card path asks the processor for nothing more than it did");
 }
@@ -291,7 +296,7 @@ const offers = (p) => p.allowed_payment_method_types.join();
   { const w = rig(), a = await cardPaid(w); await w.ads.approve(a.id); w.t = Date.parse("2027-01-06T12:00:00Z"); await w.ads.end(a.id);
     await w.ads.tick(); const by = (await w.ads.report()).refundsOwed[0].sendBy;
     ok(by === "2027-01-13T12:00:00.000Z" && (await w.ads.report()).refundsOwed[0].overdue === false, "an ad we ended on a Wednesday: five business days end the next Wednesday, the weekend left out");
-    ok([["2027-01-08T20:00:00Z", "2027-01-15T20:00:00.000Z"], ["2027-01-09T02:00:00Z", "2027-01-15T02:00:00.000Z"]].every(([at, end]) => C.refundSendBy({ why: "ended_by_us", at }) === end) && ["declined", "not_read"].every((why) => C.refundSendBy({ why, at: "2027-01-07T12:00:00Z" }) === "2027-01-11T12:00:00.000Z") && C.refundSendBy({ why: "country", at: by }) === null, "from a Friday and from a Saturday; a decline and an ad not read have two business days, and a payment never kept has no time named");
+    ok([["2027-01-08T20:00:00Z", "2027-01-15T20:00:00.000Z"], ["2027-01-09T02:00:00Z", "2027-01-15T02:00:00.000Z"]].every(([at, end]) => C.refundSendBy({ why: "ended_by_us", at }) === end) && ["declined", "not_read"].every((why) => C.refundSendBy({ why, at: "2027-01-07T12:00:00Z" }) === "2027-01-11T12:00:00.000Z") && C.TURNED_AWAY_WHY.join() === "no_place,country,seller_running,not_sold,no_order,amount" && C.TURNED_AWAY_WHY.every((why) => C.refundSendBy({ why, at: "2027-01-07T12:00:00Z" }) === "2027-01-14T12:00:00.000Z" && C.refundSendBy({ why, at: "2027-01-07T12:00:00Z", from: "2027-01-08T20:00:00Z" }) === "2027-01-15T20:00:00.000Z") && ["region", "wallet", "second_payment", "blocked", "dispute_part", undefined].every((why) => C.refundSendBy({ why, at: by }) === null), "from a Friday and from a Saturday; a decline and an ad not read have two business days, a payment turned away has five from that moment, and one from a place or wallet we cannot take, or a second payment, has no time named");
     for (let t = 0; t < 6.5 * 24; t++) { w.t += HOUR; await w.ads.tick(); }
     const before = w.notes.filter((n) => n.kind === "owed");
     ok(before.length === 7 && before.every((n) => n.subject === "1 seller ad refund owed, send by 2027-01-13" && n.text.includes(`1. Due by 2027-01-13 12:00 UTC: ${(FIVE / 100).toFixed(2)} USD back to the card that paid, because we ended the ad.\nWaits for your approval.`) && n.text.includes(`Order: ${a.id}.`) && n.text.includes('POST https://agent402.test/__operator/seller-ads/refund-approve with {"id": "<the order>", "live": true}')), `we are mailed at once and each day before it, with the day in the subject (${before.length})`);
@@ -316,7 +321,8 @@ const offers = (p) => p.allowed_payment_method_types.join();
     const none = await cardPaid(w, 3, { address: { country: "CA" } }), way = await cardPaid(w, 4); await w.ads.decline(way.id, { why: "kind" }); w.refundStatus = "pending"; await res(w, way.id);
     await Promise.all([w.ads, w.make(), w.make()].map((s) => s.tick())); for (let h = 0; h < 23; h++) { w.t += HOUR; await Promise.all([w.ads.tick(), w.make().tick()]); }
     const m = mails()[0], order = [late, way, ended, none].map((x) => m.text.indexOf(`Order: ${x.id}.`));
-    ok(mails().length === 1 && order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1])), "four refunds on four ads, three servers, 23 hours: one mail, with all four, the first due first and one with no time named last");
+    ok(mails().length === 1 && order.every((x) => x > 0) && order[0] < order[1] && order[1] < Math.min(order[2], order[3]), `four refunds on four ads, three servers, 23 hours: one mail, with all four, the first due first (${order})`);
+    // The ad we ended and the payment billed abroad are owed from one moment and due the same day (TURNED_AWAY_WHY): either may come first.
     ok(m.subject === "OVERDUE: 1 seller ad refund past the time we named, 4 in all" && /1\. OVERDUE, due by 2027-01-06/.test(m.text) && m.text.split("OVERDUE").length === 2 && /3 seller ad refunds wait for your approval/.test(m.text) && /Approved and sent: the card processor has not finished it/.test(m.text), "the late one is marked, and the approved one is said to be on its way");
     for (const x of [late, ended, none]) { w.refundStatus = "succeeded"; await res(w, x.id); } w.refunds[0].status = "pending"; await w.ads.tick(); w.t += HOUR; await w.ads.tick();
     ok(w.ads.reviewWord() === "refund-pending" && mails().length === 2 && mails()[1].subject === "1 seller ad refund on the way" && /No refund waits for your approval/.test(mails()[1].text), "only the one on its way is left: the status word and the daily mail still say so");
@@ -460,7 +466,37 @@ for (const [what, how, why, cents, currency] of [
   for (let i = 0; i < 3; i++) { w.t += DAY; await w.ads.tick(); }
   const r = got.refunds[0], m = w.mails.at(-1);
   ok(got.status === "refused" && got.reason === why && got.refunds.length === 1 && r.state === "approval" && r.cents === cents && r.currency === currency && w.sends() === 0 && w.sales.length === 0, `${what}: the ad does not run, and what was paid is owed back and not sent`);
-  ok(w.mails.length === 1 && m.text.includes(`we owe you your whole payment${why === "amount" ? "" : " of $10.00"}. It goes back in USDC to the wallet that paid, once we approve the refund.`) && !/card/i.test(m.text), `${what}: its seller is told so`);
+  // The same times apply to a payment made in USDC (the terms): a day is named for all but the wallet we cannot take.
+  const when = why === "wallet" ? "It goes back in USDC to the wallet that paid, once we approve the refund." : `We send it back in USDC to the wallet that paid by ${C.dayWords(addBusinessDays(Date.parse(r.at), 5))}. ${C.SELLER_AD_SEND_EXCEPT} A refund it refuses is still owed to you.`;
+  ok(w.mails.length === 1 && m.text.includes(`we owe you your whole payment${why === "amount" ? "" : " of $10.00"}. ${when}`) && (why === "wallet") === (C.refundSendBy(r) === null) && (why === "wallet") === !/We send it back|business day/.test(m.text) && !/to your card|card that paid/i.test(m.text), `${what}: its seller is told so${why === "wallet" ? ", with no day" : ", with the day the terms name"}`);
+}
+// ---- A payment turned away: the day the terms name, one reason at a time ----
+// Each reason in TURNED_AWAY_WHY has five business days from the refund's own moment, in the mail and in the terms;
+// a place or a wallet we cannot take and a second payment have no day, in either.
+{
+  const AT = "2027-01-07T12:00:00.000Z", DUE = "Thursday, January 14, 2027 (2027-01-14 12:00 UTC)";
+  const adOf = (why, over = {}) => ({ id: "ad_x", token: "t".repeat(43), email: "pay@seller1.test", status: "refused", reason: why, endedAt: AT, refunds: [{ key: "s1", pi: "pi_1", cents: PRICE, why, state: "approval", at: AT }], ...over });
+  const textOf = (why, over) => C.sellerAdEmail("refused", adOf(why, over), { baseUrl: "https://agent402.test", why }).text;
+  for (const why of ["no_place", "country", "seller_running", "not_sold", "no_order", "amount"]) {
+    const t = textOf(why);
+    ok(C.TURNED_AWAY_WHY.includes(why) && t.includes(`It did not run, and we owe you your whole payment${why === "amount" ? "" : " of $10.00"}. We send it back to your card by ${DUE}. ${C.SELLER_AD_SEND_EXCEPT} A refund it refuses is still owed to you.`) && !/once we approve the refund/.test(t), `${why}: the mail names the day, five business days from turning the payment away`);
+  }
+  // The day is the refund's own, also where the order ended earlier (a payment for an order that had expired) or carries no end.
+  ok(textOf("no_order", { endedAt: "2026-12-01T00:00:00.000Z" }).includes(`by ${DUE}.`) && textOf("no_order", { endedAt: undefined }).includes(`by ${DUE}.`), "no_order: the day counts from the payment turned away, never from the order's earlier end");
+  for (const why of ["region", "wallet", "second_payment"]) {
+    const t = textOf(why);
+    ok(!C.TURNED_AWAY_WHY.includes(why) && C.refundSendBy(adOf(why).refunds[0]) === null && t.includes("It goes back to your card, once we approve the refund.") && !/We send it back|business day| by \w+day, /.test(t), `${why}: the mail names no day`);
+  }
+  const SAID = `A person here approves the refund, and we send it to the card within 5 business days of turning the payment away; your bank may take longer to show it. ${C.SELLER_AD_SEND_EXCEPT} That time also does not cover a payment from a country, region or wallet we cannot take. The law may require us to hold a payment connected with a sanctioned country or person instead of returning it.</li>`;
+  const LEAD = "<b>When a payment is returned in full.</b> If no place is free when your payment reaches us, if your card is billed outside the country you gave, or if the ad cannot start for another reason on our side, it does not run and we owe you the whole payment. ";
+  for (const [label, env] of [["read first", { SELLER_ADS: "on" }], ["started at payment", { SELLER_ADS: "on", SELLER_ADS_REVIEW: "off" }], ["with USDC", { SELLER_ADS: "on", SELLER_ADS_USDC: "on" }]]) {
+    const terms = C.sellerAdTerms("https://agent402.test", env);
+    ok(terms.includes(LEAD + SAID) && !/We refund it to the card once a person here has approved the refund\. The law/.test(terms), `the advertising terms (${label}) name five business days for a payment turned away, and what that time does not cover`);
+  }
+  // Each reason the time covers is one the item speaks of; the three it leaves out are the ones its exception names, or none of its cases.
+  for (const why of C.TURNED_AWAY_WHY) ok(new Date(C.refundSendBy({ why, at: AT })).toISOString() === "2027-01-14T12:00:00.000Z", `${why}: the terms' five business days are the day our list, the mail and the private page read`);
+  const usdcTerms = C.sellerAdTerms("https://agent402.test", { SELLER_ADS: "on", SELLER_ADS_USDC: "on" });
+  ok(usdcTerms.includes("a payment made in USDC is refunded in USDC to the wallet that paid, and the same times apply to sending it") && C.refundSendBy({ why: "country", at: AT, method: "usdc" }) === C.refundSendBy({ why: "country", at: AT }) && C.sellerAdSendLine({ SELLER_ADS: "on" }).startsWith("If we decline your ad or do not read it in time, we send the refund within 2 business days of that"), "the same times apply to a payment made in USDC, and the order page's promise for a declined or unread ad is unchanged");
 }
 // ---- The refused country set, as the server reads it ----
 // By default a payment billed in Syria is one from another country than the
@@ -474,8 +510,9 @@ for (const [what, how, why, cents, currency] of [
   for (const [label, set, cc, reason, owed, kind] of [["Syria, by default", null, "SY", "country", PRICE, null], ["Syria, added by choice", "CU,IR,KP,SY", "SY", "region", PRICE, null], ["Iran", null, "IR", "region", PRICE, "region-checkout"], ["Cuba", null, "CU", "blocked", 0, "blocked-payment"]]) for (const card of [true, false]) {
     if (set) process.env.SANCTIONS_GEO_COUNTRIES = set; else delete process.env.SANCTIONS_GEO_COUNTRIES;
     const w = rig({}, { regionTreatment }), a = await w.paid(1, { card, address: { country: cc } }), got = await w.get(a.id), said = w.mails.filter((m) => m.kind === "refused").map((m) => m.text).join();
+    // The mail of a payment turned away with a time named carries the one sentence on what that time does not cover, as every such mail does: nothing else in it speaks of sanctions.
     const rows = (got.refunds || []).filter((r) => r.state === "approval");
-    ok(got.reason === reason && rows.reduce((n, r) => n + r.cents, 0) === owed && w.sends() === 0 && w.events.map((e) => e.kind).join() === (kind || "") && (kind === null ? !/sanction/i.test(said) : true), `billed in ${label}, ${card ? "by card" : "in USDC"}: ${reason}, ${owed ? "the price is owed and waits for approval" : "held, nothing owed"}${kind ? `, recorded as ${kind}` : ", no sanctions record"} (${JSON.stringify([got.reason, rows.length, w.events.map((e) => e.kind)])})`);
+    ok(got.reason === reason && rows.reduce((n, r) => n + r.cents, 0) === owed && w.sends() === 0 && w.events.map((e) => e.kind).join() === (kind || "") && (kind === null ? !/sanction/i.test(said.replaceAll(C.SELLER_AD_SEND_EXCEPT, "")) : true), `billed in ${label}, ${card ? "by card" : "in USDC"}: ${reason}, ${owed ? "the price is owed and waits for approval" : "held, nothing owed"}${kind ? `, recorded as ${kind}` : ", no sanctions record"} (${JSON.stringify([got.reason, rows.length, w.events.map((e) => e.kind)])})`);
   }
   if (was === undefined) delete process.env.SANCTIONS_GEO_COUNTRIES; else process.env.SANCTIONS_GEO_COUNTRIES = was;
 }

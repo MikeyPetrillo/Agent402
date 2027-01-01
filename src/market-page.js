@@ -15,6 +15,7 @@ import { freePreviewLinkHtml } from "./seller-free-preview-copy.js";
 import { maxOf, minOf } from "./spread-safe.js";
 import { fitTitle, META_TITLE_MAX } from "./seo-meta.js";
 import { moveStyleAttributes } from "./style-attributes.js";
+import { relatedLinksHtml } from "./related-links.js";
 import { ledgerShell, ledgerFooterCompact, markExternalLinks, decideLive, esc, safeHref, breadcrumbNavFromLd, codeBlock, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
 import { ownAddresses } from "./own-copy.js";
 import { isHostedService } from "./operator-identity.js";
@@ -1275,6 +1276,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
 </div>
 <script src="/js/market-seller-switch.js"></script>
 <script src="/js/market-terminal.js"></script>
+${relatedLinksHtml("chain", { chain: chainKey })}
 ${ledgerFooterCompact()}`;
 
   return ledgerShell({
@@ -1785,6 +1787,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
     <p class="ml-meta" style="font-size:var(--fs-xs);margin-top:var(--sp-6);"><span>machine-readable</span><span><a href="/.well-known/x402">/.well-known/x402</a></span><span><a href="/openapi.json">/openapi.json</a></span><span><a href="/api/reliability">/api/reliability</a></span></p>
   </section>
 </div>
+${relatedLinksHtml("marketplace")}
 ${ledgerFooterCompact()}`;
   // The rest of the page is moved apart from the rows (a comment passes
   // through the move); the shell puts the moved rows in the mark's place.

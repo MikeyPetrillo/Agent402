@@ -24,11 +24,11 @@
 import { Agent402, evmKeyOrNull, Agent402Error, WalletRequiredError, errorOfAnswer, agent402ErrorOf, isNetworkFailure, noteHost, toolErrorResult, creditsKeySetting, baseUrlSetting, maxPerCallSetting, creditsPayFor } from "agent402-client";
 // The error family of agent402-client: every failure of a tool call is an
 // Agent402Error with a stable `code`, the same classes the client throws.
-export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
+export { Agent402Error, ERROR_CODES, PAYMENT_SETUP_REQUIRED, WALLET_REQUIRED, WalletRequiredError, PaymentSetupRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, AsyncJobPendingError, toolErrorResult, creditsBalance } from "agent402-client";
 
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-worker-functions/0.3.2";
+const USER_AGENT = "agent402-worker-functions/0.4.0";
 
 /** The hosted connector's flagship tools, by catalog slug (src/mcp-flagship.js
  *  FLAGSHIP_SLUGS; the package's test holds the two lists equal). A slug the

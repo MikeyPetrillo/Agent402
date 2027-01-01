@@ -1,12 +1,84 @@
 {
-  "_note": "High or critical advisories accepted in a consumer install of a published package, read by scripts/test-package-audit.js. Key: \"<package>@<version>:<dependency>\" (one exact version of ours, so the next release is judged afresh). Value: why it cannot be fixed yet and when the entry goes. Empty is the goal.",
-  "agent402-mcp@0.25.3:ws": "ws 8.23.1 (GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18 on 2026-12-31); npm ignores this package's own ws override in a consumer install. Both advisories are a crash or memory exhaustion by the WebSocket peer; the code of this package opens no WebSocket. The version published before this one carries the same pin. Goes when a viem release moves ws to 8.23.2 or later and the viem pin here is bumped.",
-  "agent402-mcp@0.25.3:viem": "ws 8.23.1 (GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18 on 2026-12-31); npm ignores this package's own ws override in a consumer install. Both advisories are a crash or memory exhaustion by the WebSocket peer; the code of this package opens no WebSocket. The version published before this one carries the same pin. Goes when a viem release moves ws to 8.23.2 or later and the viem pin here is bumped.",
-  "agent402-mcp@0.25.3:@x402/evm": "ws 8.23.1 (GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18 on 2026-12-31); npm ignores this package's own ws override in a consumer install. Both advisories are a crash or memory exhaustion by the WebSocket peer; the code of this package opens no WebSocket. The version published before this one carries the same pin. Goes when a viem release moves ws to 8.23.2 or later and the viem pin here is bumped.",
-  "agent402-mcp@0.25.3:mppx": "ws 8.23.1 (GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18 on 2026-12-31); npm ignores this package's own ws override in a consumer install. Both advisories are a crash or memory exhaustion by the WebSocket peer; the code of this package opens no WebSocket. The version published before this one carries the same pin. Goes when a viem release moves ws to 8.23.2 or later and the viem pin here is bumped.",
-  "agent402-mcp@0.25.3:agent402-mcp": "ws 8.23.1 (GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18 on 2026-12-31); npm ignores this package's own ws override in a consumer install. Both advisories are a crash or memory exhaustion by the WebSocket peer; the code of this package opens no WebSocket. The version published before this one carries the same pin. Goes when a viem release moves ws to 8.23.2 or later and the viem pin here is bumped.",
-  "agent402-model-provider@0.9.8:ws": "ws 8.23.1 (GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18 on 2026-12-31). Both advisories are a crash or memory exhaustion by the WebSocket peer; the code of this package opens no WebSocket. This version is already on npm. Goes when a viem release moves ws to 8.23.2 or later.",
-  "agent402-model-provider@0.9.8:viem": "ws 8.23.1 (GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18 on 2026-12-31). Both advisories are a crash or memory exhaustion by the WebSocket peer; the code of this package opens no WebSocket. This version is already on npm. Goes when a viem release moves ws to 8.23.2 or later.",
-  "agent402-model-provider@0.9.8:@x402/evm": "ws 8.23.1 (GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18 on 2026-12-31). Both advisories are a crash or memory exhaustion by the WebSocket peer; the code of this package opens no WebSocket. This version is already on npm. Goes when a viem release moves ws to 8.23.2 or later.",
-  "agent402-model-provider@0.9.8:agent402-model-provider": "ws 8.23.1 (GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18 on 2026-12-31). Both advisories are a crash or memory exhaustion by the WebSocket peer; the code of this package opens no WebSocket. This version is already on npm. Goes when a viem release moves ws to 8.23.2 or later."
+  "_note": "High or critical advisories accepted in a consumer install of a published package, read by scripts/test-package-audit.js. Key: \"<package>@<version>:<dependency>\" (one exact version of ours, so the next release is judged afresh). Value: { \"advisories\": the GHSA ids accepted for that dependency (any other advisory on it, a newer one included, is not accepted and fails), \"reason\": why it cannot be fixed yet and when the entry goes }. A reason must be true for the package it is attached to. Empty is the goal.",
+  "agent402-mcp@0.25.4:ws": {
+    "advisories": [
+      "GHSA-w7p6-25gg-jppr",
+      "GHSA-rx28-c24h-x234",
+      "GHSA-8862-65x6-997w",
+      "GHSA-25qv-j4h4-x525"
+    ],
+    "reason": "ws 8.23.1 (GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2; GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525, both published 2026-12-31, fixed in ws 8.23.4) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18, read on 2026-12-31); npm ignores this package's own ws override in a consumer install. All four advisories are a crash, a stalled event loop, or memory or processor exhaustion caused by the WebSocket peer; the code of this package opens no WebSocket. The version published before this one (0.25.3) carries the same pin. Goes when a viem release moves ws to 8.23.4 or later and the viem pin here is bumped."
+  },
+  "agent402-mcp@0.25.4:viem": {
+    "advisories": [
+      "GHSA-w7p6-25gg-jppr",
+      "GHSA-rx28-c24h-x234",
+      "GHSA-8862-65x6-997w",
+      "GHSA-25qv-j4h4-x525"
+    ],
+    "reason": "ws 8.23.1 (GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2; GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525, both published 2026-12-31, fixed in ws 8.23.4) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18, read on 2026-12-31); npm ignores this package's own ws override in a consumer install. All four advisories are a crash, a stalled event loop, or memory or processor exhaustion caused by the WebSocket peer; the code of this package opens no WebSocket. The version published before this one (0.25.3) carries the same pin. Goes when a viem release moves ws to 8.23.4 or later and the viem pin here is bumped."
+  },
+  "agent402-mcp@0.25.4:@x402/evm": {
+    "advisories": [
+      "GHSA-w7p6-25gg-jppr",
+      "GHSA-rx28-c24h-x234",
+      "GHSA-8862-65x6-997w",
+      "GHSA-25qv-j4h4-x525"
+    ],
+    "reason": "ws 8.23.1 (GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2; GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525, both published 2026-12-31, fixed in ws 8.23.4) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18, read on 2026-12-31); npm ignores this package's own ws override in a consumer install. All four advisories are a crash, a stalled event loop, or memory or processor exhaustion caused by the WebSocket peer; the code of this package opens no WebSocket. The version published before this one (0.25.3) carries the same pin. Goes when a viem release moves ws to 8.23.4 or later and the viem pin here is bumped."
+  },
+  "agent402-mcp@0.25.4:mppx": {
+    "advisories": [
+      "GHSA-w7p6-25gg-jppr",
+      "GHSA-rx28-c24h-x234",
+      "GHSA-8862-65x6-997w",
+      "GHSA-25qv-j4h4-x525"
+    ],
+    "reason": "ws 8.23.1 (GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2; GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525, both published 2026-12-31, fixed in ws 8.23.4) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18, read on 2026-12-31); npm ignores this package's own ws override in a consumer install. All four advisories are a crash, a stalled event loop, or memory or processor exhaustion caused by the WebSocket peer; the code of this package opens no WebSocket. The version published before this one (0.25.3) carries the same pin. Goes when a viem release moves ws to 8.23.4 or later and the viem pin here is bumped."
+  },
+  "agent402-mcp@0.25.4:agent402-mcp": {
+    "advisories": [
+      "GHSA-w7p6-25gg-jppr",
+      "GHSA-rx28-c24h-x234",
+      "GHSA-8862-65x6-997w",
+      "GHSA-25qv-j4h4-x525"
+    ],
+    "reason": "ws 8.23.1 (GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2; GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525, both published 2026-12-31, fixed in ws 8.23.4) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18, read on 2026-12-31); npm ignores this package's own ws override in a consumer install. All four advisories are a crash, a stalled event loop, or memory or processor exhaustion caused by the WebSocket peer; the code of this package opens no WebSocket. The version published before this one (0.25.3) carries the same pin. Goes when a viem release moves ws to 8.23.4 or later and the viem pin here is bumped."
+  },
+  "agent402-model-provider@0.9.8:ws": {
+    "advisories": [
+      "GHSA-w7p6-25gg-jppr",
+      "GHSA-rx28-c24h-x234",
+      "GHSA-8862-65x6-997w",
+      "GHSA-25qv-j4h4-x525"
+    ],
+    "reason": "ws 8.23.1 (GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2; GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525, both published 2026-12-31, fixed in ws 8.23.4) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18, read on 2026-12-31). All four advisories are a crash, a stalled event loop, or memory or processor exhaustion caused by the WebSocket peer; the code of this package opens no WebSocket. This version is already on npm. Goes when a viem release moves ws to 8.23.4 or later."
+  },
+  "agent402-model-provider@0.9.8:viem": {
+    "advisories": [
+      "GHSA-w7p6-25gg-jppr",
+      "GHSA-rx28-c24h-x234",
+      "GHSA-8862-65x6-997w",
+      "GHSA-25qv-j4h4-x525"
+    ],
+    "reason": "ws 8.23.1 (GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2; GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525, both published 2026-12-31, fixed in ws 8.23.4) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18, read on 2026-12-31). All four advisories are a crash, a stalled event loop, or memory or processor exhaustion caused by the WebSocket peer; the code of this package opens no WebSocket. This version is already on npm. Goes when a viem release moves ws to 8.23.4 or later."
+  },
+  "agent402-model-provider@0.9.8:@x402/evm": {
+    "advisories": [
+      "GHSA-w7p6-25gg-jppr",
+      "GHSA-rx28-c24h-x234",
+      "GHSA-8862-65x6-997w",
+      "GHSA-25qv-j4h4-x525"
+    ],
+    "reason": "ws 8.23.1 (GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2; GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525, both published 2026-12-31, fixed in ws 8.23.4) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18, read on 2026-12-31). All four advisories are a crash, a stalled event loop, or memory or processor exhaustion caused by the WebSocket peer; the code of this package opens no WebSocket. This version is already on npm. Goes when a viem release moves ws to 8.23.4 or later."
+  },
+  "agent402-model-provider@0.9.8:agent402-model-provider": {
+    "advisories": [
+      "GHSA-w7p6-25gg-jppr",
+      "GHSA-rx28-c24h-x234",
+      "GHSA-8862-65x6-997w",
+      "GHSA-25qv-j4h4-x525"
+    ],
+    "reason": "ws 8.23.1 (GHSA-w7p6-25gg-jppr and GHSA-rx28-c24h-x234, both published 2026-12-30, fixed in ws 8.23.2; GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525, both published 2026-12-31, fixed in ws 8.23.4) reaches a consumer install because viem pins ws to exactly 8.23.1 up to its latest release (2.58.18, read on 2026-12-31). All four advisories are a crash, a stalled event loop, or memory or processor exhaustion caused by the WebSocket peer; the code of this package opens no WebSocket. This version is already on npm. Goes when a viem release moves ws to 8.23.4 or later."
+  }
 }

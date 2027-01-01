@@ -85,7 +85,8 @@ export function loginBaseOf(env = process.env) {
   return u.origin;
 }
 
-const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
+// A balance in whole cents, never more than it holds: $1.996 reads $1.99.
+const usd = (n) => `$${(Math.floor((Number(n) || 0) * 100 + 1e-6) / 100).toFixed(2)}`;
 const openBalances = (list) => (Array.isArray(list) ? list : []).filter((b) => b && KEY_ID_RE.test(String(b.keyId || "")) && !b.disabled && !b.refund);
 
 /** Open `url` in the default browser; true when a command took it. */

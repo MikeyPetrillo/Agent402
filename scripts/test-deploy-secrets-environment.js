@@ -94,7 +94,7 @@ export function workflowProblems(text, file = "workflow.yml") {
   for (const p of all) ok(false, p);
   if (!all.length) ok(true, `every job that reads a deploy or publish secret runs under "${PROTECTED_ENVIRONMENT}" (${reads.length} job(s): ${reads.join(", ")})`);
   // A live control: the known readers are found, so a reader that went blind fails.
-  for (const want of ["deploy.yml:deploy", "deploy.yml:probe", "deploy.yml:publish", "deploy.yml:publish-registry", "rail-selfheal.yml:heal", "x-bearer-sync.yml:sync"]) {
+  for (const want of ["deploy.yml:deploy", "deploy.yml:probe", "deploy.yml:publish", "deploy.yml:publish-registry", "disk-snapshots.yml:read", "rail-selfheal.yml:heal", "x-bearer-sync.yml:sync"]) {
     ok(reads.includes(want), `the scan finds ${want} as a reader of a deploy or publish secret`);
   }
 }

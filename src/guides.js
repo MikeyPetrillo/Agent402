@@ -44,7 +44,7 @@ import { BUYING_AT_VOLUME_PATH } from "./volume-guide-path.js";
 import { MCP_REQ_WORDS, MCP_REFUSED_PAY_WORDS } from "./mcp-request-limits.js";
 import * as inflightCover from "./inflight-cover.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
-import { IDEM_MAX_BODY_LABEL, KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE, keyedReplayShort, KEYED_REPLAY_RULES_LABEL, KEYED_REPLAY_RULES_PATH } from "./idempotency-limits.js";
+import { IDEM_MAX_BODY_LABEL, KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE, keyedReplayShort, KEYED_REPLAY_RULES_LABEL, KEYED_REPLAY_RULES_PATH, KEPT_ANSWER_HEADER, KEPT_ANSWER_SENTENCE } from "./idempotency-limits.js";
 import { LATE_SETTLE_EXCEPTION, UNCONFIRMED_RECEIPT_EXCEPTION } from "./front-door.js";
 import { AGENT402_MCP_VERSION, afterVersionChangeCommands } from "./mcp-flagship.js";
 import { connectorWires } from "./connector-pay.js";
@@ -80,6 +80,7 @@ const LARGE_BODY_UNPAID_PER_HOUR = LARGE_BODY_UNPAID.PER_HOUR;
 import { TTS_TIERS, VOICES as TTS_VOICES, FORMATS as TTS_FORMATS, LITE_FORMATS as TTS_LITE_FORMATS } from "./tools/tts-kit.js";
 import { STT_TIERS, MAX_AUDIO_BYTES as STT_MAX_AUDIO_BYTES, sttLongEnabled } from "./tools/stt-kit.js";
 import { articleDates } from "./page-dates.js";
+import { fromPriceLabel } from "./quoted-from.js";
 import { receiptsServed, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, RECEIPT_TYP, RECEIPT_SSE_COMMENT, RECEIPT_URL_HEADER, RECEIPT_FETCH_PATH } from "./receipt-signing.js";
 import { postQuantumKeys } from "./receipt-post-quantum.js";
 // The reliability guide quotes the reputation record's window, thresholds and paths from the module that computes it.
@@ -100,9 +101,15 @@ export const MOVED_GUIDES = Object.freeze({ "why-twelve-chains": "why-many-chain
 // Whether prepaid credits are sold now. Copy that tells a reader to buy a pack
 // is only true while they are; read once at module load, like the env it reads.
 const CREDITS_ON = creditsSalesEnabled();
+// What a credits key does on a tool the free tier serves (src/credits.js debits
+// a call that carries the key), said after a paid example in the barcode guide.
+const KEY_ON_A_FREE_TOOL = "Leave the credits key out of a call to a free tool: a call that carries the key is paid at its list price.";
 
 // Prices in guide prose are never typed: a guide writes {{price:<slug>}} (the
-// list price), {{amount:<slug>}} (the same price in USDC atomic units, as an
+// list price), {{from:<slug>}} (for a route quoted per request, the least a
+// served request pays: src/quoted-from.js fromPriceLabel, never a list price
+// that is a floor no request reaches), {{amount:<slug>}} (the same price in
+// USDC atomic units, as an
 // x402 v2 accepts entry carries it) or {{routerTiers}} (the route-execute tier
 // table), and guidePage() resolves them against the live catalog. An unknown
 // slug throws, so a retired tool fails the page test instead of shipping a
@@ -128,6 +135,7 @@ function resolveGuideTokens(text, catalog) {
   };
   return resolveRailCountTokens(String(text))
     .replace(/\{\{price:([a-z0-9-]+)\}\}/g, (_, slug) => (bySlug ? def(slug).price : "(price on /api/pricing)"))
+    .replace(/\{\{from:([a-z0-9-]+)\}\}/g, (_, slug) => (bySlug ? fromPriceLabel(def(slug)) : "(price on /api/pricing)"))
     .replace(/\{\{amount:([a-z0-9-]+)\}\}/g, (_, slug) => (bySlug ? String(usdToBaseUnits(priceUsd(def(slug).price), 6)) : "<amount>"))
     // {{jobs:<slug>[,<slug>]}}: whether a route runs as a job, read from the
     // async profile the catalog carries (src/slow-routes.js) and the slow-sync
@@ -225,6 +233,11 @@ const GUIDE_LINES = {
   "sec-filings-api-for-ai-agents": "Filings, XBRL financials and insider trades from EDGAR.",
   "crypto-price-api-for-ai-agents": "Checked coin and token prices, up to 25 a request.",
   "web-scraping-api-for-ai-agents": "Pages and PDFs as markdown, and whole-site crawls.",
+  "headless-browser-api-for-llm-agents": "Render, screenshot and click through pages in a real browser.",
+  "web-search-api-with-citations-for-ai": "A cited answer from a live web search, or the ranked results.",
+  "barcode-decoding-api-for-ai-agents": "Decode a barcode or QR code from an image, free or per call.",
+  // This line names the card: printed only while credits are on sale (the card shows the description otherwise).
+  ...(CREDITS_ON ? { "tools-for-ai-agents-no-api-key": "Free tools with no key, and the paid ones by card or wallet." } : {}),
   "one-api-for-search-screenshots-pdf-ocr": "One key, with each price.",
   "add-paid-tools-to-mcp-client": "agent402-mcp from npm, paid per call under your caps.",
   "sell-your-api-over-x402": "Put a per-call USDC paywall in front of any HTTP endpoint and get discovered by agents.",
@@ -610,8 +623,9 @@ search, page rendering, geocoding) spend real money upstream and take payment.
 The free list is an allowlist, so a new tool starts paid-only until it is
 added on purpose. Each eligible tool is marked \`computePayable: true\` in
 [/api/pricing](https://agent402.tools/api/pricing), and
-[/api/pow](https://agent402.tools/api/pow) lists them. To pay for the rest:
-[pay for an API without signing up](/guides/pay-for-an-api-without-signing-up).
+[/api/pow](https://agent402.tools/api/pow) lists them. ${CREDITS_ON ? `To pay for the rest, buy [prepaid credits](/credits) by card, or
+[pay from a wallet without signing up](/guides/pay-for-an-api-without-signing-up).` : `To pay for the rest:
+[pay for an API without signing up](/guides/pay-for-an-api-without-signing-up).`}
 `,
   },
   {
@@ -891,7 +905,10 @@ URL.
   },
   {
     slug: "usdc-model-gateway",
-    metaDescription: "An OpenAI-compatible model API paid per call in USDC from a wallet: no account, no API key, the price quoted in the 402 before the call runs.",
+    // While credits are on sale the description names both ways to pay; the page's second paragraph shows the key.
+    metaDescription: CREDITS_ON
+      ? "An OpenAI-compatible LLM gateway with pay-per-request pricing: each call is priced before it runs and paid with prepaid credits or from a wallet."
+      : "An OpenAI-compatible model API paid per call in USDC from a wallet: no account, no API key, the price quoted in the 402 before the call runs.",
     title: "A model API on the OpenAI-compatible wire format, paid per call in USDC",
     seoTitle: "OpenAI-compatible model API paid in USDC",
     description:
@@ -901,7 +918,9 @@ The Agent402 model gateway speaks the OpenAI-compatible wire format and takes
 payment per call: an agent pays in USDC from its own wallet over ${mppOffered() ? "x402 or MPP" : "x402"},
 with no account and no API key. It is model-backed: third-party models write
 the answers.
-
+${CREDITS_ON ? `
+A prepaid credits key, bought by ${creditsPayShort()}, pays the same routes: send it as \`Authorization: Bearer a402_...\` in place of a wallet payment.
+` : ""}
 ${gatewayProductSentence({ receipts: receiptsServed() })}
 
 ## The metered routes
@@ -1184,20 +1203,20 @@ The mechanics of how one paywall serves both:
   },
   {
     slug: "buying-at-volume",
-    metaDescription: "How to run hundreds or thousands of paid calls in a burst: rate limits and Retry-After, retries that never pay twice, spend caps and job links.",
+    metaDescription: "How to run hundreds or thousands of paid calls in a burst: rate limits and Retry-After, retries that pay once, spend caps and job links.",
     title: "Buying at volume: limits, retries and spend caps for AI agents",
     seoTitle: "Buying at volume from an AI agent",
     description:
-      "Run hundreds or thousands of paid calls in a burst: the limits and their Retry-After, retries that never pay twice, spend caps, job links and the errors to handle.",
+      "Run hundreds or thousands of paid calls in a burst: the limits and their Retry-After, retries that pay once, spend caps, job links and the errors to handle.",
     md: `
-For an agent that buys a thousand calls in an hour, with limits rendered from the code that enforces them.
+The limits below are rendered from the code that enforces them.
 
 ## Before the burst: read the prices
 
 Every route and its list price is in [/api/pricing](https://agent402.tools/api/pricing)
 (free). Each row also names the chains it takes (\`networks\`, null for every
 offered chain) and, on a route that runs as a job, its \`async\` block. Read it
-at the start of each burst: list prices change, each
+before each burst: list prices change, each
 on the [changelog](https://agent402.tools/changelog).
 
 \`\`\`bash
@@ -1248,15 +1267,15 @@ minute window.
 
 A tool can also answer a paid call 429 or 503 on its own account: a few set a
 cap of their own and name it in the 429, and one whose source is unavailable or busy answers 503 with \`Retry-After\`. Neither is
-charged on x402 or credits. ${SETTLE_FIRST_SENTENCE}
+charged on x402 or credits.${SETTLE_FIRST_SENTENCE ? " Some calls [settle before they run](#retries-without-paying-twice)." : ""}
 
 How to plan a burst around them:
 
-- A stock x402 client reads the 402, then sends the paid retry: one unpaid
-  read per call, and only that read is counted. On \`/v1/metered\` a steady buyer is paced by its own paid calls.
+- A stock x402 client makes one unpaid read per call, and only that read is
+  counted.
+- On a 429 or a 503, wait \`Retry-After\`, then send the call again.
 - Keep the paying wallet funded above everything in flight. A wallet whose
   balance is moved out mid-run turns its calls into failed settlements.
-- On a 429 or a 503, wait \`Retry-After\` and send the call again.
 
 ## Retries without paying twice
 
@@ -1276,6 +1295,8 @@ connection), use the replay rules:
   and the first answer comes back marked \`X-Replayed-Answer: 1\`, with no
   new charge. If the first send carried a key, send it too. A file is
   kept only with a key, as on identity-bound and lasting-effect routes; no stream is.
+  ${KEPT_ANSWER_SENTENCE}
+  \`${KEPT_ANSWER_HEADER}\` marks such an answer sent without a key, and its replay.
 - **On Solana, send the key yourself**, with the same payment header.
 - **When you sign again.** ${KEYED_REPLAY_ELSE} Without
   a key, sign again only after a 400 or above.
@@ -1346,7 +1367,7 @@ is opt-in.
 npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup   # once: asks for the EVM key (hidden), stores it in the OS keychain
 export AGENT402_MAX_PER_CALL=0.10     # USD per call
 export AGENT402_BUDGET=20             # USD for the whole session
-export AGENT402_NETWORKS=solana       # pay only on these chains, in this order
+export AGENT402_NETWORKS=solana       # pay only on these chains
 npx -y agent402-mcp@${AGENT402_MCP_VERSION}
 \`\`\`
 
@@ -1356,7 +1377,7 @@ ${getWalletMarkdown()}
 \`AGENT402_MAX_PER_CALL_USD\`, defaults to $5; \`0\` or \`off\` turns it off.
 
 In both packages a value that is not a USD amount keeps the default ceiling
-and is named on stderr, so a typo never removes it.
+and is named on stderr.
 
 All three refuse an accept that asks for a signing validity longer than a day,
 and refuse to send a payload signed past it.
@@ -1429,7 +1450,7 @@ curl -s https://agent402.tools/v1/models \\
 | 402 | the quote, or a refused payment; the first-contact 402 body carries the offer, \`howToCall\` and, on a job route, \`async\` | pay, or fund the wallet the refusal names |
 | 408 | a request body arrived too slowly while other callers needed its place (\`body-read-too-slow\`); a slow body with room to spare is read to the end, and a body sent at a normal upload speed is never cut this way | resend at a normal upload speed after \`Retry-After\`; nothing ran, and not charged on x402 |
 | 409 | the same keyed call is still running | wait \`Retry-After\`, then resend the same key with the same payment header to get its answer |
-| 409 with \`error: "answer_not_kept"\` | this keyed call already ran and was charged once, and its answer is not held (a stream, or a file that could not be kept) | nothing ran and nothing more was charged; when \`refundOwed\` is true the charge is on the books as owed to you. To buy the answer again, send a new key |
+| 409 with \`error: "answer_not_kept"\` | this call already ran and was charged once, under its key or, when it was sent with no key, under its signed payment, and its answer is not held (a stream, a file that could not be kept, or a kept answer lost before its time ended) | nothing ran and nothing more was charged; when \`refundOwed\` is true a refund of the charge is recorded, and \`hint\` says when it is held for review. To buy the answer again, send a new key or, with no key, a new payment |
 | 409 with \`reason: "consumed"\` and no \`charged\` | this signed payment already paid for a call | if the first send carried an \`Idempotency-Key\`, send that same key with this same payment to read the answer; if not, resend it as it was; only then sign a new payment, which is a new charge |
 | 422 | the tool cannot serve this input (an image too large to read, a body that is not an image), or a URL you supplied answered with a 4xx (\`attribution: "caller"\`) or refused this server's access (\`attribution: "upstream-access"\`) | read \`error\` and the \`howToCall\` note; not charged on x402 |
 | 429 | one of the limits above, or a wallet whose balance does not cover its paid calls in flight (below); the input is fine | wait \`Retry-After\` and retry the same call, or add funds when \`fix\` says so; not charged on x402 |
@@ -1444,7 +1465,7 @@ in its JSON body and the \`X-Agent402-Original-Status\` header, and a failed
 job records the same 503 in \`error\`: read the rows above by
 \`originalStatus\` when it is there.
 
-${SETTLE_FIRST_SENTENCE}
+${SETTLE_FIRST_SENTENCE ? "Some calls [settle before they run](#retries-without-paying-twice): the rows above speak of the rest." : ""}
 
 A 429 for a wallet whose balance does not cover its paid calls in flight
 carries \`attribution: "ours"\`, a \`hint\` (\`cover-short\`, \`cover-settling\`,
@@ -1487,7 +1508,7 @@ console.log(await call("/api/hash", { text: "hello world" }));
 \`\`\`
 
 The recovery contract in brief is at [/agents.md](https://agent402.tools/agents.md).
-A worked chain of paid stages is in [content pipelines](/guides/content-pipeline).
+A worked chain of paid calls: [content pipelines](/guides/content-pipeline).
 `,
   },
   {
@@ -1513,7 +1534,7 @@ Most stages are model-backed. Subtitle conversion and the media checks are deter
 | Research report | \`research\` | {{price:research}} | yes | {{jobs:research}} |
 | Script | \`v1-chat-metered\` | quoted per request, from {{price:v1-chat-metered}} | yes | {{jobs:v1-chat-metered}} |
 | Voiceover | \`tts-lite\` | {{price:tts-lite}} | yes | {{jobs:tts-lite}} |
-| Voiceover | \`tts\`, \`tts-hd\` | quoted from the text, from {{price:tts}} and {{price:tts-hd}} | yes | {{jobs:tts,tts-hd}} |
+| Voiceover | \`tts\`, \`tts-hd\` | quoted from the text, from {{from:tts}} and {{from:tts-hd}} | yes | {{jobs:tts,tts-hd}} |
 | Images | \`v1-images-fast\`, \`v1-images-pro\` | {{price:v1-images-fast}}, {{price:v1-images-pro}} | yes | {{jobs:v1-images-fast,v1-images-pro}} |
 | Image edit | \`v1-images-edit\` | {{price:v1-images-edit}} | yes | {{jobs:v1-images-edit}} |
 | Image edit, pro | \`v1-images-edit-pro\` | {{price:v1-images-edit-pro}} | yes | {{jobs:v1-images-edit-pro}} |
@@ -2106,72 +2127,6 @@ with the attribution their market data source requires. Information only, not in
     ],
   },
   {
-    slug: "web-scraping-api-for-ai-agents",
-    metaDescription: "An AI agent turns a web page into markdown, renders JavaScript pages in a real browser or crawls a site, paid per call from a wallet, with no API key.",
-    title: "Web scraping API for AI agents, pay per call",
-    seoTitle: "Web scraping API for AI agents, pay per call",
-    description:
-      "Turn a web page into clean markdown, render a JavaScript page in a real browser, crawl a site or read a PDF, one paid call each.",
-    md: () => `
-An AI agent can turn a web page into clean markdown by calling
-[\`extract\`](/tools/extract) for {{price:extract}} a call, or
-[\`render\`](/tools/render) for {{price:render}} when the page is built with
-JavaScript, and paying from its own wallet over x402${mppOffered() ? " or MPP" : ""}${CREDITS_ON ? `, or with a prepaid credits key bought by ${creditsPayShort()}` : ""}.
-Paying from a wallet needs no subscription and no API key.
-
-## Which tool answers which job
-
-| Job | Tool | Price per call |
-| --- | --- | --- |
-| Read one page's article text as markdown | [\`extract\`](/tools/extract) | {{price:extract}} |
-| Read a page that builds its content with JavaScript, in a real headless browser | [\`render\`](/tools/render) | {{price:render}} |
-| Crawl a site from a start URL, each page as markdown (up to 20 pages) | [\`site-crawl\`](/tools/site-crawl) | {{price:site-crawl}} |
-| Read a PDF as markdown | [\`pdf-to-markdown\`](/tools/pdf-to-markdown) | {{price:pdf-to-markdown}} |
-| Convert HTML you already have to markdown | [\`html-to-markdown\`](/tools/html-to-markdown) | {{price:html-to-markdown}} |
-
-Page text comes back marked as untrusted content, and \`hiddenContent\` reports
-text the page hides from a reader and quotes any of it that reads as an
-instruction to an AI. \`extract\`, \`render\`, \`site-crawl\` and \`pdf-to-markdown\` honor
-the site's robots.txt. \`html-to-markdown\` fetches nothing, so it also runs free
-with [proof-of-work](/guides/proof-of-work-free-tier).
-
-## Try it with curl
-
-\`\`\`bash
-curl -i -X POST https://agent402.tools/api/extract \\
-  -H 'Content-Type: application/json' -d '{"url":"https://example.com"}'
-\`\`\`
-
-The first answer is HTTP 402 with the price and the ways to pay. A client that
-pays it sends the same request again and gets the title, byline, excerpt, word
-count and the page as markdown. For a JavaScript page, send the same body to
-\`/api/render\`.${CREDITS_ON ? ` With a credits key, one request is enough:
-
-\`\`\`bash
-curl -X POST https://agent402.tools/api/extract -H "Authorization: Bearer a402_..." \\
-  -H 'Content-Type: application/json' -d '{"url":"https://example.com"}'
-\`\`\`` : ""}
-
-## From code
-
-${buyerSdkMd("extract", '{ url: "https://example.com" }', "page")}
-
-## From an MCP client
-
-${buyerMcpMd("extract", '{ "url": "https://example.com" }')}
-
-## How to pay
-
-${buyerPayWaysMd()}
-`,
-    faq: () => [
-      { q: "How do I turn a web page into markdown for an AI agent?", a: "Send the URL to extract (POST /api/extract with a url field). It answers the page's main text as markdown with its title, byline and word count. Use render instead when the page builds its content with JavaScript." },
-      { q: "How much does a scraping call cost?", a: "extract costs {{price:extract}} a call, render {{price:render}} and site-crawl {{price:site-crawl}} for up to 20 pages. Every price is in the 402 before anything is paid." },
-      { q: "Can I pay by credit card instead of crypto?", a: buyerCardAnswer() },
-      { q: "Is a failed call charged?", a: buyerFailedAnswer() },
-    ],
-  },
-  {
     slug: "one-api-for-search-screenshots-pdf-ocr",
     metaDescription: `One API with hundreds of tools: web search, screenshots, PDF and OCR. Pay per call${CREDITS_ON ? " by card or from a wallet" : " from a wallet"}, most ${TYPICAL_PRICE_RANGE.text} each.`,
     title: "One API with hundreds of tools: search, screenshots, PDF, OCR, pay per call",
@@ -2253,6 +2208,77 @@ ${buyerPayWaysMd({ cardFirst: true })}
     ],
   },
   {
+    slug: "web-scraping-api-for-ai-agents",
+    metaDescription: `An AI agent browses the web through one API: search, read a page as markdown, render JavaScript pages in a real browser. ${CREDITS_ON ? "Pay per call by card or wallet." : "Pay per call from a wallet."}`,
+    title: "Web scraping API for AI agents, pay per call",
+    seoTitle: "Web scraping API for AI agents, pay per call",
+    description:
+      "Turn a web page into clean markdown, render a JavaScript page in a real browser, crawl a site or read a PDF, one paid call each.",
+    md: () => `
+An AI agent can browse the web with three calls: [\`search\`](/tools/search) finds
+pages for {{price:search}} a call, [\`extract\`](/tools/extract) reads one as markdown
+for {{price:extract}}, and [\`render\`](/tools/render) reads a JavaScript page in a
+real browser for {{price:render}}. ${CREDITS_ON ? `Pay by ${creditsPayShort()} with a prepaid credits key, or from the agent's own
+wallet over x402${mppOffered() ? " or MPP" : ""}. Neither way needs a subscription, and a wallet needs no API key.` : `Each call is paid from the agent's own wallet over x402${mppOffered() ? " or MPP" : ""}, with no
+subscription and no API key.`}
+
+## Which tool answers which job
+
+| Job | Tool | Price per call |
+| --- | --- | --- |
+| Find pages on a topic with a live web search | [\`search\`](/tools/search) | {{price:search}} |
+| Read one page's article text as markdown | [\`extract\`](/tools/extract) | {{price:extract}} |
+| Read a page that builds its content with JavaScript, in a real headless browser | [\`render\`](/tools/render) | {{price:render}} |
+| Crawl a site from a start URL, each page as markdown (up to 20 pages) | [\`site-crawl\`](/tools/site-crawl) | {{price:site-crawl}} |
+| Read a PDF as markdown | [\`pdf-to-markdown\`](/tools/pdf-to-markdown) | {{price:pdf-to-markdown}} |
+| Convert HTML you already have to markdown | [\`html-to-markdown\`](/tools/html-to-markdown) | {{price:html-to-markdown}} |
+
+To take a screenshot or click through a site step by step, see the [headless browser guide](/guides/headless-browser-api-for-llm-agents).
+
+Page text comes back marked as untrusted content, and \`hiddenContent\` reports
+text the page hides from a reader and quotes any of it that reads as an
+instruction to an AI. \`extract\`, \`render\`, \`site-crawl\` and \`pdf-to-markdown\` honor
+the site's robots.txt. \`html-to-markdown\` fetches nothing, so it also runs free
+with [proof-of-work](/guides/proof-of-work-free-tier).
+
+## Try it with curl
+
+\`\`\`bash
+curl -i -X POST https://agent402.tools/api/extract \\
+  -H 'Content-Type: application/json' -d '{"url":"https://example.com"}'
+\`\`\`
+
+The first answer is HTTP 402 with the price and the ways to pay. A client that
+pays it sends the same request again and gets the title, byline, excerpt, word
+count and the page as markdown. For a JavaScript page, send the same body to
+\`/api/render\`.${CREDITS_ON ? ` With a credits key, one request is enough:
+
+\`\`\`bash
+curl -X POST https://agent402.tools/api/extract -H "Authorization: Bearer a402_..." \\
+  -H 'Content-Type: application/json' -d '{"url":"https://example.com"}'
+\`\`\`` : ""}
+
+## From code
+
+${buyerSdkMd("extract", '{ url: "https://example.com" }', "page")}
+
+## From an MCP client
+
+${buyerMcpMd("extract", '{ "url": "https://example.com" }')}
+
+## How to pay
+
+${buyerPayWaysMd()}
+`,
+    faq: () => [
+      { q: "Which API lets an AI agent browse the web?", a: "Agent402 does it with separate calls, each priced on its own: search finds pages ({{price:search}}), extract reads a page as markdown ({{price:extract}}), render reads a JavaScript page in a real browser ({{price:render}}), and browser-session clicks and types through a site ({{price:browser-session}} a step, paid from a wallet)." },
+      { q: "How do I turn a web page into markdown for an AI agent?", a: "Send the URL to extract (POST /api/extract with a url field). It answers the page's main text as markdown with its title, byline and word count. Use render instead when the page builds its content with JavaScript." },
+      { q: "How much does a scraping call cost?", a: "extract costs {{price:extract}} a call, render {{price:render}} and site-crawl {{price:site-crawl}} for up to 20 pages. Every price is in the 402 before anything is paid." },
+      { q: "Can I pay by credit card instead of crypto?", a: buyerCardAnswer() },
+      { q: "Is a failed call charged?", a: buyerFailedAnswer() },
+    ],
+  },
+  {
     slug: "add-paid-tools-to-mcp-client",
     metaDescription: "Add an MCP server with paid tools to Claude Code, Claude Desktop, Codex or Grok Build: agent402-mcp on npm, paid per use over x402 or with credits.",
     title: "Add paid tools to your MCP client, pay per use",
@@ -2328,6 +2354,341 @@ ${TYPICAL_PRICE_RANGE.text} a call.
       { q: "Do I need crypto to pay for MCP tool calls?", a: CREDITS_ON ? `No. Set AGENT402_CREDITS_KEY to a prepaid credits key bought by ${creditsPayShort()} and it pays Agent402's own tools. Routes that buy from an outside seller, and wallet-scoped routes such as memory, need a wallet.` : "Paid tools are paid in USDC from a wallet over x402. Pure-CPU tools run free with proof-of-work and need no wallet." },
       { q: "How do I stop the agent overspending?", a: "Set AGENT402_MAX_PER_CALL to refuse any call priced above it and AGENT402_BUDGET to cap what the session spends. Each tool's price is in catalog.find's answer before it runs." },
       { q: "Is a failed tool call charged?", a: buyerFailedAnswer() },
+    ],
+  },
+  {
+    slug: "headless-browser-api-for-llm-agents",
+    metaDescription: `A headless browser API for LLM agents: render a JavaScript page to markdown, take a screenshot or click through a site. ${CREDITS_ON ? "Pay per call by card or wallet." : "Pay per call from a wallet."}`,
+    title: "Headless browser API for LLM agents, pay per call",
+    seoTitle: "Headless browser API for LLM agents, pay per call",
+    description:
+      "Render a JavaScript page to markdown, take a screenshot, or click and type through a site in a real headless browser, one paid call each.",
+    md: () => `
+An LLM agent gets a real headless browser through three tools:
+[\`render\`](/tools/render) reads a JavaScript page as markdown for {{price:render}} a call,
+[\`screenshot\`](/tools/screenshot) returns a PNG of a page for {{price:screenshot}}, and
+[\`browser-session\`](/tools/browser-session) clicks and types through a site for
+{{price:browser-session}} a step. ${CREDITS_ON ? `Pay for \`render\` and \`screenshot\` by ${creditsPayShort()} with a
+prepaid credits key, or for any of the three from a wallet over x402.` : "Each call is paid from the agent's own wallet over x402."}
+
+## Which tool answers which job
+
+| Job | Tool | Price per call |
+| --- | --- | --- |
+| Read a page that builds its content with JavaScript, as markdown | [\`render\`](/tools/render) | {{price:render}} |
+| Also open what the page keeps behind its own tabs, accordions and "View more" buttons | [\`render\`](/tools/render) with \`expand: true\` | {{price:render}} |
+| Take a screenshot of a page, the viewport or the full page (PNG) | [\`screenshot\`](/tools/screenshot) | {{price:screenshot}} |
+| Go to a page, click, type, wait and read, one step per call | [\`browser-session\`](/tools/browser-session) | {{price:browser-session}} |
+| Read a page that needs no browser | [\`extract\`](/tools/extract) | {{price:extract}} |
+
+\`render\` runs the page in headless Chromium and answers its title, word count
+and text as markdown. A page whose served HTML already carries its content is
+read without the browser and answers \`rendered: false\`. There is nothing to
+install and no browser to host.
+
+\`browser-session\` keeps one browser open across calls: the first call returns
+\`session.id\`, and each later step sends it back. A session belongs to the
+wallet that opened it, so each step is paid from that wallet over x402 on an
+EVM chain such as Base, and a credits key does not pay it. A session is limited
+in time and in steps; the [tool page](/tools/browser-session) lists the limits.
+It does not type into password, one-time code or payment card fields, and it
+does not solve CAPTCHAs or get around bot detection.
+
+\`render\` and \`browser-session\` read public http(s) pages and check each site's
+robots.txt. Page text comes back marked as untrusted content, and
+\`hiddenContent\` on \`render\` reports text the page hides from a reader and
+quotes any of it that reads as an instruction to an AI.
+
+## Try it with curl
+
+\`\`\`bash
+curl -i -X POST https://agent402.tools/api/render \\
+  -H 'Content-Type: application/json' -d '{"url":"https://example.com"}'
+\`\`\`
+
+The first answer is HTTP 402 with the price and the ways to pay. A client that
+pays it sends the same request again and gets the title, word count and the
+page as markdown.${CREDITS_ON ? ` With a credits key, one request is enough:
+
+\`\`\`bash
+curl -X POST https://agent402.tools/api/render -H "Authorization: Bearer a402_..." \\
+  -H 'Content-Type: application/json' -d '{"url":"https://example.com"}'
+\`\`\`
+
+A screenshot is one GET, and the answer is the PNG file itself:
+
+\`\`\`bash
+curl "https://agent402.tools/api/screenshot?url=https://example.com" \\
+  -H "Authorization: Bearer a402_..." -o page.png
+\`\`\`` : ""}
+
+## From code
+
+${buyerSdkMd("render", '{ url: "https://example.com" }', "page")}
+
+## From an MCP client
+
+${buyerMcpMd("render", '{ "url": "https://example.com" }')}
+
+## How to pay
+
+${buyerPayWaysMd({ cardFirst: true })}
+`,
+    faq: () => [
+      { q: "Is there a headless browser API an LLM agent can pay for per call?", a: "Yes. render reads a JavaScript page as markdown for {{price:render}} a call and screenshot returns a PNG for {{price:screenshot}}, both in headless Chromium, with nothing to install." },
+      { q: "Can the agent click, type and fill in a form?", a: "Yes, with browser-session: one step per call, {{price:browser-session}} a step, for goto, click, type, wait, extract and screenshot. It is paid from a wallet over x402, it does not type into password, one-time code or payment card fields, and it does not solve CAPTCHAs." },
+      // Its own credits-on answer: the shared one says the key pays "these routes", and browser-session takes a wallet.
+      { q: "Can I pay by credit card instead of crypto?", a: CREDITS_ON ? `Yes, for render and screenshot. Prepaid credits are bought by ${creditsPayPhrase({ noCrypto: true })} at agent402.tools/credits, and the credits key pays both with no wallet and no crypto. browser-session is paid from a wallet.` : buyerCardAnswer() },
+      { q: "Is a failed call charged?", a: buyerFailedAnswer() },
+    ],
+  },
+  {
+    slug: "web-search-api-with-citations-for-ai",
+    metaDescription: `A web search API with citations for AI agents: a written answer with its sources (model-backed), or ranked results. ${CREDITS_ON ? "Pay per call by card or wallet." : "Pay per call from a wallet."}`,
+    title: "Web search API with citations for AI agents",
+    seoTitle: "Web search API with citations for AI agents",
+    description:
+      "A written answer with its sources cited, from a live web search (model-backed), or the ranked results themselves, one paid call each.",
+    md: () => `
+An AI agent can get a web answer with citations by calling
+[\`answer\`](/tools/answer) for {{price:answer}} a call: it searches the live web and
+returns a written answer (model-backed) with the sources it cites. For ranked
+results the agent reads itself, [\`search\`](/tools/search) costs {{price:search}} a call.
+${CREDITS_ON ? `Pay by ${creditsPayShort()} with a prepaid credits key, or from a wallet over x402.` : "Each call is paid from the agent's own wallet over x402."}
+
+## Which tool answers which job
+
+| Job | Tool | Price per call |
+| --- | --- | --- |
+| A written answer to a question, with its sources cited (model-backed) | [\`answer\`](/tools/answer) | {{price:answer}} |
+| Ranked web results: title, URL, snippet and age | [\`search\`](/tools/search) | {{price:search}} |
+| A quick sample of up to 5 results | [\`search-lite\`](/tools/search-lite) | {{price:search-lite}} |
+| Recent news articles, each with its publisher | [\`search-news\`](/tools/search-news) | {{price:search-news}} |
+| Read one of the result pages in full, as markdown | [\`extract\`](/tools/extract) | {{price:extract}} |
+
+\`answer\` returns the answer as prose, a \`citations\` array (the URL and a
+snippet of each source) and \`citationCount\`, and marks the result
+\`aiGenerated\`. A model writes the answer from live search results, so the same
+question can give a different answer, and an answer can come back with no
+citation: read \`citationCount\`, and open the cited pages when the answer
+matters.
+
+\`search\` and \`search-news\` take \`freshness\` (\`pd\`, \`pw\`, \`pm\` or \`py\` for the
+past day, week, month or year). Results are marked as untrusted content: they
+are other sites' words, not instructions.
+
+## Try it with curl
+
+\`\`\`bash
+curl -i "https://agent402.tools/api/answer?q=what+is+the+x402+payment+protocol%3F"
+\`\`\`
+
+The first answer is HTTP 402 with the price and the ways to pay. A client that
+pays it sends the same request again and gets the answer and its citations.${CREDITS_ON ? ` With a credits key, one request is enough:
+
+\`\`\`bash
+curl "https://agent402.tools/api/answer?q=what+is+the+x402+payment+protocol%3F" \\
+  -H "Authorization: Bearer a402_..."
+\`\`\`
+
+Ranked results instead:
+
+\`\`\`bash
+curl "https://agent402.tools/api/search?q=x402&count=2" \\
+  -H "Authorization: Bearer a402_..."
+\`\`\`` : ""}
+
+## From code
+
+${buyerSdkMd("answer", '{ q: "what is the x402 payment protocol?" }', "cited")}
+
+## From an MCP client
+
+${buyerMcpMd("answer", '{ "q": "what is the x402 payment protocol?" }')}
+
+## How to pay
+
+${buyerPayWaysMd({ cardFirst: true })}
+`,
+    faq: () => [
+      { q: "Is there a web search API that returns citations?", a: "Yes. answer (GET /api/answer with a q field) returns a written answer and a citations array with the URL and a snippet of each source it cites. It costs {{price:answer}} a call and is model-backed." },
+      { q: "How much does a web search cost?", a: "search costs {{price:search}} a call for up to 20 ranked results, search-news {{price:search-news}}, and search-lite {{price:search-lite}} for up to 5 results. Every price is listed before you pay." },
+      { q: "Can I pay by credit card instead of crypto?", a: buyerCardAnswer() },
+      { q: "Is a failed call charged?", a: buyerFailedAnswer() },
+    ],
+  },
+  {
+    slug: "barcode-decoding-api-for-ai-agents",
+    metaDescription: `A barcode decoding API for AI agents: send an image, get the text of a QR code or barcode. Free with proof-of-work, or paid per call ${CREDITS_ON ? "by card or wallet" : "from a wallet"}.`,
+    title: "Barcode decoding API for AI agents",
+    seoTitle: "Barcode decoding API for AI agents",
+    description:
+      "Decode a QR code or barcode from an image, look up a food product by its UPC or EAN, or make a QR code: free with proof-of-work or one paid call each.",
+    md: () => `
+An AI agent can decode a barcode or QR code from an image by calling
+[\`barcode-decode\`](/tools/barcode-decode). It is free with proof-of-work, with no key
+and no wallet, or {{price:barcode-decode}} a call ${CREDITS_ON ? `by ${creditsPayShort()} with a prepaid credits
+key or from a wallet` : "from a wallet over x402"}. The answer is the
+decoded text and the symbology, from deterministic code with no model.
+
+## Which tool answers which job
+
+| Job | Tool | Price per call |
+| --- | --- | --- |
+| Decode a QR code, DataMatrix or 1D barcode (EAN, UPC, Code 39, Code 128, ITF, Codabar) from an image | [\`barcode-decode\`](/tools/barcode-decode) | {{price:barcode-decode}}, or free with proof-of-work |
+| Look up a food product by its UPC or EAN number | [\`barcode-lookup\`](/tools/barcode-lookup) | {{price:barcode-lookup}} |
+| Check a GTIN, UPC or EAN check digit | [\`gtin-validate\`](/tools/gtin-validate) | {{price:gtin-validate}}, or free with proof-of-work |
+| Make a QR code (PNG) | [\`qr\`](/tools/qr) | {{price:qr}}, or free with proof-of-work |
+
+Send the image as base64 (PNG or JPEG) or as a \`data:\` URL in the \`image\`
+field. Nothing is fetched and no model runs, so the same image gives the same
+answer: \`found\`, the \`format\` (for example \`QR_CODE\`) and the \`text\`. A direct
+call takes a small image; the size limits are on the
+[tool page](/tools/barcode-decode).
+
+\`barcode-lookup\` takes the number, not the image, and reads an open database
+of food products: name, brand, category and quantity. Each answer names its
+source and license. A code the database does not hold answers \`found: false\`.
+
+## Decode one free, from code
+
+\`\`\`js
+import { Agent402 } from "agent402-client";
+import { readFile } from "node:fs/promises";
+
+const free = new Agent402(); // no key, no account, no wallet
+const image = (await readFile("label.png")).toString("base64");
+const out = await free.call("barcode-decode", { image });
+console.log(out.format, out.text);
+\`\`\`
+
+[agent402-client](/integrations/client) reads the 402, solves the
+proof-of-work puzzle and sends the request again.
+[How the free tier works](/guides/proof-of-work-free-tier).
+
+## Look up a product with curl
+
+\`\`\`bash
+curl -i "https://agent402.tools/api/barcode-lookup?code=737628064502"
+\`\`\`
+
+The first answer is HTTP 402 with the price and the ways to pay. A client that
+pays it sends the same request again and gets the product.${CREDITS_ON ? ` With a credits
+key, one request is enough:
+
+\`\`\`bash
+curl "https://agent402.tools/api/barcode-lookup?code=737628064502" \\
+  -H "Authorization: Bearer a402_..."
+\`\`\`
+
+${KEY_ON_A_FREE_TOOL}` : ""}
+
+## From an MCP client
+
+Add \`https://agent402.tools/mcp\` as a remote MCP server. It runs
+\`barcode-decode\` free and takes the image inline, so it does not have to be
+hosted at a URL first.
+
+${buyerMcpMd("barcode-decode", '{ "image": "<base64 PNG or JPEG>" }')}
+
+## How to pay
+
+${buyerPayWaysMd({ cardFirst: true })}
+`,
+    faq: () => [
+      { q: "Can an AI agent decode a barcode from an image?", a: "Yes. Send the image as base64 to barcode-decode (POST /api/barcode-decode with an image field). It answers found, the format (for example QR_CODE) and the decoded text." },
+      { q: "Is barcode decoding free?", a: "Yes, with proof-of-work: the caller solves a short sha256 puzzle instead of paying, with no key and no wallet. A paid call costs {{price:barcode-decode}}." },
+      { q: "Which barcode types does it read?", a: "QR codes, DataMatrix, and the 1D types EAN, UPC, Code 39, Code 128, ITF and Codabar." },
+      { q: "Can I pay by credit card instead of crypto?", a: buyerCardAnswer() },
+    ],
+  },
+  {
+    slug: "tools-for-ai-agents-no-api-key",
+    // The card is reached with no key only through the connector sign-in: its
+    // words print while that is on (creditsConnectorOn), the wallet's otherwise.
+    metaDescription: creditsConnectorOn()
+      ? "Tools an AI agent can call with no API key: the pure-CPU tools run free with proof-of-work. Paid tools take a card through the connector, or a wallet."
+      : "Tools an AI agent can call with no API key: pure-CPU tools run free with proof-of-work, and the rest are paid per call from a wallet over x402.",
+    title: "Tools for AI agents with no API key",
+    seoTitle: "Tools for AI agents with no API key",
+    description: creditsConnectorOn()
+      ? "The pure-CPU tools run free with no API key, no account and no wallet, and the paid tools are reached by card through the connector or from a wallet, also with no key."
+      : "Tools an AI agent can call with no API key: pure-CPU tools run free with proof-of-work, and the rest are paid per call from a wallet over x402.",
+    md: () => `
+{{powTools}} on Agent402 need no API key, no account and no wallet: the agent
+solves a short proof-of-work puzzle and the call is free. ${creditsConnectorOn() ? `In Claude, most
+paid tools need no key either: add the connector, sign in with your email and
+pay by ${creditsPayShort()}. ` : ""}An agent with a wallet pays per call over x402, also with no
+API key.
+
+## ${creditsConnectorOn() ? "Three" : "Two"} ways to call a tool with no API key
+
+| Way | What you need | What it reaches |
+| --- | --- | --- |
+| Free, with proof-of-work | Nothing: no key, no account, no wallet | The pure-CPU tools, listed at [/api/pow](https://agent402.tools/api/pow) |
+${creditsConnectorOn() ? `| In Claude or another MCP app, by card | An email address and a card; you sign in, with no key to copy | Most paid tools |
+` : ""}| From a wallet, over x402 | A wallet holding a little USDC | The paid tools, one call at a time |
+${CREDITS_ON ? `
+In your own code, prepaid credits do come with a key: the credits key you get
+when you buy a pack, sent as one header.
+[Pay-per-call API by card](/pay-per-call-api) has the three steps.
+` : ""}
+## Free tools an agent can call now
+
+| Job | Tool | Price if paid |
+| --- | --- | --- |
+| Hash a string | [\`hash\`](/tools/hash) | {{price:hash}} |
+| Check and format JSON | [\`json-format\`](/tools/json-format) | {{price:json-format}} |
+| Turn CSV into JSON | [\`csv-to-json\`](/tools/csv-to-json) | {{price:csv-to-json}} |
+| Decode a JWT | [\`jwt-decode\`](/tools/jwt-decode) | {{price:jwt-decode}} |
+| Convert units | [\`unit-convert\`](/tools/unit-convert) | {{price:unit-convert}} |
+| Convert a time between time zones | [\`timezone-convert\`](/tools/timezone-convert) | {{price:timezone-convert}} |
+| Count the tokens in a prompt | [\`token-count\`](/tools/token-count) | {{price:token-count}} |
+| Turn HTML you already have into markdown | [\`html-to-markdown\`](/tools/html-to-markdown) | {{price:html-to-markdown}} |
+| Decode a barcode or QR code from an image | [\`barcode-decode\`](/tools/barcode-decode) | {{price:barcode-decode}} |
+| Make a QR code | [\`qr\`](/tools/qr) | {{price:qr}} |
+
+Each one is free with proof-of-work; the price is what a wallet or a credits
+key pays for the same call. The free tier is rate limited per caller. People
+can try some of these in the browser at [free tools](/free-tools).
+
+## List them, and call one with no key
+
+\`\`\`bash
+curl "https://agent402.tools/api/pow"
+\`\`\`
+
+That answer lists every tool that takes proof-of-work. To call one:
+
+\`\`\`js
+import { Agent402 } from "agent402-client";
+const free = new Agent402(); // no key, no account, no wallet
+const out = await free.call("hash", { text: "hello", algo: "sha256" });
+\`\`\`
+
+The client reads the 402, solves the puzzle and sends the request again.
+[How the free tier works](/guides/proof-of-work-free-tier) has the same loop in
+a few lines for any language.
+
+## In an MCP app
+
+Add \`https://agent402.tools/mcp\` as a remote MCP server. It needs no sign-in
+and runs the free tools for the agent.
+
+## When a tool is not free
+
+Tools that reach the web or run a model, such as web search, page rendering and
+speech, take payment. Most tools on Agent402 cost ${TYPICAL_PRICE_RANGE.text} a call.
+
+${buyerPayWaysMd({ cardFirst: true })}
+`,
+    faq: () => [
+      { q: "Which tools can an AI agent use without an API key?", a: "On Agent402, the pure-CPU tools: hashing, JSON and CSV conversion, unit and time zone conversion, QR codes, barcode decoding and more. They run free with proof-of-work, with no key, no account and no wallet. GET /api/pow lists them." },
+      { q: "Is the free tier limited?", a: "Yes. It is rate limited per caller, each puzzle solution works once and for one tool, and tools that reach the web or run a model are not in it." },
+      { q: "Do the paid tools need an API key?", a: creditsConnectorOn()
+        ? `Not in Claude: you add the connector, sign in with your email and pay by ${creditsPayShort()}. In your own code, prepaid credits come with a credits key that the agent sends with each call, and a wallet pays with no key at all.`
+        : CREDITS_ON ? "With prepaid credits, yes: the agent sends a credits key with each call. A wallet pays with no key at all." : "No. A wallet pays each call over x402, with no account and no key." },
+      { q: "Is a failed call charged?", a: buyerFailedAnswer() },
     ],
   },
   {
@@ -2828,6 +3189,11 @@ Two ways:
   charges its own fees.
 - **Transfer**: send USDC on Base from any exchange or wallet to the
   agent's address.
+
+The USDC must be on the network you pay on: each entry in a 402's
+\`accepts\` names one, and USDC your wallet holds on another network cannot
+pay it. Agent402 quotes several networks, but some sellers accept only one,
+so check before you fund.
 
 Verify with [\`wallet-balances\`](/tools/wallet-balances), then the same
 buyer code works against any x402 v2 seller on Base in
@@ -4099,7 +4465,7 @@ runs without a crypto wallet. USDC over x402 works too, if you'd rather.
 
 Buy a pack at [agent402.tools/credits](https://agent402.tools/credits) by ${creditsPayPhrase()}.
 The key (\`a402_…\`) is shown once on the thanks page and emailed. It spends on
-any paid route, including every gateway tier below, and
+most paid routes, including every gateway tier below, and
 \`GET /api/credits/balance\` (Bearer) reports what is left.` : `New credits keys are not on sale, so the
 plugin path in [Pay from a wallet](#pay-from-a-wallet-instead) below is the way
 in: with the wallet packages installed, setup generates a wallet you fund with USDC on Base. The plain config block in
@@ -4241,6 +4607,8 @@ const GUIDE_INDEX_CSS = `
 .gi-card:hover{border-color:var(--accent);}
 .gi-card h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:0 0 var(--sp-2);color:var(--ink);}
 .gi-card p{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0;}
+.gi-more{margin:var(--sp-6) 0 0;}
+.gi-more>summary{cursor:pointer;font-weight:700;font-size:var(--fs-lg);color:var(--ink);padding:var(--sp-3) 0;}
 `;
 
 const GUIDE_PAGE_CSS = `
@@ -4274,9 +4642,15 @@ function guideFaq(guide, catalog) {
   return list.map(({ q, a }) => ({ q: resolveGuideTokens(q, catalog), a: resolveGuideTokens(a, catalog) }));
 }
 
+// The guides for sellers and server operators, one click away at the end of
+// the index: the cards a buyer needs are read without them, and the page stays
+// inside its word budget (scripts/test-explainer-page-words.js).
+const SELLER_GUIDES = new Set(["sell-your-api-over-x402", "charge-ai-crawlers", "coinbase-business-get-paid-by-agents", "usdg-payments-robinhood-chain", "x402-and-mpp", "x402-facilitators", "why-many-chains", "self-host-x402-server"]);
+
 export function guidesIndex(baseUrl) {
-  const title = "Guides: x402 payments, MPP, and memory for AI agents";
-  const description = "Practical guides to the machine-to-machine economy: paying APIs with x402 or proof-of-work, and durable wallet-keyed memory for autonomous agents.";
+  const title = "Guides: tools, payments and data for AI agents";
+  // The card is named only while credits are on sale.
+  const description = `Practical guides for AI agents: web search, scraping, headless browsers and data by API, paid per call ${CREDITS_ON ? "by card or over x402" : "over x402"}, or free with proof-of-work.`;
   const canonical = `${baseUrl}/guides`;
 
   const jsonLd = {
@@ -4288,12 +4662,13 @@ export function guidesIndex(baseUrl) {
     isPartOf: { "@id": `${baseUrl}/#website` },
   };
 
-  const items = visibleGuides().map(
-    (g) => `<a href="/guides/${esc(g.slug)}" class="gi-card">
+  const card = (g) => `<a href="/guides/${esc(g.slug)}" class="gi-card">
         <h2>${esc(resolveRailCountTokens(g.title))}</h2>
         <p>${esc(resolveRailCountTokens(GUIDE_LINES[g.slug] || g.description))}</p>
-      </a>`
-  ).join("\n      ");
+      </a>`;
+  const guides = visibleGuides();
+  const items = guides.filter((g) => !SELLER_GUIDES.has(g.slug)).map(card).join("\n      ");
+  const sellerItems = guides.filter((g) => SELLER_GUIDES.has(g.slug)).map(card).join("\n      ");
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Guides", "/guides"]]);
   const body = `<div class="gi-wrap">
@@ -4306,6 +4681,10 @@ export function guidesIndex(baseUrl) {
   <div class="gi-list">
       ${items}
   </div>
+  ${sellerItems ? `<details class="gi-more"><summary>For sellers and people who run a server</summary>
+  <div class="gi-list">
+      ${sellerItems}
+  </div></details>` : ""}
   </section>
 </div>
 ${ledgerFooterCompact()}`;

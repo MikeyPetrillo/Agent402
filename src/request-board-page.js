@@ -12,7 +12,7 @@
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { BOARD_PAGE_PATH, BOARD_FEED_PATH, BOARD_REQUESTS_PATH } from "./request-board-switch.js";
 import {
-  BOARD_TITLE, BOARD_H1, BOARD_DESCRIPTION, BOARD_LEAD, BOARD_RULES, STRANGER_PAGE_LABEL, SECTION,
+  BOARD_TITLE, BOARD_H1, BOARD_DESCRIPTION, BOARD_LEAD, BOARD_LEAD_UNREADY, BOARD_RULES, STRANGER_PAGE_LABEL, SECTION,
   HOW_TO_POST_CARD, HOW_TO_POST_WALLET, HOW_TO_READ, HOW_TO_ANSWER, NO_HELD_MONEY, PAY_SELLER_DIRECTLY, BUY_ROUTER_NOTE,
   OFFERS_H2, OFFERS_LEAD, RECORD_LABEL, RECORD_NOTE, AD_PLACE_NOTE, STAYS_NOTE, SELLER_LISTING_LABEL, TOPIC_NOT_SET,
 } from "./request-board-copy.js";
@@ -68,15 +68,17 @@ const list = (rows, card, emptyText) => (rows.length ? `<ul class="rb-list">${ro
 /**
  * The page. `feed`: what the JSON feed answers, or null when the board cannot
  * be read (the page then says so and lists nothing). `buy` and `offers`: the
- * second and third switches.
+ * second and third switches. `ready` false: the server has no secret to key
+ * its digests with, so every post is refused (503) and the page leaves out
+ * how to post and how to answer.
  */
-export function requestBoardPage(baseUrl, feed, { buy = false, offers = false } = {}) {
+export function requestBoardPage(baseUrl, feed, { buy = false, offers = false, ready = true } = {}) {
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Marketplace", "/marketplace"], [BOARD_H1, BOARD_PAGE_PATH]]);
   const wanted = feed?.mostWanted?.topics || [];
   const body = `<main class="rb-wrap">
 ${crumbs.nav}
 <h1 class="rb-h1">${esc(BOARD_H1)}</h1>
-<p class="rb-lead">${esc(BOARD_LEAD)}</p>
+<p class="rb-lead">${esc(ready ? BOARD_LEAD : BOARD_LEAD_UNREADY)}</p>
 <p>The same list as JSON: <a href="${BOARD_FEED_PATH}"><code>${BOARD_FEED_PATH}</code></a>. This page changes as requests are posted, answered and deleted. ${esc(STAYS_NOTE)}</p>
 ${feed ? "" : `<p class="rb-empty">${esc(SECTION.unavailable)}</p>`}
 <section class="rb-open" aria-labelledby="rb-open-h">
@@ -100,12 +102,12 @@ ${feed ? list(feed.offers || [], offerCard, SECTION.offersEmpty) : ""}
 <section aria-labelledby="rb-how-h">
 <h2 id="rb-how-h">${esc(SECTION.how)}</h2>
 <ul>${BOARD_RULES.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
-<h2 id="rb-post-h">${esc(SECTION.post)}</h2>
+${ready ? `<h2 id="rb-post-h">${esc(SECTION.post)}</h2>
 <p>${esc(HOW_TO_POST_CARD)}</p>
 <p>${esc(HOW_TO_POST_WALLET)}</p>
 <p>${esc(HOW_TO_READ)}</p>
 <h2 id="rb-answer-h">${esc(SECTION.answer)}</h2>
-<p>${esc(HOW_TO_ANSWER)} The fields are listed at <a href="${BOARD_FEED_PATH}"><code>${BOARD_FEED_PATH}</code></a> and the request path is <code>${BOARD_REQUESTS_PATH}</code>.</p>
+<p>${esc(HOW_TO_ANSWER)} The fields are listed at <a href="${BOARD_FEED_PATH}"><code>${BOARD_FEED_PATH}</code></a> and the request path is <code>${BOARD_REQUESTS_PATH}</code>.</p>` : ""}
 ${buy ? `<p>${esc(NO_HELD_MONEY)}</p>
 <p>${esc(AD_PLACE_NOTE)}</p>` : ""}
 </section>

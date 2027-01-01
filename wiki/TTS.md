@@ -12,8 +12,8 @@ Three tiers of text-to-speech, paywalled via x402. Send text, get back base64-en
 | Endpoint | Price | Quality | Formats | Text cap |
 |---|---|---|---|---|
 | `POST /api/tts-lite` | $0.005 | Synthetic-sounding, the cheapest | mp3, pcm | 800 chars |
-| `POST /api/tts` | from $0.005, by length | Natural, low latency | all six | 2,000 chars |
-| `POST /api/tts-hd` | from $0.010, by length | Most expressive; reads audio tags such as `[whispering]` | all six | 2,000 chars |
+| `POST /api/tts` | from $0.006, by length | Natural, low latency | all six | 2,000 chars |
+| `POST /api/tts-hd` | from $0.011, by length | Most expressive; reads audio tags such as `[whispering]` | all six | 2,000 chars |
 
 **Pricing by length.** `tts` and `tts-hd` are quoted per request from the text: `tts` is $0.005 plus $0.0575 per 1,000 characters, `tts-hd` is $0.010 plus $0.115 per 1,000 characters, each rounded up to the next $0.001. 2,000 characters, the cap, costs $0.120 on `tts` and $0.240 on `tts-hd`. The 402 for a request carries its quote, and `/api/pricing` lists each tier's range and formula (`quoteRange`, `quoteFormula`). `tts-lite` is flat.
 

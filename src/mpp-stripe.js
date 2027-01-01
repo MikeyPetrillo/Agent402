@@ -31,7 +31,7 @@ import { newStripeClient } from "./stripe-api-version.js";
 import { sharedClaimRequired } from "./replay-topology.js";
 import { drainSignal } from "./drain-abort.js";
 import { usdToBaseUnits, usdToTokenDecimalString } from "./base-units.js";
-import { Challenge, Expires, Method } from "mppx";
+import { Challenge, Expires, Method, Store } from "mppx";
 import { readCredential, canonicalCredential } from "./mpp-credential.js";
 import { receiptHeader as stripeReceiptHeader, txFromReceiptHeader as stripeTxFromReceiptHeader } from "./mpp-receipt.js";
 import { stripe as stripeMethods } from "mppx/server";
@@ -86,10 +86,14 @@ function stripeMethod() {
   return cachedMethod;
 }
 /** The client a capture goes through. Each capture gets a method of its own:
- *  mppx (0.24.2) keeps a record of every charge in the method, and refuses a
+ *  mppx keeps a record of every charge in the method's store, and refuses a
  *  credential it has seen before anything is sent. What was sent, and whether
  *  it charged, is read from Stripe's own record and this gate's replay guard
- *  only, so "refused before any charge was attempted" below stays true. */
+ *  only, so "refused before any charge was attempted" below stays true.
+ *  Since mppx 0.26.0 a card method with no `store` refuses to construct, so
+ *  each method is given an in-memory store of its own: the per-method record
+ *  mppx kept by default up to 0.25.0. It is never the replay protection (that
+ *  is this gate's replay guard, shared across replicas). */
 function captureClient() { stripeMethod(); return cachedClient; }
 function methodOver(client) {
   return stripeMethods.spt({
@@ -97,6 +101,7 @@ function methodOver(client) {
     networkId: stripeProfileId(),
     paymentMethodTypes: ["card"],
     livemode: !stripeSecretKey().includes("_test_"),
+    store: Store.memory(),
   });
 }
 

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (327 scripts, one process each)
+# @step 1: Offline suites (328 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -413,6 +413,8 @@ TARGET_URL=http://127.0.0.1:3000 t node scripts/test-third-party-reports.js
 t node scripts/test-seller-payability.js
 # Package integrity (files allowlist covers every import; no sibling dep range excludes what we ship — offline)
 t node scripts/test-package-integrity.js
+# A breaking client change reaches only a buyer who chose it: the adapters that install the client ask for 1.0.0 or later, and the ranges they published before it refuse 1.0.0; each earlier name's forwarding range is the registry's and refuses the first release with the new code, and both Python packages ship as 1.0.0 or later (offline)
+t node scripts/test-client-major-floor.js
 # Published packages retry a shed discovery 503 (bounded, capped, never a paid call) and then name the surface (offline stubs)
 t node scripts/test-package-shed-retry.js
 # Every SOLD skill pack has a real step config (a pack without one answers 200 with 0/N steps and still charges — offline)

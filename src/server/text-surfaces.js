@@ -26,6 +26,9 @@ if (process.env.INDEXNOW_KEY) {
     res.type("text/plain").set("Cache-Control", "public, max-age=86400").send(process.env.INDEXNOW_KEY));
 }
 app.get("/sitemap.xml", async (_req, res) => (await programmaticThinReady(), res).type("application/xml").set("Cache-Control", "public, max-age=3600").send(sitemapXml(BASE_URL, CATALOG)));
+// A crawler that asks for the compressed sitemap is sent to the one sitemap
+// served; the response is compressed in transit like any other.
+app.get("/sitemap.xml.gz", (_req, res) => res.set("Cache-Control", "public, max-age=86400").redirect(301, "/sitemap.xml"));
 app.get("/llms.txt", (_req, res) => res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(llmsTxt(BASE_URL, CATALOG)));
 app.get("/llms-full.txt", (_req, res) => res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(llmsFullTxt(BASE_URL, CATALOG)));
 // /SKILL.md - agent-onboarding sheet ("Read <url>/SKILL.md and set up X" is

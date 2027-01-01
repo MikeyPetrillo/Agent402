@@ -25,6 +25,7 @@ import { maxOf, minOf } from "./lib/spread-safe.js";
 process.env.X402_INDEX_CRAWL = "off";
 process.env.ROUTER_WORKERS = "1";
 process.env.ROUTER_WORKER_TEST_HOOKS = "1";
+process.env.ROUTER_WORKER_HEAP_MB = "1024"; // every worker here runs under a heap cap (section d2)
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -228,6 +229,25 @@ ok(busyCalls === compared && busyTotal > 0, `onBusy reported the worker's CPU fo
   hooks.setDeadlineMs(10_000);
   ok(startedSeen && err2?.code === "router_query_deadline" && l1.deadlines === l0.deadlines + 1, `with this thread late past both timers, the running query still fails with the deadline error (${err2?.message}; started ${startedSeen})`);
   await Promise.race([routerPoolLoaded(), sleep(RELOAD_WAIT_MS)]);
+}
+// ------------------------------------------------------------- (d2) a worker that reaches its heap cap
+// ROUTER_WORKER_HEAP_MB caps a worker's heap. Reaching it must never fail a
+// buyer's query: the query the worker held is answered from this thread, the
+// exit is counted, and a replacement loads under the same cap.
+{
+  const { routerWorkerHeapMb } = pool;
+  ok(routerWorkerHeapMb({}) === 0 && routerWorkerHeapMb({ ROUTER_WORKER_HEAP_MB: "0" }) === 0 && routerWorkerHeapMb({ ROUTER_WORKER_HEAP_MB: "12" }) === 0 && routerWorkerHeapMb({ ROUTER_WORKER_HEAP_MB: "3072" }) === 3072, "no cap unless ROUTER_WORKER_HEAP_MB names one of 64 MB or more");
+  // Every worker of this suite was started under the cap set at the top.
+  const before = routerPoolStatus();
+  ok(before.loaded && process.env.ROUTER_WORKER_HEAP_MB === "1024", `a worker is loaded under a 1024 MB cap (heap ${(await hooks.workerStats())?.heapUsedMb} MB)`);
+  const want = routeQuery({ query: HEAVY, top: 10, include: "external", ...ctx });
+  let got = null, err = null;
+  try { got = await hooks.fillHeapQuery({ query: HEAVY, top: 10, include: "external", ...ctx }); } catch (e) { err = e; }
+  const mid = routerPoolStatus();
+  ok(!err && same(got, want), `the query a worker held when it reached its heap cap is answered from this thread, the same answer (${err?.message || "answered"})`);
+  ok(mid.heapCapExits === before.heapCapExits + 1 && mid.crashes === before.crashes + 1 && mid.fallbacks >= before.fallbacks + 1 && mid.deadlines === before.deadlines, `the exit is counted as a heap cap exit and a fallback, not a deadline (heapCapExits ${mid.heapCapExits}, fallbacks ${mid.fallbacks})`);
+  // A replacement loads as after any crash (section c); until then queries run here.
+  ok(same(await routeQueryAsync({ query: HEAVY, top: 10, include: "external", ...ctx }), want), "a query with no worker loaded answers from this thread");
 }
 await stopRouterPool();
 ok(routerPoolStatus().workers.length === 0, "stopRouterPool leaves no worker");

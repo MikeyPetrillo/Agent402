@@ -16,6 +16,8 @@ send carries an `Idempotency-Key` that is stable per client and per operation, s
 a repeat of a lost response replays the paid answer; "Retries and double
 charges" says how that works for each way to pay.
 
+> **Breaking in 1.0.0:** the error code `"WALLET_REQUIRED"` is now `"PAYMENT_SETUP_REQUIRED"`. See [When a call fails](#when-a-call-fails).
+
 ```bash
 npm install agent402-client
 ```
@@ -191,7 +193,7 @@ never the value; an unset variable is said to be not set.
 On Base, an x402 exact payment is a signature (EIP-3009): the facilitator submits it and pays the gas, so the paying wallet needs only USDC, no ETH.
 
 A paid tool called with neither a `creditsKey` nor a paying `fetch` (x402 or MPP)
-throws `WalletRequiredError` (`code: "WALLET_REQUIRED"`,
+throws `WalletRequiredError` (`code: "PAYMENT_SETUP_REQUIRED"`,
 `status: 402`, `paid: false`); nothing is signed or charged:
 
 ```js
@@ -208,7 +210,7 @@ Every failure of `call()` (and of `find()`, `route()` and the other reads) is an
 | `code` | Class | What happened | Paid? |
 |---|---|---|---|
 | `INSUFFICIENT_FUNDS` | `InsufficientFundsError` | The paying wallet (or Gateway deposit) holds too little, or has no account for the asset: HTTP 402 with reason `insufficient-funds` or `no-token-account`. `e.needs` names the network, asset and amount. | No on the built-in host; see below |
-| `WALLET_REQUIRED` | `WalletRequiredError` | A paid tool was called with no way to pay: no credits key (bought by card) and no wallet `fetch`. | No |
+| `PAYMENT_SETUP_REQUIRED` | `WalletRequiredError`, `PaymentSetupRequiredError` | `e.code` is `PAYMENT_SETUP_REQUIRED` when a tool needs a way to pay. A credits key, bought by card, pays for most paid tools. A few take only a wallet. **Breaking in 1.0.0:** `e.code` was `"WALLET_REQUIRED"`. Code that compares `e.code` with the string `"WALLET_REQUIRED"`, or uses that string as a `switch` case, stops matching once you update: compare with `"PAYMENT_SETUP_REQUIRED"`. `error.code` in a `toolErrorResult` changed the same way. Code that checks `instanceof WalletRequiredError`, `e.name` or `ERROR_CODES.WalletRequiredError` keeps working. The old string is on the error as `e.legacyCode`. A project can hold two copies of this client, because an adapter version from before this change installs its own earlier one, whose errors still say `"WALLET_REQUIRED"`. `instanceof WalletRequiredError` holds across both copies, so check that and not the string. | No |
 | `BAD_INPUT` | `BadInputError` | The server refused the input: HTTP 400, 413, 414, 415 or 422, `e.body` its answer. Or a field the route's 402 lists as required is missing, refused here before a wallet signs: `e.missing` names it and `e.status` is null. | No when the refusal came before the payment (it does on Agent402 for an input that fails the tool's own checks) |
 | `UNKNOWN_TOOL` | `UnknownToolError` | The catalog has no tool with that slug. `e.status` is 404. | No |
 | `SPENDING_LIMIT` | `SpendingLimitError` | One of your caps refused the call. `e.limit` names it. | No, unless `e.paid` says `"unknown"` |
@@ -233,7 +235,7 @@ catch (e) {
     case "INSUFFICIENT_FUNDS": console.log("fund the wallet:", e.needs); break; // { network, asset, amount, usd }
     case "PAYMENT_REFUSED": console.log(e.credits ? `credits did not pay, see ${e.balancePage}` : "check the wallet's balance", e.message); break;
     case "BAD_INPUT": console.log("fix the input:", e.body); break;
-    case "WALLET_REQUIRED": console.log("pass { creditsKey } or { fetch }"); break;
+    case "PAYMENT_SETUP_REQUIRED": console.log("pass { creditsKey } or { fetch }"); break;
     default: console.log(e.code, e.status, e.message);
   }
 }
@@ -988,7 +990,7 @@ import { verifyReceiptInclusion } from "agent402-client";
 // proof: the `proof` of POST /api/receipt-log/proof for this receipt, saved earlier
 // root: the day's root, read by you from the repository entry or the chain
 const v = await verifyReceiptInclusion(receipt, { keys, proof, root });
-// { valid, reason, day, root, kid, record }
+// { valid, reason, detail, day, root, kid, record }
 ```
 
 It makes no request: without `keys` it answers `keys_required`. Save the proof

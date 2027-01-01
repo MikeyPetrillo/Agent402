@@ -239,9 +239,11 @@ const code = (f) => readFileSync(new URL(f, DIR), "utf8").split("\n").filter((l)
     const filedAsData = ["crypto-price", "crypto-market", "crypto-history", "crypto-trending", "crypto-global"];
     const t = creditsTopicsOf(tools.get("crypto-price"), CATEGORIES, (x) => tools.get(x));
     const chatLeft = [...tools.keys()].filter((x) => /^v1-chat/.test(x) && !(ALSO_COUNTS_UNDER[x] || []).includes("ai"));
-    const want = { "b20-verify": "crypto", "x402-verify": "crypto", "v1-rerank": "ai", rsi: "math", "forecast-holt-winters": "math", "second-opinion": "llm", judge: "llm", decisions: "llm", "epoch-convert": "time", "date-diff": "date-time", "add-time": "date-time", "business-days": "date-time", age: "date-time", sitemap: "web", "fetch-json": "web" };
+    const want = { "b20-verify": "crypto", "x402-verify": "crypto", "v1-rerank": "ai", rsi: "math", "forecast-holt-winters": "math", "second-opinion": "llm", judge: "llm", decisions: "llm", "epoch-convert": "time", "date-diff": "date-time", "add-time": "date-time", "business-days": "date-time", age: "date-time", sitemap: "web", "fetch-json": "web",
+      // One of each kind added in 2.29.22: the two model topics, the two date topics, and wallets, payments and chain data.
+      embed: "llm", research: "ai", "time-convert": "date-time", "iso-week": "time", "onramp-link": "crypto", "x402-quote": "crypto", "wallet-balance": "wallet" };
     const missing = Object.entries(want).filter(([x, id]) => !(ALSO_COUNTS_UNDER[x] || []).includes(id)).map(([x]) => x);
-    ok(chatLeft.length === 0 && missing.length === 0 && Object.keys(ALSO_COUNTS_UNDER).length >= 95, `every chat route also counts as AI, and the plain twins are listed (${Object.keys(ALSO_COUNTS_UNDER).length} tools${chatLeft.length ? `; chat left out: ${chatLeft.join(", ")}` : ""}${missing.length ? `; missing: ${missing.join(", ")}` : ""})`);
+    ok(chatLeft.length === 0 && missing.length === 0 && Object.keys(ALSO_COUNTS_UNDER).length >= 150, `every chat route also counts as AI, and the plain twins are listed (${Object.keys(ALSO_COUNTS_UNDER).length} tools${chatLeft.length ? `; chat left out: ${chatLeft.join(", ")}` : ""}${missing.length ? `; missing: ${missing.join(", ")}` : ""})`);
     // The net under the list reads the second topic too.
     {
       const state = {};
@@ -255,6 +257,42 @@ const code = (f) => readFileSync(new URL(f, DIR), "utf8").split("\n").filter((l)
     ok(bad.length === 0 && filedAsData.every((x) => tools.get(x).category === "data" && ALSO_COUNTS_UNDER[x].includes("crypto")) && creditsCategoryOf(tools.get("crypto-price"), CATEGORIES).category === "data"
       && t.category === "data" && JSON.stringify(t.categories.map((c) => [c.id, c.also === true])) === '[["data",false],["crypto",true]]',
       `every tool that also counts under a second topic exists, names a real topic it is not filed under, and stays filed where it was${bad.length ? ` - ${bad.join(", ")}` : ""}`);
+  }
+  // ---- a second topic only ever adds a refusal -----------------------------------------
+  {
+    const { ALSO_COUNTS_UNDER, creditsTopicsOf, creditsRunsOf } = await import("../src/credits-categories.js");
+    const { CATEGORIES } = await import("../src/pages.js");
+    const defOf = (x) => tools.get(x) || null;
+    // What a call bought before any second topic: its filed topic and the filed topic of every tool it runs.
+    const filedOnly = (slug) => {
+      const ids = new Set(), seen = new Set(), queue = [slug];
+      for (let i = 0; i < queue.length; i++) {
+        const x = queue[i];
+        if (seen.has(x)) continue;
+        seen.add(x);
+        const c = defOf(x)?.category;
+        if (typeof c === "string" && c) ids.add(c);
+        for (const y of creditsRunsOf(x)) queue.push(y);
+      }
+      return ids;
+    };
+    const lost = [], moved = [];
+    for (const [slug, def] of tools) {
+      const t = creditsTopicsOf(def, CATEGORIES, defOf);
+      const got = new Set((t.categories || []).map((c) => c.id));
+      for (const id of filedOnly(slug)) if (!got.has(id)) lost.push(`${slug}>${id}`);
+      if (typeof def.category === "string" && def.category && (t.category !== def.category || t.categories[0].id !== def.category || t.categories[0].also === true)) moved.push(slug);
+    }
+    const FILED = { embed: "ai", research: "llm", "time-convert": "time", "iso-week": "date-time", "onramp-link": "wallet", "x402-quote": "payments", "wallet-balance": "crypto" };
+    const rows = Object.entries(FILED).filter(([x, filed]) => {
+      const c = creditsTopicsOf(defOf(x), CATEGORIES, defOf).categories || [];
+      return !(defOf(x)?.category === filed && c[0]?.id === filed && !c[0].also && !c[0].tool && c.some((y) => y.id === ALSO_COUNTS_UNDER[x][0] && y.also === true && !y.tool));
+    }).map(([x]) => x);
+    // A tool that runs one of them is bought with its second topic too.
+    const dub = creditsTopicsOf(defOf("dub"), CATEGORIES, defOf).categories.find((c) => c.id === "llm");
+    const pack = (creditsTopicsOf({ slug: "skill-timezone-planner", category: "skill-pack" }, CATEGORIES, defOf).categories || []).find((c) => c.id === "date-time");
+    ok(tools.size >= 500 && lost.length === 0 && moved.length === 0 && rows.length === 0 && Boolean(dub) && creditsRunsOf("skill-timezone-planner").includes("time-convert") && pack?.also === true && pack.tool === "time-convert",
+      `a second topic only adds a refusal: every tool is still bought with its filed topic first and the filed topic of every tool it runs, one tool of each kind named (${tools.size} tools${lost.length ? `; lost: ${lost.slice(0, 6).join(", ")}` : ""}${moved.length ? `; moved: ${moved.slice(0, 6).join(", ")}` : ""}${rows.length ? `; rows: ${rows.join(", ")}` : ""})`);
   }
   // The dynamic ones.
   // Both are built by a factory, so their definitions are read from the source: the

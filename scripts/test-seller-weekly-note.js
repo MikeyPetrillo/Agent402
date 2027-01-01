@@ -13,12 +13,14 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { MAILBOX_CONFIRMS_PER_DAY, MAILBOX_CONFIRMS_30_DAYS, createWeeklyNote, mondayOf, weekBefore, FORM_TTL_MS, SELLER_CONFIRMS_PER_DAY, CHECK_GIVE_UP_MS, CHECK_GAP_MS, MAX_MISSES, SEND_HOUR_UTC } from "../src/seller-weekly-note.js";
 import { mountWeeklyNoteRoutes } from "../src/seller-weekly-note-routes.js";
-import { weeklyNoteOn, weeklyNoteAsked, sellerTopics, topicMisses, buildWeeklyNoteEmail, buildNoteConfirmEmail, NOTE_BANDS, noteBand, NOTE_MAX_TOPICS, NOTE_FORM_TITLE, NOTE_SENT_TEXT, WEEKLY_NOTE_PATH } from "../src/seller-weekly-note-copy.js";
+import { weeklyNoteOn, weeklyNoteAsked, sellerTopics, topicMisses, buildWeeklyNoteEmail, buildNoteConfirmEmail, NOTE_BANDS, noteBand, NOTE_MAX_TOPICS, NOTE_FORM_TITLE, NOTE_SENT_TEXT, WEEKLY_NOTE_PATH, noteStopHelp } from "../src/seller-weekly-note-copy.js";
 import { createNewsletter, OTHER_LIST_DAILY_SHARE, PENDING_TTL_MS, LIST_KEEP_MS, RESEND_CLAIM_MS } from "../src/newsletter.js";
-import { createListingActivity } from "../src/listing-activity.js";
+import { createListingActivity, boughtFrom, firstBoughtFrom } from "../src/listing-activity.js";
 import { createOwnerPageRoute, createOwnerProof, digestOf } from "../src/seller-owner-proof.js";
 import { sellerStatusPage } from "../src/seller-status-page.js";
 import { createLimiter } from "../src/rate-limit.js";
+import { FIRST_SALE_MIN_AGE_MS, FIRST_SALE_MAX_AGE_MS, FIRST_SALE_CHECK_GAP_MS } from "../src/seller-first-sale.js";
+import { firstSaleMailOn, FIRST_SALE_CONSENT, FIRST_SALE_BOX, FIRST_SALE_FINE, FIRST_SALE_CONFIRM, FIRST_SALE_UNSUBSCRIBE, FIRST_SALE_FIELD, buildFirstSaleEmail } from "../src/seller-first-sale-copy.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -350,8 +352,8 @@ try {
     const app = express();
     const noteFor = (key, digest) => { const f = x.note.formFields(key, digest); return f ? { ...f, from: WHO } : null; };
     app.post(/^\/marketplace\/seller\/(.+)$/, express.urlencoded({ extended: false }), createOwnerPageRoute({ ownerProof: proof, limiter: createLimiter("sn1", { perMin: 30, perHour: 60 }), sellerOf: (req) => ({ "a.example": A, "b.example": B })[req.params[0]] || null, notHeld: (_q, res) => res.redirect(303, "/none"), render: async ({ key, proven, refused: why, digest }) => sellerStatusPage("https://site.test", { ...record, origin: key }, { activity: proven ? { view, note: noteFor(key, digest) } : { refused: why } }) }));
-    let same = true;
-    mountWeeklyNoteRoutes(app, { note: x.note, express, clientIp: (req) => req.ip, sameOrigin: () => same, limitedWithRetryAfter: (res, v) => { if (v.limited) res.set("Retry-After", "60"); return v.limited; }, signupLimiter: createLimiter("sn2", { perMin: 30, perHour: 60 }), linkLimiter: createLimiter("sn3", { perMin: 100, perHour: 200 }), page: (title, body) => `<title>${title}</title>${body}`, esc: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"), operatorAuthed: (req) => req.headers["x-op"] === "yes", operatorNotFound: (_q, res) => res.status(404).send("no") });
+    let same = true, helpAt = WHO.contact;
+    mountWeeklyNoteRoutes(app, { note: x.note, express, contact: () => helpAt, clientIp: (req) => req.ip, sameOrigin: () => same, limitedWithRetryAfter: (res, v) => { if (v.limited) res.set("Retry-After", "60"); return v.limited; }, signupLimiter: createLimiter("sn2", { perMin: 30, perHour: 60 }), linkLimiter: createLimiter("sn3", { perMin: 100, perHour: 200 }), page: (title, body) => `<title>${title}</title>${body}`, esc: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"), operatorAuthed: (req) => req.headers["x-op"] === "yes", operatorNotFound: (_q, res) => res.status(404).send("no") });
     app.use((_q, res) => res.status(404).send("site 404"));
     const srv = app.listen(0, "127.0.0.1"); await new Promise((r) => srv.once("listening", r));
     const base = `http://127.0.0.1:${srv.address().port}`;
@@ -379,6 +381,23 @@ try {
     const opened = await call(`${WEEKLY_NOTE_PATH}/confirm${q}`);
     ok(opened.status === 200 && /<button class="btn btn-primary" type="submit">Confirm<\/button>/.test(opened.text) && x.subs()[0].status === "pending", "the link opens a page with a button and confirms nothing");
     ok((await call(`${WEEKLY_NOTE_PATH}/confirm?id=${id}&k=${"k".repeat(32)}`)).status === 400, "a link with a wrong signature gets the one page for every bad link");
+    {
+      // A damaged unsubscribe or stop link: the page must say how to stop the note, not only how to sign up again.
+      const STOP = "To stop the note, use the link at the bottom of any note we sent you, or write to help@site.test and we will stop it.";
+      ok(noteStopHelp("help@agent402.tools") === "To stop the note, use the link at the bottom of any note we sent you, or write to help@agent402.tools and we will stop it." && noteStopHelp("") === "", "the hosted service's sentence is the approved one, and no contact means no sentence");
+      for (const action of ["unsubscribe", "stop", "confirm"]) {
+        const cut = await call(`${WEEKLY_NOTE_PATH}/${action}?id=${id}&k=${k.slice(0, 9)}`);
+        ok(cut.status === 400 && cut.text.includes("That link did not work") && cut.text.includes(STOP) && cut.text.includes("To sign up again"), `a damaged ${action} link answers 400 and says how to stop the note`);
+      }
+      const cutPost = await call(`${WEEKLY_NOTE_PATH}/unsubscribe?id=${id}&k=${k.slice(0, 9)}&page=1`, { method: "POST" });
+      ok(cutPost.status === 400 && cutPost.text.includes(STOP), "so does the button behind a damaged link");
+      const oneClick = await call(`${WEEKLY_NOTE_PATH}/unsubscribe?id=${id}&k=${k.slice(0, 9)}`, { method: "POST" });
+      ok(oneClick.status === 400 && oneClick.text === '{"ok":false}', "a mail app's one click still gets the short JSON answer");
+      helpAt = "";
+      const bare = await call(`${WEEKLY_NOTE_PATH}/unsubscribe?id=${id}&k=${k.slice(0, 9)}`);
+      ok(bare.status === 400 && bare.text.includes("To sign up again") && !bare.text.includes("To stop the note") && !/write to\s+and/.test(bare.text), "with no contact address set the page names none");
+      helpAt = WHO.contact;
+    }
     const done = await call(`${WEEKLY_NOTE_PATH}/confirm${q}`, { method: "POST" });
     ok(done.status === 200 && /You are signed up/.test(done.text) && x.subs()[0].status === "active" && /already signed up/.test((await call(`${WEEKLY_NOTE_PATH}/confirm${q}`)).text), "the button confirms, and the link then says so");
     const u = new URL(x.note.link(id, "unsubscribe")), uq = `${u.pathname}${u.search}`;
@@ -437,6 +456,17 @@ try {
     clock += RESEND_CLAIM_MS + HOUR; x.state.answer = () => ({ ok: true, status: 200, code: null });
     const n = x.mail.length; await x.note.tick();
     ok(x.mail.length === n && x.subs()[0].week === "2027-01-11" && !x.subs()[0].claim, "past the provider's key window that week's note is never sent again");
+    // ---- and so does one after a server died with the note taken and nothing written down
+    for (const [status, code] of [[429, "rate_limit_exceeded"], [422, "validation_error"]]) {
+      clock = START; const d = make(); await join_(d);
+      clock = monday(1); d.state.answer = () => { throw new Error("killed after the provider took it"); };
+      await d.note.tick().catch(() => {});
+      const tried = d.mail.length; d.state.answer = () => ({ ok: false, status, code });
+      for (let i = 0; i < 3; i++) { clock += HOUR; await d.note.tick(); }
+      clock += RESEND_CLAIM_MS; d.state.answer = () => ({ ok: true, status: 200, code: null }); const sofar = d.mail.length;
+      for (let i = 0; i < 3; i++) { await d.note.tick(); clock += HOUR; }
+      ok(tried === 2 && d.mail.length === sofar && d.subs()[0].week === "2027-01-11", `a claim found already made is never given back on a ${status}: one note for the week (${d.mail.length - sofar} more after the key's window)`);
+    }
     ok(x.mail.every((m2, i) => i === 0 || m2.idempotencyKey === `sn-${id}-2027-01-11`), "every try carried the one key");
     clock = START;
   }
@@ -738,7 +768,9 @@ try {
   {
     const { privacyPage } = await import("../src/privacy.js"), { termsPage } = await import("../src/terms.js");
     const L = await import("../src/seller-weekly-note-legal.js");
-    const text = (html) => String(typeof html === "string" ? html : html.body).replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
+    // The page's text as a real HTML parser reads it (jsdom), not tags cut out by a pattern: a pattern can leave markup behind.
+    const { JSDOM } = await import("jsdom");
+    const text = (html) => new JSDOM(String(typeof html === "string" ? html : html.body)).window.document.documentElement.textContent.replace(/\s+/g, " ");
     const withEnv = (vars, fn) => { const was = {}; for (const [k, v] of Object.entries(vars)) { was[k] = process.env[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; } try { return fn(); } finally { for (const [k, v] of Object.entries(was)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } } };
     const ON = { SELLER_WEEKLY_NOTE: "on", EMAIL_FROM: "a@site.test", RESEND_API_KEY: "k", COMPANY_POSTAL_ADDRESS: "1 Road", NEWSLETTER_SECRET: "s".repeat(32) };
     const read = (vars) => withEnv(vars, () => ({ privacy: text(privacyPage("https://agent402.tools")), terms: text(termsPage("https://agent402.tools")) }));
@@ -756,12 +788,219 @@ try {
     const dated = (vars, today) => withEnv(vars, () => /last updated (\d{4}-\d{2}-\d{2})\./.exec(L.withWeeklyNoteDate("x, last updated 2026-01-01.", { today }))[1]);
     ok(dated(ON, "2027-01-05") === L.WEEKLY_NOTE_TERMS_DATE && dated({ SELLER_WEEKLY_NOTE: undefined }, "2027-01-05") === "2026-01-01" && dated(ON, "2026-06-01") === "2026-01-01", "the page's date is at least the day the text was approved while it is served, never a date after today");
   }
+  // ==== the first purchase email (src/seller-first-sale.js) ====
+  const FIRST_ENV = { ...FULL, SELLER_FIRST_SALE_MAIL: "on" };
+  ok(!firstSaleMailOn({}) && !firstSaleMailOn(FULL) && firstSaleMailOn(FIRST_ENV) && !firstSaleMailOn({ ...FIRST_ENV, SELLER_WEEKLY_NOTE: "" }) && !firstSaleMailOn({ ...FIRST_ENV, SELLER_FIRST_SALE_MAIL: "1" }) && !firstSaleMailOn({ ...FIRST_ENV, RESEND_API_KEY: "" }), "the first purchase email is off by default, and on only by its own word beside a weekly note that can send");
+  const ME = "0xours", THEM = "0xbuyer";
+  const saleRow = (at, o = {}) => ({ at, sellerKey: A, charged: true, delivered: true, sellerPaid: true, payer: THEM, ...o });
+  /** A note whose purchases come from router rows through the real listing activity. */
+  function makeFirst(o = {}) {
+    const st = { first: true, rows: [], reads: 0, throwRows: false, isOurs: async (p) => p === ME };
+    const la = createListingActivity({ env: {}, pg: false, file: join(ROOT, `fla${++dirs}.json`), now: () => clock, log: () => {}, routerRows: async () => { st.reads++; if (st.throwRows) throw new Error("no record"); return st.rows; }, isOurs: (p) => st.isOurs(p), aloneOnHost: () => true });
+    const over = { firstSaleOn: () => st.first, firstBought: (s) => la.firstBought(s), ...(o.over || {}) };
+    const x = make({ over });
+    const firsts = () => x.mail.filter((m2) => /^Our router bought from your listing/.test(m2.subject));
+    const fs = () => x.subs()[0]?.firstSale;
+    return Object.assign(x, { st, la, firsts, fs, again2: () => make({ dir: x.dir, over }) });
+  }
+  async function joinFirst(x, seller = A, email = "owner@a.example", firstSale = true) {
+    await x.note.signup({ ...x.note.formFields(seller, DIGEST), email, firstSale }); await x.note.idle();
+    const l = linkIn(x.mail.at(-1), "confirm"); if (!(await x.note.confirm(...l)).ok) throw new Error("confirm failed");
+    return l[0];
+  }
+  const bought = (x, o = {}) => { const at = clock; x.st.rows.push(saleRow(at, o)); clock += FIRST_SALE_MIN_AGE_MS + 60_000; return at; };
+  {
+    // exactly once: ticks, a restart, two servers on one store
+    const x = makeFirst(); const id = await joinFirst(x);
+    ok(x.fs().state === "watching" && x.fs().since === clock && x.fs().v === FIRST_SALE_CONSENT && x.subs()[0].consent !== FIRST_SALE_CONSENT, "a ticked box, once confirmed, is kept with its own consent version and the time it began");
+    ok(x.mail[0].text.includes(FIRST_SALE_CONFIRM) && x.mail[0].html.includes(FIRST_SALE_CONFIRM), "the confirm email names it");
+    await x.note.tick(); ok(x.firsts().length === 0 && x.st.reads > 0, "no purchase, no email");
+    clock += HOUR; x.st.rows.push(saleRow(clock)); await x.note.tick();
+    ok(x.firsts().length === 0 && x.fs().state === "watching", "a purchase younger than 10 minutes waits");
+    clock += FIRST_SALE_MIN_AGE_MS + 1; const before = x.state.dailyLeft, other = x.again2();
+    await Promise.all([x.note.tick(), other.note.tick()]); await x.note.tick(); await x.again2().note.tick();
+    const all = [...x.firsts(), ...other.mail], m1 = all[0];
+    ok(all.length >= 1 && all.every((m2) => m2.idempotencyKey === `snf-${id}`) && x.fs().state === "sent" && !x.fs().claim && Number.isFinite(x.fs().endedAt), `sent under one key for the signup, so ticks, a restart and two servers make one email (${all.length} send under ${m1.idempotencyKey})`);
+    ok(x.state.dailyLeft + other.state.dailyLeft === before + 100 - all.length || x.state.dailyLeft === before - 1, "it takes a place of the newsletter's daily sends");
+    const n = x.firsts().length; x.st.rows.push(saleRow(clock)); clock += DAY; await x.note.tick();
+    ok(x.firsts().length === n && x.fs().state === "sent", "a second purchase sends nothing");
+    const all1 = `${m1.subject}\n${m1.text}\n${m1.html.replace(/<[^>]+>/g, " ")}`;
+    ok(m1.subject === "Our router bought from your listing: a.example" && /on January 6, 2027, UTC\. Your listing answered and you were paid\./.test(m1.text) && /This email is sent once\./.test(m1.text) && /first our record shows since you confirmed this address\./.test(m1.text) && /in the last 30 days, enter your secret on your status page:/.test(m1.text) && m1.text.includes("https://site.test/marketplace/seller/a.example") && m1.replyTo === WHO.contact, "it says the listing's host, the day, that it answered and was paid, and that it is sent once");
+    ok(!/0x|\bwallet|\bUSDC?\b|[$€£]|\bprice|\bnetwork|\btool\b|\btask|\bkey\b|rank higher|more purchases|\d\d:\d\d|\u2014|\u2013/i.test(all1) && !all1.includes(THEM), "and no buyer, wallet, tool, task, amount, network, time of day or advice");
+    ok(m1.headers["List-Unsubscribe"] === `<${x.note.link(id, "unsubscribe")}>` && m1.headers["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click" && m1.text.includes(`Unsubscribe: ${x.note.link(id, "unsubscribe")}`) && /Unsubscribe also stops the weekly note/.test(m1.text), "with the one unsubscribe link, in the headers and the text, that says it stops both");
+    ok(JSON.stringify((await x.note.stats()).firstSale) === JSON.stringify({ enabled: true, watching: 0, sent: 1, had: 0, late: 0, gaveUp: 0, unknown: 0 }), "the operator's view counts it, and holds no address or seller");
+    ok(!/Pills/.test(JSON.stringify(buildFirstSaleEmail({ seller: "https://shared.example/Buy-Pills", boughtAt: clock, statusUrl: "https://site.test/s", unsubscribeUrl: "https://site.test/u", sender: WHO }))), "a path seller is named by its host alone");
+    clock = START;
+  }
+  // one store, two servers, strictly in turn: the claim alone keeps it to one
+  {
+    const x = makeFirst(); await joinFirst(x); bought(x); await x.note.tick(); const y = x.again2(); await y.note.tick();
+    ok(x.firsts().length === 1 && y.mail.length === 0, "a server that starts after the send sends nothing"); clock = START;
+  }
+  // what counts is the status page's own rule
+  {
+    const at = START + HOUR, cases = [["our own run", { internal: true }, 0], ["our credits key or wallet", { payer: ME }, 0], ["a buyer we could not check", { payer: "0xunread" }, 0], ["no buyer named", { payer: null }, 0], ["an uncharged call", { charged: false }, 0], ["an undelivered call", { delivered: false }, 0], ["an unpaid seller", { sellerPaid: false }, 0], ["another seller", { sellerKey: B }, 0], ["an outside buyer", {}, 1], ["a buyer recorded as outside", { payer: null, outsideBuyer: true }, 1], ["a row by host alone", { sellerKey: undefined, seller: "a.example" }, 1]];
+    for (const [what, o, want] of cases) {
+      const x = makeFirst(); x.st.isOurs = async (p) => (p === "0xunread" ? null : p === ME); await joinFirst(x);
+      clock = at; x.st.rows.push(saleRow(at, o)); clock += HOUR; await x.note.tick();
+      const count = await boughtFrom(x.st.rows, A, { from: 0, isOurs: x.st.isOurs, aloneOnHost: true }), first = await firstBoughtFrom(x.st.rows, [A], { isOurs: x.st.isOurs, aloneOnHost: () => true });
+      ok(x.firsts().length === want && count === want && first.has(A) === Boolean(want), `${what}: ${want ? "one email" : "no email"}, as the status page counts it (${count})`);
+      clock = START;
+    }
+    const rows = [saleRow(9), saleRow(5), saleRow(7), saleRow(3, { payer: ME }), saleRow(1, { sellerKey: B })], f = await firstBoughtFrom(rows, [A, B, "not a url"], { isOurs: async (p) => p === ME });
+    ok(f.get(A) === 5 && f.get(B) === 1 && f.size === 2 && [...f.values()].every((v) => typeof v === "number"), "firstBought answers the earliest time per seller and nothing else");
+    ok((await firstBoughtFrom([saleRow(5, { sellerKey: undefined, seller: "a.example" })], [A, `${A}/x`], { isOurs: async () => false, aloneOnHost: () => false })).size === 0, "a row by host alone counts for nobody on a shared host");
+  }
+  // not asked, not confirmed, or asked for with the switch off
+  {
+    const x = makeFirst(); await joinFirst(x, A, "owner@a.example", false); bought(x); await x.note.tick();
+    ok(x.firsts().length === 0 && !x.fs() && !x.mail[0].text.includes(FIRST_SALE_CONFIRM) && x.st.reads === 0, "without the tick nothing is sent, the confirm email says nothing of it, and the record is not read"); clock = START;
+    const y = makeFirst(); await y.note.signup({ ...y.note.formFields(A, DIGEST), email: "p@a.example", firstSale: true }); await y.note.idle(); bought(y); await y.note.tick();
+    ok(y.firsts().length === 0 && y.subs()[0].status === "pending", "a ticked signup that was never confirmed gets nothing"); clock = START;
+    const z = makeFirst(); z.st.first = false; await joinFirst(z); bought(z); z.st.first = true; await z.note.tick();
+    ok(z.firsts().length === 0 && !z.fs() && !z.mail[0].text.includes(FIRST_SALE_CONFIRM), "a tick sent while the switch is off is not kept"); clock = START;
+    // ticked, then the switch goes off before the button is pressed
+    const w = makeFirst(); await w.note.signup({ ...w.note.formFields(A, DIGEST), email: "o@a.example", firstSale: true }); await w.note.idle(); w.st.first = false;
+    ok((await w.note.confirm(...linkIn(w.mail[0], "confirm"))).ok && !w.fs(), "nor one confirmed while it is off");
+  }
+  // switch off after the confirm: nothing; and the weekly note's own mail is byte for byte what it was
+  {
+    const x = makeFirst(); await joinFirst(x); x.st.first = false; bought(x); await x.note.tick();
+    ok(x.firsts().length === 0 && x.fs().state === "watching" && (await x.note.stats()).firstSale.enabled === false, "switched off, nothing is sent");
+    clock = START;
+    const p = make(), q = makeFirst(); await join_(p); await joinFirst(q, A, "owner@a.example", false); clock = monday(1); await p.note.tick(); await q.note.tick();
+    const flat = (m2) => JSON.stringify(m2).replace(/sn_[A-Za-z0-9_-]{12}|k=[A-Za-z0-9_-]{32}|id=[A-Za-z0-9_-]+/g, "");
+    ok(p.mail.length === 2 && q.mail.length === 2 && p.mail.every((m2, i) => flat(m2) === flat(q.mail[i])), "the weekly note's confirm email and note are the same bytes with the switch on or off");
+    clock = START;
+  }
+  // bought from before: never; and an unticked weekly signup can add it later
+  {
+    const x = makeFirst(); x.st.rows.push(saleRow(clock - DAY)); 
+    ok(await x.note.firstSaleOpen(A) === false && await x.note.firstSaleOpen(B) === true, "the box is not offered to a listing our record shows was bought from");
+    x.st.throwRows = true; ok(await x.note.firstSaleOpen(B) === false, "nor while the record cannot be read"); x.st.throwRows = false;
+    x.st.first = false; ok(await x.note.firstSaleOpen(B) === false, "nor while the switch is off"); x.st.first = true;
+    await joinFirst(x); bought(x); await x.note.tick(); await x.note.tick();
+    ok(x.firsts().length === 0 && x.fs().state === "had", "a listing bought from before it asked gets no email, then or later"); clock = START;
+    const y = makeFirst(); await joinFirst(y, A, "owner@a.example", false); y.subs(); clock = monday(1); await y.note.tick(); const week = y.subs()[0].week, sent = y.mail.length;
+    await y.note.signup({ ...y.note.formFields(A, DIGEST), email: "owner@a.example", firstSale: true }); await y.note.idle();
+    ok(y.mail.length === sent + 1 && !y.subs().find((s) => s.status === "active").firstSale && y.mail.at(-1).text.includes(FIRST_SALE_CONFIRM), "a confirmed address that ticks the box later is asked to confirm it");
+    await y.note.confirm(...linkIn(y.mail.at(-1), "confirm")); await y.note.tick();
+    ok(y.subs().length === 1 && y.fs().state === "watching" && y.subs()[0].week === week && y.mail.filter((m2) => /last week/.test(m2.subject)).length === 1, "and keeps its place in the week: no second note"); clock = START;
+  }
+  // unsubscribe and "Don't email me again", landing between the first read and the claim
+  for (const how of ["unsubscribe", "stopMail"]) {
+    let x; const hook = { proofHeld: async () => { const s = x.subs()[0]; if (how === "unsubscribe") await x.note.unsubscribe(s.id, new URL(x.note.link(s.id, "unsubscribe")).searchParams.get("k")); else await x.note.stopMail(...linkIn(x.mail[0], "stop")); return true; } };
+    x = makeFirst({ over: hook }); await joinFirst(x); bought(x); await x.note.tick();
+    ok(x.firsts().length === 0 && x.subs().length === 0 && x.state.dailyLeft === 100, `${how} that lands before the claim wins: nothing goes out and the day's place goes back`); clock = START;
+  }
+  // failure bounds
+  {
+    const x = makeFirst(); const id = await joinFirst(x); bought(x); x.state.answer = () => ({ ok: false, status: 503, code: null });
+    await x.note.tick(); clock += HOUR; await x.note.tick();
+    ok(x.firsts().length === 2 && x.firsts().every((m2) => m2.idempotencyKey === `snf-${id}`) && x.firsts()[0].text === x.firsts()[1].text && x.state.dailyLeft === 99 && x.fs().claim.tried, "a 5xx is tried again under the same key with the same words, on one place of the day's cap");
+    x.state.answer = () => ({ ok: false, status: 429, code: "rate_limit_exceeded" }); await x.note.tick();
+    ok(x.fs().claim?.tried === true && x.state.dailyLeft === 99, "a limit answer after an unanswered try keeps the claim");
+    clock += RESEND_CLAIM_MS; x.state.answer = () => ({ ok: true, status: 200, code: null }); const n = x.firsts().length; for (let i = 0; i < 5; i++) { await x.note.tick(); clock += HOUR; }
+    ok(x.firsts().length === n && x.fs().state === "unknown" && !x.fs().claim, "past the provider's key window it ends as unknown and is never sent again"); clock = START;
+    for (const [status, code, want] of [[429, "rate_limit_exceeded", "unknown"], [422, "validation_error", "unknown"]]) {
+      const d = makeFirst(); await joinFirst(d); bought(d); d.state.answer = () => { throw new Error("killed after the provider took it"); }; await d.note.tick().catch(() => {});
+      ok(d.firsts().length === 1 && d.fs().claim && !d.fs().claim.tried, "a server that dies with the email taken leaves a claim with no try written down");
+      d.state.answer = () => ({ ok: false, status, code }); for (let i = 0; i < 25; i++) { clock += HOUR; await d.note.tick(); }
+      const n2 = d.firsts().length; d.state.answer = () => ({ ok: true, status: 200, code: null }); for (let i = 0; i < 3; i++) { clock += HOUR; await d.note.tick(); }
+      ok(d.firsts().length === n2 && d.fs().state === want, `refused with a ${status} until the provider forgot the key: never sent a second time (${d.firsts().length - n2} more, ${d.fs().state})`); clock = START;
+    }
+    const y = makeFirst(); await joinFirst(y); bought(y); y.state.answer = () => ({ ok: false, status: 429, code: "rate_limit_exceeded" }); await y.note.tick();
+    ok(y.fs().state === "watching" && !y.fs().claim && y.state.dailyLeft === 100, "a 429 before any other try gives the claim and the day's place back");
+    y.state.answer = () => ({ ok: true, status: 200, code: null }); await y.note.tick(); ok(y.firsts().length === 2 && y.fs().state === "sent", "and it goes out on a later run"); clock = START;
+    const z = makeFirst(); await joinFirst(z); bought(z); z.state.answer = () => ({ ok: false, status: 422, code: "validation_error" }); for (let i = 0; i < 4; i++) { await z.note.tick(); clock += HOUR; }
+    ok(z.firsts().length === 1 && z.fs().state === "gave-up" && z.state.dailyLeft === 100, "any other refusal is final after one try"); clock = START;
+    const l = makeFirst(); await joinFirst(l); bought(l); clock += FIRST_SALE_MAX_AGE_MS + DAY; await l.note.tick(); l.st.rows.push(saleRow(clock)); clock += HOUR; await l.note.tick();
+    ok(l.firsts().length === 0 && l.fs().state === "late", "a purchase more than 3 days old is never mailed about, nor is the one after it"); clock = START;
+    const c = makeFirst(); await joinFirst(c); bought(c); c.state.dailyLeft = 0; await c.note.tick(); ok(c.firsts().length === 0 && c.fs().state === "watching" && !c.fs().claim, "with the day's cap used up it waits"); c.state.dailyLeft = 1; await c.note.tick(); ok(c.firsts().length === 1, "and goes out when there is room"); clock = START;
+  }
+  // the weekly note of the same run goes on whatever fails here
+  for (const what of ["firstBought", "send"]) {
+    const x = makeFirst(); await joinFirst(x); clock = monday(1) - HOUR; bought(x); clock = monday(1);
+    if (what === "firstBought") x.st.throwRows = true; else x.state.answer = (m2) => { if (/^Our router bought from your listing/.test(m2.subject)) throw new Error("boom"); return { ok: true, status: 200, code: null }; };
+    const r = await x.note.tick();
+    ok(r.sent === 1 && x.fs().state === "watching", `a ${what} that throws leaves the weekly note of the same run sent`); clock = START;
+  }
+  // the listing or the proof is gone, or the index is not loaded
+  {
+    const x = makeFirst(); await joinFirst(x); bought(x); x.state.ready = false; await x.note.tick(); ok(x.firsts().length === 0 && !x.fs().hold, "nothing is judged while the index is loading"); x.state.ready = true;
+    x.state.proof = false; await x.note.tick(); const checks = x.state.checks; await x.note.tick();
+    ok(x.firsts().length === 0 && x.state.checks === checks && x.fs().state === "watching" && x.state.dailyLeft === 100, "a proof that changed sends nothing, and the origin is not read again for some hours");
+    clock += FIRST_SALE_CHECK_GAP_MS + 1; x.state.proof = true; x.state.listed.delete(A); await x.note.tick(); ok(x.firsts().length === 0, "nor does a listing that is gone");
+    clock += FIRST_SALE_CHECK_GAP_MS + 1; x.state.listed.add(A); await x.note.tick(); ok(x.firsts().length === 1, "and one that is back within the 3 days gets it"); clock = START;
+  }
+  // the box, the pages and the form field, on the real routes
+  {
+    const x = makeFirst(), record = { origin: A, routable: true, fetchedAt: clock, toolCount: 1, tools: [], networks: [], routerDispatchReason: "listed_only", legend: {} };
+    const view = { days: 30, from: "2026-12-08", to: "2027-01-06", shown: { state: "off" }, opened: { state: "off" }, bought: { state: "counted", count: 0, since: "2026-12-01" }, wallets: { state: "left-out", reason: "not-read" } };
+    const pageOf = async () => sellerStatusPage("https://site.test", record, { activity: { view, note: { ...x.note.formFields(A, DIGEST), from: WHO, firstSale: await x.note.firstSaleOpen(A) } } });
+    const drawn = await pageOf(), box = new RegExp(`<input type="checkbox" name="${FIRST_SALE_FIELD}" value="1">`);
+    ok(box.test(drawn) && !/checkbox"[^>]*checked/.test(drawn) && drawn.includes(FIRST_SALE_BOX) && drawn.includes(FIRST_SALE_FINE), "the form holds its own box, unticked, and says it is sent once and names no buyer");
+    x.st.first = false; const off = await pageOf(); ok(!box.test(off) && !off.includes(FIRST_SALE_BOX) && !off.includes(FIRST_SALE_FINE), "and not while the switch is off"); x.st.first = true;
+    const app = express(), free = { check: () => ({ limited: false }) };
+    mountWeeklyNoteRoutes(app, { note: x.note, express, clientIp: (req) => req.ip, sameOrigin: () => true, limitedWithRetryAfter: () => false, signupLimiter: free, linkLimiter: free, page: (title, body) => `<h1>${title}</h1>${body}`, esc: (v) => String(v), operatorAuthed: () => false, operatorNotFound: (_q, res) => res.status(404).end() });
+    const srv = app.listen(0, "127.0.0.1"); await new Promise((r) => srv.once("listening", r));
+    const at = (p, o) => fetch(`http://127.0.0.1:${srv.address().port}${p}`, o).then((r) => r.text()), linkPath = (id, action) => { const u = new URL(x.note.link(id, action)); return `${u.pathname}${u.search}`; };
+    await at(WEEKLY_NOTE_PATH, { method: "POST", body: new URLSearchParams({ ...x.note.formFields(A, DIGEST), email: "o@a.example", [FIRST_SALE_FIELD]: "1" }) }); await x.note.idle();
+    const id = x.subs()[0].id;
+    ok(x.fs()?.state === "asked" && (await at(linkPath(id, "confirm"))).includes(FIRST_SALE_CONFIRM), "the posted box is kept, and the page behind the link says what it adds");
+    await at(linkPath(id, "confirm"), { method: "POST" });
+    ok(x.fs().state === "watching" && (await at(linkPath(id, "unsubscribe"))).includes(`<h1>${FIRST_SALE_UNSUBSCRIBE.heading}</h1><p>${FIRST_SALE_UNSUBSCRIBE.ask}`) && (await at(`${linkPath(id, "unsubscribe")}&page=1`, { method: "POST" })).includes(FIRST_SALE_UNSUBSCRIBE.done) && x.subs().length === 0, "the unsubscribe page says it stops both, and does");
+    await at(WEEKLY_NOTE_PATH, { method: "POST", body: new URLSearchParams({ ...x.note.formFields(B, DIGEST), email: "o2@b.example" }) }); await x.note.idle();
+    const id2 = x.subs()[0].id; ok(!x.fs() && !(await at(linkPath(id2, "confirm"))).includes(FIRST_SALE_CONFIRM), "without the box, the confirm page says nothing of it");
+    x.st.first = false; ok((await at(linkPath(id2, "unsubscribe"))).includes("stop the weekly note about your listing."), "switched off, the unsubscribe page is as it was");
+    await new Promise((r) => srv.close(r));
+  }
+  // the legal pages, the trust row and the date
+  {
+    const L = await import("../src/seller-weekly-note-legal.js"), T = "x, last updated 2026-01-01.", day = (env, o = {}) => /updated (\S+)\./.exec(L.withWeeklyNoteDate(T, { env, today: "2027-01-05", ...o }))[1];
+    ok(L.weeklyNotePrivacyItem(FIRST_ENV).includes(L.FIRST_SALE_PRIVACY.split("\"")[0]) && !L.weeklyNotePrivacyItem(FULL).includes("first purchase") && L.firstSaleBuyersSentence(FIRST_ENV).includes(L.FIRST_SALE_BUYERS) && L.firstSaleBuyersSentence(FULL) === "" && L.weeklyNoteTermsParagraph(FIRST_ENV).includes(L.FIRST_SALE_TERMS) && !L.weeklyNoteTermsParagraph(FULL).includes("first purchase"), "/privacy and /terms gain its sentences only while it is on");
+    const { newsletterConsentWords: consent } = await import("../src/newsletter-copy.js"), news = { ...FIRST_ENV, NEWSLETTER: "on" };
+    ok(consent(FIRST_ENV).what === "for email alerts, the weekly seller note and the first purchase email" && consent(FIRST_ENV).where === "in every alert, every note and the first purchase email" && !/first purchase/.test(JSON.stringify(consent(FULL))), "the consent item names the first purchase email only while it is on");
+    ok(consent(news).what === "for email alerts, the newsletter, the weekly seller note and the first purchase email" && consent(news).where === "in every alert, every issue, every note and the first purchase email", "and beside the newsletter when that is on too");
+    ok(/and the first purchase email$/.test(L.weeklyNoteTrustRows(FIRST_ENV)[0].gets) && /and each note$/.test(L.weeklyNoteTrustRows(FULL)[0].gets), "and so does the /trust row");
+    ok(day(FIRST_ENV) === L.FIRST_SALE_TERMS_DATE && day(FULL) === L.WEEKLY_NOTE_TERMS_DATE && day({}) === "2026-01-01" && day(FIRST_ENV, { today: "2026-12-30" }) === L.WEEKLY_NOTE_TERMS_DATE, "the date is at least the day each text was written while it is served, never after today");
+    L.noteWeeklyNoteRecords(true, true); const kept = L.weeklyNotePrivacyItem({}); L.noteWeeklyNoteRecords(false, false);
+    ok(kept.includes("first purchase") && L.weeklyNotePrivacyItem({}) === "", "switched off with a choice still held, /privacy keeps the sentence until the record is gone");
+  }
+  // booted: the real wiring, from the server's own call record to the box, and the pages a reader sees
+  {
+    const { bootServer } = await import("./lib/boot-server.js"), { createServer } = await import("node:http"), { writeFileSync } = await import("node:fs"), { legRowOf } = await import("../src/router-calls.js");
+    const L = await import("../src/seller-weekly-note-legal.js"), HOST = "api.first-sale-test.dev", SELLER = `https://${HOST}`, calls = join(ROOT, "router-calls.ndjson");
+    const origin = createServer((req, res) => (req.url === "/.well-known/agent402-owner" ? res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ reputationProof: DIGEST })) : res.writeHead(404).end()));
+    await new Promise((r) => origin.listen(0, "127.0.0.1", r));
+    writeFileSync(calls, "");
+    const srv = await bootServer({ stores: "first-sale-live", timeoutMs: 120_000, args: ["--import", "./scripts/lib/free-preview-boot-preload.mjs"], env: { ...FIRST_ENV, BASE_URL: "https://agent402.tools", FREE_MODE: "true", X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", ROUTER_CALLS_FILE: calls, FREE_PREVIEW_TEST_SELLER: SELLER, FREE_PREVIEW_TEST_PORT: String(origin.address().port) } });
+    try {
+      const text = async (p, o) => (await fetch(`${srv.url}${p}`, o)).text(), flat = (h) => h.replace(/\s+/g, " ");
+      const until = Date.now() + 60_000; while ((await fetch(`${srv.url}/api/index?seller=${HOST}`)).status !== 200 && Date.now() < until) await new Promise((r) => setTimeout(r, 250));
+      const proven = () => text(`/marketplace/seller/${HOST}`, { method: "POST", body: new URLSearchParams({ secret: SECRET }) });
+      const first = await proven();
+      ok(first.includes(NOTE_FORM_TITLE) && first.includes(FIRST_SALE_BOX), "booted: a proven listing with no purchase on record is offered the box");
+      ok(!(await text(`/marketplace/seller/${HOST}`)).includes(FIRST_SALE_BOX), "booted: the public page is not");
+      writeFileSync(calls, `${JSON.stringify(legRowOf({ at: Date.now() - HOUR, seller: SELLER, chain: "eip155:8453" }))}\n`);
+      const after = await proven();
+      ok(after.includes(NOTE_FORM_TITLE) && !after.includes(FIRST_SALE_BOX), "booted: once the router's record holds a purchase from it, the box is gone and the weekly form stays");
+      const [privacy, terms, trust, log] = (await Promise.all(["/privacy", "/terms", "/trust", "/changelog"].map((p) => text(p)))).map(flat);
+      ok(privacy.includes(L.FIRST_SALE_PRIVACY) && privacy.includes(`Backups below). ${L.FIRST_SALE_BUYERS}</li>`) && terms.includes(L.FIRST_SALE_TERMS) && trust.includes("and the first purchase email") && log.includes("SELLER_FIRST_SALE_MAIL"), "booted: /privacy, /terms, /trust and the changelog name it while it is on");
+      const sell = await text("/sell"), { SELL_NOTE } = await import("../src/seller-weekly-note-copy.js"), { SELL_FIRST_SALE } = await import("../src/seller-first-sale-copy.js");
+      ok(sell.includes('<div id="weekly-note" class="sl-manage"') && sell.includes(SELL_NOTE) && sell.includes(SELL_FIRST_SALE), "booted: /sell names both emails while they are on");
+      const { sellPage } = await import("../src/sell.js"), offSell = sellPage("https://agent402.tools");
+      ok(!offSell.includes(SELL_NOTE) && !offSell.includes(SELL_FIRST_SALE), "and neither while they are off");
+    } finally { await srv.stop(); await new Promise((r) => origin.close(r)); }
+  }
   // ---- display only
   {
     const root = fileURLToPath(new URL("../src/", import.meta.url));
     const users = readdirSync(root, { recursive: true }).filter((f) => f.endsWith(".js") && /from "(?:\.\.?\/)+seller-weekly-note(?:-copy|-routes)?\.js"/.test(readFileSync(join(root, f), "utf8"))).sort();
-    ok(users.join() === "changelog.js,newsletter-copy.js,seller-status-page.js,seller-weekly-note-legal.js,seller-weekly-note-routes.js,seller-weekly-note.js,server.js", `only the server, the status page, the changelog and the legal text (with the privacy line about forms, newsletter-copy.js) read it: no ranking, router, reputation or listing does (${users.join()})`);
-    const core = readFileSync(join(root, "seller-weekly-note.js"), "utf8") + readFileSync(join(root, "seller-weekly-note-copy.js"), "utf8");
+    ok(users.join() === "changelog.js,newsletter-copy.js,sell.js,seller-first-sale-copy.js,seller-status-page.js,seller-weekly-note-legal.js,seller-weekly-note-routes.js,seller-weekly-note.js,server.js", `only the server, the status page, /sell, the changelog and the legal text (with the privacy line about forms, newsletter-copy.js) read it: no ranking, router, reputation or listing does (${users.join()})`);
+    const core = readFileSync(join(root, "seller-weekly-note.js"), "utf8") + readFileSync(join(root, "seller-weekly-note-copy.js"), "utf8") + readFileSync(join(root, "seller-first-sale.js"), "utf8") + readFileSync(join(root, "seller-first-sale-copy.js"), "utf8");
+    const firstUsers = readdirSync(root, { recursive: true }).filter((f) => f.endsWith(".js") && /from "(?:\.\.?\/)+seller-first-sale(?:-copy)?\.js"/.test(readFileSync(join(root, f), "utf8"))).sort();
+    ok(firstUsers.join() === "changelog.js,newsletter-copy.js,sell.js,seller-first-sale.js,seller-status-page.js,seller-weekly-note-legal.js,seller-weekly-note-routes.js,seller-weekly-note.js,server.js", `nor does any of them read the first purchase email (${firstUsers.join()})`);
     ok(!/from "\.\/(wish|demand-radar|demand-text|find|router-calls|sales-ledger|payer|x402-index)\.js"/.test(core), "and it imports no module that holds a search's words, a buyer or a payment");
   }
 } catch (e) { ok(false, `the suite threw: ${String(e?.stack || e).slice(0, 800)}`); } finally { rmSync(ROOT, { recursive: true, force: true }); }

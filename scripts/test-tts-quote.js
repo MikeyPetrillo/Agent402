@@ -17,7 +17,13 @@
 //   - the handler refuses a body whose quote is above the price it was gated
 //     at, before any model call; at or below it, the call goes through;
 //   - the formula in words is on the tool and in its description;
-//   - tts-lite stays flat; the dub price is unchanged by the quote.
+//   - tts-lite stays flat; the dub price is unchanged by the quote;
+//   - the sentence the tts-lite description makes about price ("at a flat
+//     <price> a call, under the /api/tts quote at every length") holds at
+//     every length a request can be served at: 1 character to the cap, the
+//     empty text being refused on every tier;
+//   - the least a served request pays on each quoted tier (the "from" figure
+//     every label prints) is the quote of one character, above the list floor.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 process.env.OPENROUTER_API_KEY ||= "test-key-never-used";
 const { TTS_TOOLS, TTS_TIERS, TTS_QUOTE, TTS_QUOTE_ANCHOR_CHARS, ttsQuoteUsd, ttsQuoteFormula, __resetTtsBreakerForTest } = await import("../src/tools/tts-kit.js");
@@ -76,6 +82,39 @@ for (const slug of ["tts", "tts-hd"]) {
   ok(METERED_SLUGS.has(slug), `${slug}: excluded from the catalog sweeps as metered`);
 }
 ok(typeof bySlug["tts-lite"].quote !== "function" && bySlug["tts-lite"].quoteMaxUsd === undefined, "tts-lite stays flat");
+
+// --- the tts-lite price sentence, proved at every allowed length ---------------
+{
+  const { validateInput } = await import("../src/tools/tts-kit.js");
+  const refused = (slug, t) => { try { validateInput({ text: t }, slug); return false; } catch (e) { return e?.statusCode === 400; } };
+  const litePrice = bySlug["tts-lite"].price;
+  const liteUsd = Number(litePrice.slice(1));
+  ok(/^\$\d+\.\d{3}$/.test(litePrice) && bySlug["tts-lite"].description.includes(`at a flat ${litePrice} a call, under the /api/tts quote at every length`), `the tts-lite description states its own list price and the comparison (${litePrice})`);
+  // The allowed lengths: an empty or blank text is refused on every tier, one
+  // character is served, the cap is served and one past it is refused.
+  for (const slug of ["tts-lite", "tts", "tts-hd"]) {
+    const cap = TTS_TIERS[slug].maxChars;
+    ok(refused(slug, "") && refused(slug, "   ") && !refused(slug, "a") && !refused(slug, text(cap)) && refused(slug, text(cap + 1)), `${slug}: a text of 1 to ${cap} characters is served, an empty one and a longer one are refused`);
+  }
+  // Every length /api/tts serves (which covers every length tts-lite serves):
+  // its quote is above the lite price. The counterexample, if there is one, is named.
+  ok(TTS_TIERS.tts.maxChars >= TTS_TIERS["tts-lite"].maxChars, "every length tts-lite serves is a length /api/tts quotes");
+  const atOrUnder = [];
+  for (let n = 1; n <= TTS_TIERS.tts.maxChars; n++) if (!(milli(ttsQuoteUsd("tts", n)) > milli(liteUsd))) atOrUnder.push(n);
+  ok(atOrUnder.length === 0, `the /api/tts quote is above the tts-lite price at every length from 1 to ${TTS_TIERS.tts.maxChars}${atOrUnder.length ? ` (not at ${atOrUnder.slice(0, 5).join(", ")} characters)` : ` (least quote $${ttsQuoteUsd("tts", 1).toFixed(3)} against ${litePrice})`}`);
+  // Control: the comparison is not true of the list floor, the quote of the
+  // empty text, which is why the sentence is held to served lengths.
+  ok(milli(ttsQuoteUsd("tts", 0)) === milli(liteUsd), "control: the empty text's quote, which no request is served at, equals the lite price");
+  // The least a served request pays: the one-character quote, on both quoted
+  // tiers, and the body the tool publishes as its fromInput is quoted at it.
+  for (const slug of ["tts", "tts-hd"]) {
+    let least = Infinity;
+    for (let n = 1; n <= TTS_TIERS[slug].maxChars; n++) least = Math.min(least, ttsQuoteUsd(slug, n));
+    const list = Number(bySlug[slug].price.slice(1));
+    ok(least === ttsQuoteUsd(slug, 1) && milli(least) === milli(list) + 1, `${slug}: the least a served request pays is the one-character quote, $0.001 above the list floor ($${least.toFixed(3)} against ${bySlug[slug].price})`);
+    ok(bySlug[slug].fromInputQuoted === true && !refused(slug, bySlug[slug].fromInput.text) && bySlug[slug].quote(bySlug[slug].fromInput) === least, `${slug}: its published fromInput is a served body quoted at that least figure`);
+  }
+}
 ok(DUB_MAX_CHARS === 2000 && dubPriceUsd("standard") === 0.14 && dubPriceUsd("hd") === 0.26, "the dub keeps its 2,000-char cap and its price (the speech step priced at the cap)");
 
 // --- refusals before any model call ----------------------------------------------

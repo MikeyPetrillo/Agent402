@@ -17,7 +17,6 @@
 // A stub facilitator on port 0 stands in for the network; nothing is spent.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
-import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +29,7 @@ import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { tollboothLandingPage } from "../src/tollbooth-landing.js";
 import { integrationBySlug } from "../src/integration-pages.js";
 import { decodeEntities, stripInlineTags, stripTags } from "./lib/html-text.js";
+import { solvePowAsync } from "../client/pow-solver.js";
 
 let pass = 0;
 const servers = [];
@@ -129,8 +129,14 @@ async function boot(mode, code = renderSnippet(mode)) {
 }
 const BOT = { "user-agent": "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)" };
 const BROWSER = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 Chrome/126 Safari/537.36", accept: "text/html,application/xhtml+xml" };
-const lz = (buf) => { let n = 0; for (const b of buf) { if (b === 0) { n += 8; continue; } n += Math.clz32(b) - 24; break; } return n; };
-const solve = (chal, diff) => { let n = 0; while (lz(createHash("sha256").update(`${chal}:${n}`).digest()) < diff) n++; return n; };
+// Solved as the shipped client solves it, on a worker thread with this
+// thread's event loop free (client/pow-solver.js). A search on this thread
+// holds the loop for as long as it runs (18 bits by default, no upper bound),
+// and past 6 s the server closes the kept connection (Node's 5 s keep-alive
+// and its 1 s buffer; a server in this process does so in its first turn
+// after the search), so the request that carries the solution is lost with
+// it: "fetch failed" (scripts/test-tollbooth-runtime.js read it on 2026-12-28).
+const solve = (challenge, difficulty) => solvePowAsync({ challenge, difficulty });
 
 {
   const { base, gate } = await boot("observe");
@@ -148,7 +154,7 @@ const solve = (chal, diff) => { let n = 0; while (lz(createHash("sha256").update
   ok(r.status === 402 && r.headers.get("payment-required") && /Payment /.test(r.headers.get("www-authenticate") || ""),
     "bots: a known AI crawler gets a 402 carrying the x402 PAYMENT-REQUIRED offer and an MPP challenge");
   ok(quote.proofOfWork?.challenge && quote.accepts?.[0]?.payTo, "bots: the same 402 carries a proof-of-work challenge and the payTo");
-  const sol = `${quote.proofOfWork.token}:${solve(quote.proofOfWork.challenge, quote.proofOfWork.difficulty)}`;
+  const sol = `${quote.proofOfWork.token}:${await solve(quote.proofOfWork.challenge, quote.proofOfWork.difficulty)}`;
   r = await fetch(`${base}/article`, { headers: { ...BOT, "x-pow-solution": sol } });
   ok(r.status === 200 && r.headers.get("x-tollbooth-paid") === "pow", "bots: a solved proof-of-work unlocks the page with no wallet");
   const client = new x402Client();

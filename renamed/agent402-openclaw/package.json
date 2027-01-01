@@ -53,7 +53,7 @@
     "node": ">=18"
   },
   "dependencies": {
-    "agent402-model-provider": ">=0.7.0 <1.0.0"
+    "agent402-model-provider": "^0.7.0"
   },
   "keywords": [
     "agent402",

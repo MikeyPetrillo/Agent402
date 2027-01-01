@@ -32,7 +32,9 @@
 // optional rails). mppx is the reference MPP implementation; we use only its
 // codec primitives here — its request-guard/settlement path is deliberately
 // NOT mounted (double-settle risk vs @x402/express).
-import { Challenge, PaymentRequest, Receipt, x402, evm } from "mppx";
+import { Challenge, PaymentRequest, Receipt, evm } from "mppx";
+// The package root's `x402` re-export is deprecated since mppx 0.25.0 (removed in a later release).
+import * as x402 from "mppx/x402";
 import { readCredential } from "./mpp-credential.js";
 import { mppProblem, markMppProblem } from "./mpp-problem.js";
 import { RAILS } from "./rails.js";

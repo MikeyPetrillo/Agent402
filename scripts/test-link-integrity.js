@@ -121,10 +121,20 @@ const hrefsByPage = new Map();
 await Promise.all(seeds.map(async (path) => {
   const s = await status(path);
   if (typeof s === "string" || s >= 400) { hrefsByPage.set(path, { error: s }); return; }
-  const html = await (await fetch(`${BASE}${path}`)).text();
+  // A server that is not the hosted service sends /changelog, /blog and
+  // /transparency to the hosted one (src/operator-identity.js). That page is
+  // another server's: its links name pages of that server's switches, so they
+  // are not read as this server's (the seed itself still has to answer).
+  const res = await fetch(`${BASE}${path}`);
+  if (new URL(res.url).host !== new URL(BASE).host) { await res.arrayBuffer(); hrefsByPage.set(path, { hrefs: [], offHost: res.url }); return; }
+  const html = await res.text();
   hrefsByPage.set(path, { hrefs: [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]) });
 }));
 
+const offHost = [...hrefsByPage.entries()].filter(([, v]) => v.offHost);
+if (offHost.length) console.log(`info - ${offHost.length} seed page(s) answered from another host and their links were not read: ${offHost.map(([p, v]) => `${p} -> ${v.offHost}`).join(", ")}`);
+// Control: the pages this server serves itself are still read (a redirect of every seed would read nothing).
+ok(offHost.length <= 3 && offHost.every(([p]) => ["/changelog", "/blog", "/transparency"].includes(p)), `only the hosted company's publications answer from another host (${offHost.map(([p]) => p).join(", ") || "none"})`);
 const brokenSeeds = [...hrefsByPage.entries()].filter(([, v]) => v.error);
 ok(brokenSeeds.length === 0, `all ${seeds.length} seed pages load (0 broken)${brokenSeeds.length ? ` - broken: ${brokenSeeds.map(([p, v]) => `${p} (${v.error})`).join(", ")}` : ""}`);
 

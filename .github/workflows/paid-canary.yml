@@ -46,8 +46,14 @@ jobs:
   gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # actions: read lets the deploy check below read the deploy workflow's
+    # runs; contents: read is the workflow default restated. This job installs
+    # nothing and holds no wallet key.
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      skip: ${{ steps.fresh.outputs.skip }}
+      skip: ${{ steps.deploy.outputs.skip || steps.fresh.outputs.skip }}
       celo_stale: ${{ steps.fresh.outputs.celo_stale }}
     steps:
       - name: Has a canary already proven buying today?
@@ -132,6 +138,24 @@ jobs:
           else
             echo "no proven purchase in the last 18h - this attempt will buy"
           fi
+      # No paid leg starts while a production deploy is in progress: a
+      # container being replaced cuts the calls it holds, so a leg bought then
+      # can be charged and answered by nobody. Asked here, for every event
+      # (a hand dispatch too), with the run's read-only token; the paying jobs
+      # hold no GitHub token and watch for a deploy that starts mid-run on
+      # their own (scripts/lib/canary-leg-hold.js). Node built-ins only, from
+      # a checkout that keeps no credentials. This step cannot fail: a read
+      # that errors leaves the attempt running.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Is a production deploy in progress?
+        id: deploy
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/canary-deploy-watch.js || true
 
   # The heartbeat tokens the Lightning leg's call carries (src/pow.js), made
   # from POW_SECRET in a job that installs nothing and runs node built-ins only
@@ -217,6 +241,12 @@ jobs:
           rm -f "$OUT"
           node scripts/canary-lightning-result.js unseal "$HB" || echo '{}' > "$HB"
           CODE=0
+          # The leg starts no payment with its deadline (the 300 s below) near
+          # or while a production deploy is in progress
+          # (scripts/lib/canary-leg-hold.js): the deadline as a start time and
+          # a limit in minutes, and the repository whose deploy runs it reads
+          # without a token.
+          CANARY_JOB_STARTED_AT="$(date +%s)" CANARY_JOB_TIMEOUT_MINUTES=5 CANARY_DEPLOY_WATCH_REPO="$GITHUB_REPOSITORY" \
           LIGHTNING_LEG_HEARTBEAT_FILE="$HB" LIGHTNING_LEG_RESULT_FILE="$OUT" timeout -s KILL 300 node scripts/canary-lightning-child.js || CODE=$?
           rm -f "$HB"
           # A leg stopped at its deadline is a warn, as before: whether an
@@ -262,6 +292,13 @@ jobs:
     env:
       TARGET_URL: https://agent402.tools
     steps:
+      # The job's start, for the buy step's time-limit check: no paid leg
+      # starts with less than about 90 s of this job's timeout-minutes left,
+      # so the cancel at the limit never lands between a payment and its
+      # answer (scripts/lib/canary-leg-hold.js). The first step, so the time
+      # the install takes is counted.
+      - name: Record the job's start
+        run: echo "CANARY_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -337,6 +374,11 @@ jobs:
           # variable is on; BNB_PAYMENT_TOKENS names the token, as on the server.
           CANARY_BNB: ${{ vars.BNB_RAIL == 'on' }}
           BNB_PAYMENT_TOKENS: ${{ vars.BNB_PAYMENT_TOKENS }}
+          # This job's timeout-minutes, restated for the time-limit check
+          # (scripts/test-canary-leg-hold.js holds the two equal), and the
+          # repository whose deploy runs the script reads without a token.
+          CANARY_JOB_TIMEOUT_MINUTES: 10
+          CANARY_DEPLOY_WATCH_REPO: ${{ github.repository }}
         run: |
           if [ -z "$BURNER_KEY" ]; then
             echo "No BURNER_KEY secret — canary cannot run (configure a funded test wallet)."
@@ -362,8 +404,14 @@ jobs:
             # tools settled but one or more chain rail legs failed
             # (2026-08-10: Stellar alone failed while 30/30 tools settled —
             # painting that as a buying outage on /status was the false
-            # alarm). Anything else is a real buying failure.
+            # alarm). Exit 6 = held: the tool legs were stopped before they
+            # finished (a production deploy in progress, or the job's time
+            # limit near), so nothing is graded, recorded or paged, and the
+            # next scheduled attempt buys. Anything else is a real buying failure.
             if [ "$CODE" = "3" ]; then echo "result=underfunded" >> "$GITHUB_OUTPUT"
+            elif [ "$CODE" = "6" ]; then
+              echo "result=held" >> "$GITHUB_OUTPUT"
+              { echo "### Paid legs held"; echo; echo "The buy step stopped before its tool legs finished (a production deploy in progress, or the job's time limit near; the step's log names which). Nothing was graded or recorded, and the next scheduled attempt buys."; } >> "$GITHUB_STEP_SUMMARY"
             elif [ "$CODE" = "4" ]; then echo "result=ok-low" >> "$GITHUB_OUTPUT"
             elif [ "$CODE" = "5" ]; then echo "result=partial-rail" >> "$GITHUB_OUTPUT"
             else echo "result=fail" >> "$GITHUB_OUTPUT"; fi
@@ -411,6 +459,7 @@ jobs:
                 DETAIL="settlement proven; one or more payment rails failed (not a buying outage — see canary run)"
               fi
               ;;
+            held) echo "the run was held before its tool legs finished: no full reading, so no observation to record"; exit 0 ;;
             *)    echo "canary result '$RESULT' — nothing was bought, so no observation to record"; exit 0 ;;
           esac
           # status-store caps detail at 500 chars.

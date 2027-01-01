@@ -27,7 +27,7 @@ const AD_CARD_CSS = `.sl-body .sp-ad p{margin:0;}.sl-body .sp-ad .sp-ad-words{fo
 /** The longest sentence of its own the operator adds to a decline. */
 const NOTE_MAX = 240;
 
-export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operatorAuthed, operatorNotFound, ownTraffic, audience = () => ({}), income = async () => null, redact = (t) => t }) {
+export function mountSellerAds(app, { termsUrl = "", ads, baseUrl, clientIp, htmlCache, operatorAuthed, operatorNotFound, ownTraffic, audience = () => ({}), income = async () => null, redact = (t) => t }) {
   // What costs us is bounded: an order kept, and a check that reaches outside. A field put right, or a card page opened
   // again, spends neither; `tries` only stops a flood.
   const tries = createRateLimiter("seller-ads-try", { perMin: 30, perHour: 600 });
@@ -59,12 +59,12 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
   const shown = (req, res, next) => (sellerAdTextsServed() ? next() : next("route"));
   const sold = (req, res, next) => (sellerAdsForSale() ? next() : next("route"));
 
-  app.get(SELLER_ADS_PATH, sold, (_req, res) => htmlCache(res, 300, 900).send(sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries: countries(), max: sellerAdsMax(), audience: audience() })));
+  app.get(SELLER_ADS_PATH, sold, (_req, res) => htmlCache(res, 300, 900).send(sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries: countries(), max: sellerAdsMax(), audience: audience(), termsUrl })));
   app.get(SELLER_AD_MANAGE_PATH, shown, (_req, res) => private_(res).type("html").send(sellerAdManagePage(baseUrl, { adShell, jsSrc, adCss: AD_CARD_CSS })));
   app.get("/api/seller-ads", sold, (req, res) => {
     const totals = audienceField(audience());
     res.set("Cache-Control", "no-store").json({
-      priceUsd: SELLER_AD_CENTS / 100, days: SELLER_AD_DAYS, paidBy: sellerAdsUsdc() ? "card, or USDC where the checkout offers it" : "card", board: ads.board(), buyers: "businesses only", countries: countries(), countriesNotOpen: SELLER_AD_CLOSED_LINES, terms: `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`,
+      priceUsd: SELLER_AD_CENTS / 100, days: SELLER_AD_DAYS, paidBy: sellerAdsUsdc() ? "card, or USDC where the checkout offers it" : "card", board: ads.board(), buyers: "businesses only", countries: countries(), countriesNotOpen: SELLER_AD_CLOSED_LINES, terms: termsUrl || `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`,
       tax: { abroad: AD_TAX_ABROAD, JP: AD_TAX_JAPAN, taxNumberAskedIn: numbers(countries()) },
       ...(sellerAdsReadFirst() ? { starts: { when: "once we have read the ad, normally within one business day of payment; its days count from then", owedBackInFullIfNotReadWithinDays: SELLER_AD_REVIEW_MAX_DAYS, exception: SELLER_AD_SCREEN_WAIT } } : {}),
       refunds: sellerAdsReadFirst() ? `${SELLER_AD_REFUND_LINE} ${sellerAdSendLine()}` : SELLER_AD_REFUND_LINE,

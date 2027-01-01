@@ -134,7 +134,7 @@ const selectByEvidence = db.prepare("SELECT * FROM refunds WHERE evidence = ?");
 // it RAISES that owed row to the larger amount instead of being dropped as a
 // duplicate, never adds to it. Owed rows only; see recordOwed.
 const raiseCrawlOwed = db.prepare(`
-  UPDATE refunds SET priceUsd = @priceUsd, httpStatus = @httpStatus, note = @note
+  UPDATE refunds SET priceUsd = @priceUsd, httpStatus = @httpStatus, note = @note, hangupReason = @hangupReason
   WHERE evidence = @evidence AND status = 'owed' AND ${UNREAD_SHARE_SQL} AND priceUsd < @priceUsd
 `);
 // A settlement's whole-charge row, lowered by its unread-pages row's amount
@@ -228,6 +228,10 @@ const releaseRow = db.prepare(`
   WHERE id = @id AND status = 'sending'
 `);
 const oldestOwedQ = db.prepare("SELECT count(*) AS n, min(createdAt) AS oldest FROM refunds WHERE status = 'owed' AND createdAt < ?");
+// The owed rows older than a time, one line per payer and synthetic flag: what
+// the alarm reads when the caller names our own payers (refundAlarmStatus
+// `ownPayer`), so a debt to one of our own wallets is counted apart.
+const owedByPayerQ = db.prepare("SELECT payer, synthetic, count(*) AS n, min(createdAt) AS oldest FROM refunds WHERE status = 'owed' AND createdAt < ? GROUP BY payer, synthetic");
 // Any buyer's debt (our own synthetic rows left out) past the notice grace.
 const owedNoticeQ = db.prepare("SELECT count(*) AS n, count(DISTINCT payer) AS buyers FROM refunds WHERE status = 'owed' AND synthetic = 0 AND createdAt < ?");
 // A buyer's debt (our own synthetic rows left out) owed past the overdue age:
@@ -387,8 +391,9 @@ const OWED_CHANGES = {
   restate: () => `UPDATE ${T("refunds")} SET http_status = $3, note = ${NOTE_CASE("$4")}, updated_at = ${PG_NOW_MS}
          WHERE evidence = $1 AND status = 'owed' AND note = $2 RETURNING *`,
   // The large crawl's one row a settlement, raised to a larger debt for the
-  // same transaction (raiseCrawlOwed above, the file mode's twin).
-  raise: () => `UPDATE ${T("refunds")} SET price_usd = $2, http_status = $3, note = $4, updated_at = ${PG_NOW_MS}
+  // same transaction (raiseCrawlOwed above, the file mode's twin). Its reason
+  // goes with its note: the lookup reads the one, the refund run the other.
+  raise: () => `UPDATE ${T("refunds")} SET price_usd = $2, http_status = $3, note = $4, hangup_reason = $5, updated_at = ${PG_NOW_MS}
          WHERE evidence = $1 AND status = 'owed' AND ${UNREAD_SHARE_SQL} AND price_usd < $2 RETURNING *`,
   // The whole-charge row lowered by the unread-pages row that landed after it
   // ($3: the amount read, so it lowers once), or voided when nothing is left
@@ -859,7 +864,7 @@ async function landCrawlDebtPg(debt) {
   if (!(row.priceUsd >= 0.000001)) return false;
   const r = await insertOwedPg(row);
   if (r.rows[0]) return applyOrRefresh(r, "evidence = $1", [row.evidence]);
-  const up = await runOwedChange("raise", [row.evidence, row.priceUsd, row.httpStatus, row.note]);
+  const up = await runOwedChange("raise", [row.evidence, row.priceUsd, row.httpStatus, row.note, row.hangupReason ?? null]);
   if (up.rows[0]) return applyOrRefresh(up, "evidence = $1", [row.evidence]);
   await refreshWhere("evidence = $1", [row.evidence]).catch(() => {});
   return crawlDifferenceRow(row);
@@ -1378,20 +1383,42 @@ export function refundTotals() {
  *  - "ok" otherwise; "unknown" if the ledger cannot be read (in database
  *    mode, also until the first pull from Postgres has finished).
  * Counts are for the operator view only; the public view is the word.
+ *
+ * `ownPayer(payer)`: true for a payer that is one of our own (a wallet of
+ * ours on any rail, the CI burner, our own credits key). A debt to one is
+ * money we would send to ourselves: nobody is waiting on it, so it makes none
+ * of the words owed, aging or overdue, however old it is. The row itself is
+ * recorded, listed and repaid as any other; only this word leaves it out, and
+ * `ownOwedCount` says how many there are. A sending row stuck past its bound
+ * still reads stuck, whoever it pays: that is a send to check on the chain.
+ * A predicate that throws reads as "not ours", so the alarm still rings.
  */
-export function refundAlarmStatus({ owedHours = 48, stuckMinutes = 30, noticeMinutes = 15, overdueDays = OWED_REFUND_OVERDUE_DAYS, awaitingClaim = null, now = Date.now() } = {}) {
+export function refundAlarmStatus({ owedHours = 48, stuckMinutes = 30, noticeMinutes = 15, overdueDays = OWED_REFUND_OVERDUE_DAYS, awaitingClaim = null, ownPayer = null, now = Date.now() } = {}) {
   if (USE_PG && !loaded) return { status: "unknown" };
   try {
-    const owed = oldestOwedQ.get(now - owedHours * 3600_000);
+    const isOwn = typeof ownPayer === "function" ? (p) => { try { return p != null && p !== "" && ownPayer(p) === true; } catch { return false; } } : null;
+    // With our own payers named: the same three reads, each without their rows.
+    const less = (before, { buyersOnly }) => {
+      let n = 0, oldest = null, own = 0;
+      const payers = new Set();
+      for (const g of owedByPayerQ.all(before)) {
+        if (isOwn(g.payer)) { own += g.n; continue; }
+        if (buyersOnly && g.synthetic) continue;
+        n += g.n; if (g.payer != null) payers.add(g.payer);
+        if (g.oldest != null && (oldest === null || g.oldest < oldest)) oldest = g.oldest;
+      }
+      return { n, oldest, buyers: payers.size, own };
+    };
+    const owed = isOwn ? less(now - owedHours * 3600_000, { buyersOnly: false }) : oldestOwedQ.get(now - owedHours * 3600_000);
     const stuck = stuckSendingQ.get(now - stuckMinutes * 60_000);
-    const notice = owedNoticeQ.get(now - noticeMinutes * 60_000);
+    const notice = isOwn ? less(now - noticeMinutes * 60_000, { buyersOnly: true }) : owedNoticeQ.get(now - noticeMinutes * 60_000);
     // A buyer's debt owed longer than overdueDays: the promise is a review
     // within OWED_REFUND_REVIEW_DAYS (src/settle-first-copy.js), so it pages
     // as overdue before that passes. A Lightning debt the claim store says is
     // waiting on its buyer's claim (`awaitingClaim`: payment hashes, read by
     // the caller, overdueLightningEvidence) waits on the buyer, not on us: it
     // stays owed (and aging) but is not overdue.
-    const overdue = overdueOwedQ.get(now - overdueDays * 86_400_000);
+    const overdue = isOwn ? less(now - overdueDays * 86_400_000, { buyersOnly: true }) : overdueOwedQ.get(now - overdueDays * 86_400_000);
     const waiting = awaitingClaimCount(awaitingClaim, now - overdueDays * 86_400_000);
     const overdueN = Math.max(0, overdue.n - waiting);
     const status = stuck.n > 0 ? "stuck" : overdueN > 0 ? "overdue" : owed.n > 0 ? "aging" : notice.n > 0 ? "owed" : "ok";
@@ -1402,6 +1429,8 @@ export function refundAlarmStatus({ owedHours = 48, stuckMinutes = 30, noticeMin
     return { status, owedHours, stuckMinutes, noticeMinutes, overdueDays, agingCount: owed.n, stuckCount: stuck.n, overdueCount: overdueN, awaitingClaimCount: waiting,
       unclaimedCount: Number(unclaimed?.n) || 0, unclaimedUsd: Number((Number(unclaimed?.usd) || 0).toFixed(6)),
       owedCount: notice.n, owedBuyers: notice.buyers,
+      // Owed rows of any age that pay one of our own, left out of every count above.
+      ...(isOwn ? { ownOwedCount: less(now + 1, { buyersOnly: false }).own } : {}),
       oldestOwedHours: owed.oldest ? Math.floor((now - owed.oldest) / 3600_000) : null };
   } catch { return { status: "unknown" }; }
 }

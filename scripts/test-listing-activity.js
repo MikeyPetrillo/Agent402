@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { bootServer } from "./lib/boot-server.js";
-import { ACTIVITY_DAYS, KEEP_DAYS, MAX_PENDING, ROWS_MAX, boughtFrom, createListingActivity, payingWalletsOf, sellersIn } from "../src/listing-activity.js";
+import { ACTIVITY_DAYS, FULL_FLUSH_MS, KEEP_DAYS, MAX_PENDING, ROWS_MAX, boughtFrom, createListingActivity, payingWalletsOf, sellersIn } from "../src/listing-activity.js";
 import { ACTIVITY_PRIVACY, activityJson, activityPointer, activityRows } from "../src/listing-activity-copy.js";
 import { createRouterCallStore, rowOf, routerCallsReport } from "../src/router-calls.js";
 import { noteRouterRun } from "../src/tools/route-execute.js";
@@ -24,6 +24,7 @@ import { createLimiter } from "../src/rate-limit.js";
 import { privacyPage } from "../src/privacy.js";
 import { sellerStatusPage } from "../src/seller-status-page.js";
 import { SEARCHES_PER_ADDRESS_HOUR } from "../src/ad-audience-copy.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -118,6 +119,27 @@ const shownOf = async (x, s) => (await x.view(s)).shown.count;
   const stored = await many.flush(), emptied = Object.keys(many.pendingForTest()).length;
   many.noteShown(rows(late), { ...who, address: "k-late-2" });
   ok(refused && stored === true && emptied === 0 && Object.keys(many.pendingForTest()).join() === `${new Date(NOW).toISOString().slice(0, 10)} ${late}`, `a full map is emptied by the next flush that stores it, and a new seller then gets a slot (${refused}, ${stored}, ${emptied})`);
+  // A full map does not wait for the timer: it asks for a write as it turns a
+  // pair away, at most once in FULL_FLUSH_MS, so the next showing is counted.
+  let at = NOW;
+  const full = make({ now: () => at });
+  for (let i = 0; i < MAX_PENDING; i++) full.noteShown(rows(`https://s${i}.example`), { ...who, address: `f${i}` });
+  const before = Object.keys(full.pendingForTest()).length;
+  full.noteShown(rows(late), { ...who, address: "f-late-1" }); // turned away, and asks for the write (no flush() call, no timer)
+  await waitUntil(() => Object.keys(full.pendingForTest()).length === 0);
+  full.noteShown(rows(late), { ...who, address: "f-late-2" });
+  ok(before === MAX_PENDING && Object.keys(full.pendingForTest()).join() === `${new Date(NOW).toISOString().slice(0, 10)} ${late}` && await shownOf(full, "https://s7.example") === 1 && await shownOf(full, late) === 1, "a full map is written at once, with no timer, and the seller it turned away is counted at its next showing");
+  // A map filled again at once is not written again until FULL_FLUSH_MS has passed.
+  let writes = 0;
+  const calm = make({ now: () => at, log: () => {} });
+  const fill = (tag) => { for (let i = 0; i < MAX_PENDING + 3; i++) calm.noteShown(rows(`https://${tag}${i}.example`), { ...who, address: `${tag}${i}` }); };
+  const written = async () => { await waitUntil(() => Object.keys(calm.pendingForTest()).length === 0); writes++; };
+  fill("a"); await written();
+  fill("b"); await new Promise((r) => setTimeout(r, 50));
+  const heldBack = Object.keys(calm.pendingForTest()).length === MAX_PENDING;
+  at += FULL_FLUSH_MS;
+  calm.noteShown(rows("https://one-more.example"), { ...who, address: "one-more" }); await written();
+  ok(heldBack && writes === 2, `a map filled again within FULL_FLUSH_MS waits for it (${heldBack}, ${writes} writes)`);
 }
 // ---- Bought through us ----
 {

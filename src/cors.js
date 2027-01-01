@@ -94,6 +94,8 @@ export const CORS_EXPOSE_HEADERS = [
   "X-Metered-Usd",
   "X-Idempotent-Replay",
   "X-Replayed-Answer",
+  // A wallet-paid answer kept under its payment alone (src/idempotency.js).
+  "X-Agent402-Kept-Answer",
   // A first-call allowance grant (src/first-call-allowance.js).
   "X-Agent402-Allowance",
   // A streamed /v1 answer whose reasoning setting was lowered to fit its cap.

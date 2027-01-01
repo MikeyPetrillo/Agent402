@@ -6,12 +6,14 @@
 // loading, retry" for the first half minute). The directory hold is bounded
 // by time since PROCESS start, not listen: the healthcheck's timeout runs from
 // container start and a boot can spend half a minute before it listens, so the
-// hold ends READY_DIRECTORY_WAIT_MS (default 40 s) after start, leaving margin
+// hold ends READY_DIRECTORY_WAIT_MS (default 30 s) after start, leaving margin
 // under the healthcheck timeout, and never holds at all once that has passed.
 // The router hold is counted from listen, so it has a second end counted from
 // process start: no hold of any kind lasts past READY_HOLD_MAX_MS. A slow boot
 // (32 s to listen, seen when the stores did not answer) followed by a slow
 // router otherwise outlasted the healthcheck and failed a good deploy.
+// READY_HOLD_MAX_MS is worked out below from the healthcheck's window, with the
+// time the platform's clock runs before this process starts taken off it.
 //
 // A readiness read is /health?ready=1, /health/ready, or any /health read
 // Railway's healthcheck makes (it sends Host healthcheck.railway.app). Plain
@@ -34,12 +36,32 @@ export function waitMsFrom(value, fallback) {
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
-/** Every hold's end, in ms after process start, whatever its own setting: the
- *  healthcheck's window (.railway/railway.ts) is longer than this plus the
- *  wait before its next attempt (scripts/test-health-router-warming.js). */
-export const READY_HOLD_MAX_MS = 50_000;
+/** The healthcheck window the web service runs with today (its
+ *  healthcheckTimeout, 60 s). .railway/railway.ts declares a longer one, but
+ *  that file is applied by hand, so the holds are sized for this one. */
+export const HEALTHCHECK_WINDOW_MS = 60_000;
+/** How long the platform's healthcheck clock has run when this process starts
+ *  (image pull, container start, node start). Measured about 10 s on the
+ *  deploy of 2026-12-31 01:41Z: "Starting Container" at T+0, process start
+ *  near T+10, listening at T+34. */
+export const HEALTHCHECK_LEAD_MS = 10_000;
+/** The longest wait between a not-ready answer and the healthcheck's next attempt. */
+export const HEALTHCHECK_NEXT_ATTEMPT_MS = 10_000;
+/** Spare time kept under the window after all of the above: a lead longer
+ *  than the one measured, or a slow answer, spends this and not the deploy. */
+export const READY_HOLD_MARGIN_MS = 10_000;
+/** Every hold's end, in ms after process start, whatever its own setting.
+ *  That deploy held until 50 s after process start, which was the 60th second
+ *  of the platform's window: it gave up in the same second the hold ended and
+ *  a good build was thrown away. So the bound is what is left of the window
+ *  after the lead, one more attempt and the margin: 60 - 10 - 10 - 10 = 30 s.
+ *  The last not-ready answer is then at most 40 s into the window and the
+ *  attempt that reads ready at most 50 s into it. A boot that listens later
+ *  than this holds nothing: its first readiness read is answered ready
+ *  (scripts/test-health-router-warming.js). */
+export const READY_HOLD_MAX_MS = HEALTHCHECK_WINDOW_MS - HEALTHCHECK_LEAD_MS - HEALTHCHECK_NEXT_ATTEMPT_MS - READY_HOLD_MARGIN_MS;
 /** Default end of the directory hold, in ms after process start. */
-export const READY_DIRECTORY_WAIT_DEFAULT_MS = 40_000;
+export const READY_DIRECTORY_WAIT_DEFAULT_MS = READY_HOLD_MAX_MS;
 /** The most READY_DIRECTORY_WAIT_MS may be: a larger value is held to this, so
  *  no setting can run the hold into the healthcheck timeout. */
 export const READY_DIRECTORY_WAIT_MAX_MS = READY_HOLD_MAX_MS;
@@ -64,6 +86,28 @@ export function readinessHolds({ sinceListenMs, sinceStartMs = Infinity, routerL
   if (routerLoading && routerWaitMs > 0 && sinceListenMs < routerWaitMs) holds.push("router");
   if (!directoryReady && directoryWaitMs > 0 && sinceStartMs < directoryWaitMs) holds.push("directory");
   return holds;
+}
+
+/**
+ * What is still loading, whether or not it is held for: the names a hold would
+ * carry with no bound. Readiness answered while this is not empty was released
+ * by a bound, not by being ready.
+ */
+export function readinessUnready({ routerLoading = false, routerWaitMs = 0, directoryReady = true, directoryWaitMs = 0 } = {}) {
+  const out = [];
+  if (routerLoading && routerWaitMs > 0) out.push("router");
+  if (!directoryReady && directoryWaitMs > 0) out.push("directory");
+  return out;
+}
+
+/**
+ * The one line logged when readiness is first answered ready with something
+ * still loading (null when it was ready in fact). Times are whole seconds.
+ */
+export function boundReleaseLine({ unready = [], sinceListenMs, sinceStartMs } = {}) {
+  if (!unready.length) return null;
+  const s = (ms) => (Number.isFinite(ms) ? Math.round(ms / 1000) : "?");
+  return `[ready] readiness released by its bound, not by being ready: still loading ${unready.join(" and ")} ${s(sinceStartMs)} s after process start, ${s(sinceListenMs)} s after listen (no hold lasts past ${READY_HOLD_MAX_MS / 1000} s after start); the first requests may be slower or be told to retry`;
 }
 
 /** Time since this process started, in ms. */

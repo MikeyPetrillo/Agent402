@@ -105,15 +105,19 @@ const ERROR_FAMILY_FLOOR = Object.freeze({ needs: "errorOfAnswer", from: "0.15.3
 // The same family, from the client that collects a paid answer cut off on the
 // way: a package raises its floor to it with its next version.
 const CUT_ANSWER_FLOOR = Object.freeze({ needs: "errorOfAnswer", from: "0.15.4" });
+// The same family, from the client that names the code PAYMENT_SETUP_REQUIRED:
+// each of these packages re-exports that name and PaymentSetupRequiredError,
+// which an earlier client does not export, so an earlier client fails the import.
+const PAYMENT_SETUP_FLOOR = Object.freeze({ needs: "errorOfAnswer", from: "1.0.0" });
 const MPP_CLIENT_FLOOR = Object.freeze({ option: "mppClient", from: "0.15.0" });
 const CLIENT_FLOORS = {
-  "agent402-action-provider": ERROR_FAMILY_FLOOR,
-  "agent402-actions-plugin": CUT_ANSWER_FLOOR,
-  "agent402-messages-tools": CUT_ANSWER_FLOOR,
-  "agent402-function-tools": CUT_ANSWER_FLOOR,
-  "agent402-function-calling": CUT_ANSWER_FLOOR,
-  "agent402-agent-loop-tools": CUT_ANSWER_FLOOR,
-  "agent402-worker-functions": ERROR_FAMILY_FLOOR,
+  "agent402-action-provider": PAYMENT_SETUP_FLOOR,
+  "agent402-actions-plugin": PAYMENT_SETUP_FLOOR,
+  "agent402-messages-tools": PAYMENT_SETUP_FLOOR,
+  "agent402-function-tools": PAYMENT_SETUP_FLOOR,
+  "agent402-function-calling": PAYMENT_SETUP_FLOOR,
+  "agent402-agent-loop-tools": PAYMENT_SETUP_FLOOR,
+  "agent402-worker-functions": PAYMENT_SETUP_FLOOR,
 };
 /** True when `src` imports `needs` from agent402-client, or hands `option` to a `new Agent402({ ... })`. */
 export function usesClientApi(src, floor) {

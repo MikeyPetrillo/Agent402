@@ -431,6 +431,33 @@ export function treasuryArchiveUrl(year, real = false) {
   return `${TREASURY_ARCHIVE_BASE}/${real ? "par-real-yield-curve-rates" : "par-yield-curve-rates"}-${span ? `${span[0]}-${span[1]}` : year}.csv`;
 }
 const treasuryYieldsUrl = (year, real = false) => treasuryArchiveUrl(year, real);
+// A NEW YEAR'S FILE. Treasury puts a year's file up with that year's first
+// rate, and until then its address answers 404 (the 2027 files on 2027-01-01).
+// In that window a 404 for the current year is an empty year, and the answer
+// is the year before's rows under their own dates. The window ends with
+// January 10 (UTC): rates are published on business days, and the first ten
+// days of a January always hold at least five of them, so a file still missing
+// after that is a moved address or an outage, and is answered as a failure. It
+// also ends once this process has read that file: a 404 after a 200 is a
+// failure. Any other status, and a 404 for a past year, always is one.
+export const TREASURY_NEW_YEAR_LAST_DAY = 10;
+const treasuryFilesRead = new Set(); // "nominal:2027": a file read in its own year
+const treasuryFileKey = (year, real) => `${real ? "real" : "nominal"}:${year}`;
+/** Whether `now` is in the days of January in which `year`'s file may not be up yet. */
+export function inTreasuryNewYear(year, now = Date.now()) {
+  const d = new Date(now);
+  return d.getUTCFullYear() === year && d.getUTCMonth() === 0 && d.getUTCDate() <= TREASURY_NEW_YEAR_LAST_DAY;
+}
+/** A file of the current year was read: from here a 404 for it is a failure. */
+export function noteTreasuryFileRead(year, real = false, now = Date.now()) {
+  if (new Date(now).getUTCFullYear() === year) treasuryFilesRead.add(treasuryFileKey(year, real));
+}
+/** Whether the failed read `e` says only that `year`'s file is not up yet. */
+export function treasuryFileNotUpYet(e, year, real = false, now = Date.now()) {
+  return e?.upstreamStatus === 404 && inTreasuryNewYear(year, now) && !treasuryFilesRead.has(treasuryFileKey(year, real));
+}
+/** Test seam: forget which files were read. */
+export function _resetTreasuryFilesReadForTest() { treasuryFilesRead.clear(); }
 // The archive files are not written alike (2026-12-01): the older multi-year
 // files date rows M/D/YY, and the 2020-2023 files name their columns in lower
 // case ("date", "10 yr"). Both readers put every file in one form: a date as
@@ -496,11 +523,16 @@ function treasuryYieldsYear(year, real = false) {
     try {
       ({ html } = await safeFetch(treasuryYieldsUrl(year, real), { timeoutMs: 45_000, maxBytes: 5 * 1024 * 1024, ownUpstream: true }));
     } catch (e) {
+      // Not up yet: an empty year, asked again within half an hour.
+      if (treasuryFileNotUpYet(e, year, real)) return keep(k, [], HOUR / 2);
       throw busy("The U.S. Treasury yield curve file", e);
     }
     // A multi-year archive file holds other years too: this year's rows only.
     const rows = parseTreasuryYieldsCsv(html, real).filter((r) => r.date.startsWith(`${year}-`));
-    const current = year >= new Date().getUTCFullYear();
+    noteTreasuryFileRead(year, real);
+    // Last year's file may still gain its last day in the first days of January.
+    const nowYear = new Date().getUTCFullYear();
+    const current = year >= nowYear || (year === nowYear - 1 && inTreasuryNewYear(nowYear));
     return keep(k, rows, current ? HOUR : 30 * 24 * HOUR);
   });
 }

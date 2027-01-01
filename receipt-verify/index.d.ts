@@ -428,6 +428,6 @@ export const LOG_TREE_DEPTH: 22;
 /** The folder the daily job writes entries under: `<year>/<day>.json`, and `<year>/<day>.chain.json` for a day also sent on the chain. */
 export const DEFAULT_LOG_ENTRIES_URL: string;
 /** Read a day's root from its repository entry. */
-export function readRootFromRepository(opts: { day: string; entriesUrl?: string; fetchImpl?: typeof fetch }): Promise<LogCommitment & { commitment: string; url: string }>;
+export function readRootFromRepository(opts: { day: string; entriesUrl?: string; fetchImpl?: typeof fetch; now?: number }): Promise<LogCommitment & { commitment: string; url: string }>;
 /** Read a day's root from both places it is published and compare them: the repository entry always, and the chain when the day has a chain record and `rpcUrl` is given. Throws when they name different roots. */
-export function readRoot(opts: { day: string; rpcUrl?: string; entriesUrl?: string; fetchImpl?: typeof fetch }): Promise<LogCommitment & { commitment: string; repository: LogCommitment & { commitment: string; url: string }; chain: (LogCommitment & { commitment: string; from: string; block: number; chainId: number | null }) | null; chainNote: string | null }>;
+export function readRoot(opts: { day: string; rpcUrl?: string; entriesUrl?: string; fetchImpl?: typeof fetch; now?: number }): Promise<LogCommitment & { commitment: string; repository: LogCommitment & { commitment: string; url: string }; chain: (LogCommitment & { commitment: string; from: string; block: number; chainId: number | null }) | null; chainNote: string | null }>;

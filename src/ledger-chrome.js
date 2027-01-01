@@ -484,6 +484,12 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 @media (min-width: 1181px) { .ml-col { padding-left:var(--gutter) !important; } }
 /* The page columns that used to set these inline. */
 .ml-col-980 { max-width:1180px;padding:var(--sp-8) var(--sp-6) var(--sp-8); }
+/* The Related list that closes a page (src/related-links.js): classes, so a
+   page that gains it after the shell is built carries no style attribute. */
+.ml-related { max-width:var(--container);padding:0 var(--gutter) var(--sp-7); }
+.ml-related h2 { font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0 0 var(--sp-3); }
+.ml-related ul { list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--sp-2);font-size:var(--fs-md);line-height:1.6; }
+.ml-related a { color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent); }
 .ml-col-1100 { max-width:1180px;padding:var(--sp-8) var(--sp-6); }
 .ml-col-1080 { max-width:1180px;padding:var(--sp-7) var(--gutter); }
 .ml-col-1000 { max-width:1180px;padding:var(--sp-8) var(--sp-6) var(--sp-8); }
@@ -2067,7 +2073,11 @@ export function markExternalLinks(html, baseUrl = "") {
     if (close < 0) { noAnchorClose = Math.min(noAnchorClose, m.index); continue; }
     let inner = s.slice(m.index + tag.length, close);
     const relM = tag.match(/\srel="([^"]*)"/i);
-    const newTag = relM ? (/\bnoopener\b/i.test(relM[1]) ? tag : tag.replace(relM[0], ` rel="${relM[1].trim() ? `${relM[1].trim()} ` : ""}noopener"`)) : tag.replace(/^<a\b/i, '<a rel="noopener"');
+    // The new rel is rebuilt from the old one's plain tokens (letters and hyphens only), so no quote or
+    // bracket is ever carried into the attribute, and it goes in through a function so "$" in it is not read as a pattern.
+    const relTokens = relM ? relM[1].split(/\s+/).filter((t) => /^[a-z-]+$/i.test(t)) : [];
+    const newRel = ` rel="${[...relTokens, "noopener"].join(" ")}"`;
+    const newTag = relM ? (/\bnoopener\b/i.test(relM[1]) ? tag : tag.replace(relM[0], () => newRel)) : tag.replace(/^<a\b/i, () => '<a rel="noopener"');
     // A link that ends in the on-site arrow (→) trades it for the off-site one.
     const trail = trailingArrow(inner);
     if (trail) inner = inner.slice(0, trail.index) + trail.tail;

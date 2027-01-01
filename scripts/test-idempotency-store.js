@@ -352,7 +352,24 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     get: async (k) => (kv.has(k) ? kv.get(k) : null),
     del: async (k) => { if (!writes) throw new Error("writes down"); return kv.delete(k) ? 1 : 0; }, set: async (k, v, o) => { if (!writes) throw new Error("writes down"); if (o?.PX === 1) kv.delete(k); else kv.set(k, v); return "OK"; },
   };
-  const doc = createJsonDocument({ name: "idem-pending-test", log: () => {}, failLog: () => {} });
+  // Each list is this run's own: its document's name ends in the run's id.
+  // With a state database exported (the lane that runs this suite beside
+  // Redis) a document is a row in the one shared schema, under a fixed name it
+  // was every run's row: a second process of this suite on the same database
+  // (the run under the shifted clock, a retry) wrote the same list, so "at
+  // most its bound" counted the other's entries, and counted a drop twice when
+  // the two writes met (the update runs its change again on a conflict). The
+  // rows are deleted at the end, so nothing is left for a later run either.
+  const RUN = `${process.pid.toString(36)}-${Date.now().toString(36)}`;
+  const docs = [];
+  const emptyDoc = async (name) => {
+    const d = createJsonDocument({ name: `${name}-${RUN}`, log: () => {}, failLog: () => {} });
+    const r = await d.update(() => ({ keys: {} }), { fallback: { keys: {} } });
+    if (!r?.ok) throw new Error(`could not start ${name} empty: ${r?.error}`);
+    docs.push({ name: `${name}-${RUN}`, doc: d });
+    return d;
+  };
+  const doc = await emptyDoc("idem-pending-test");
   const make = (o = {}) => createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 20, pendingDoc: doc, pendingPollMs: 0, ...o });
   const keysOf = async () => Object.keys((await doc.read({ quiet: true })).body?.keys || {});
   ok(/^[a-z0-9][a-z0-9._:-]*$/.test(PENDING_REMOVALS_DOC) && PENDING_REMOVALS_MAX >= 100 && PENDING_REMOVAL_STUCK_MS >= 10_000, "the pending list has a document name, a count bound and a stuck age");
@@ -405,14 +422,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await B._pollPendingRemovals();
 
   // Bounded by count and by age.
-  const small = createJsonDocument({ name: "idem-pending-test-small", log: () => {}, failLog: () => {} });
+  // What another run of this suite holds meanwhile, under the name every run once shared: entries of the same
+  // keys whose lives have not ended (one from a run under the shifted clock, 400 days on).
+  const others = createJsonDocument({ name: "idem-pending-test-small", log: () => {}, failLog: () => {} });
+  await others.update(() => ({ keys: { "many-3": Date.now() + 400 * 86_400_000, "many-4": Date.now() + 50_000, "another-run": Date.now() + 50_000 } }), { fallback: { keys: {} } });
+  docs.push({ name: "idem-pending-test-small", doc: others });
+  const small = await emptyDoc("idem-pending-test-small");
+  ok(Object.keys((await small.read({ quiet: true })).body.keys).length === 0 && Object.keys((await others.read({ quiet: true })).body.keys).length === 3, "the list this run measures is its own and starts empty, whatever another run on the same store holds");
   const C = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 10_000, pendingDoc: small, pendingPollMs: 0, pendingMax: 3, ttlMs: 60_000 });
   await C.set("warm", { v: 1 }, 10);
   writes = false;
   for (let i = 0; i < 6; i++) await C.set(`many-${i}`, null, 4, { ttlMs: 1 });
   const kept = Object.keys((await small.read({ quiet: true })).body.keys);
   ok(kept.length === 3 && kept.includes("many-5") && C.pendingRemovals().droppedForRoom === 3, `the list keeps at most its bound, the soonest to end going first (${kept}; dropped for room ${C.pendingRemovals().droppedForRoom}, kept as written ${C.pendingRemovals().persisted}, not written ${C.pendingRemovals().persistFailed})`);
-  const aged = createJsonDocument({ name: "idem-pending-test-aged", log: () => {}, failLog: () => {} });
+  const aged = await emptyDoc("idem-pending-test-aged");
   const D = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 10_000, pendingDoc: aged, pendingPollMs: 0, ttlMs: 30 });
   await D.set("warm", { v: 1 }, 10);
   await D.set("old", null, 4, { ttlMs: 1 });
@@ -429,7 +452,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(await E.set("x", null, 4, { ttlMs: 1 }) === false && E.pendingRemovals().persistFailed === 1 && await E.get("x") === null, "a removal the list could not take is still held by its own process, and counted");
   writes = true;
   // The timer: with a poll interval a second process picks the list up on its own.
-  const doc2 = createJsonDocument({ name: "idem-pending-test-timer", log: () => {}, failLog: () => {} });
+  const doc2 = await emptyDoc("idem-pending-test-timer");
   const F = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 10_000, pendingDoc: doc2, pendingPollMs: 0 });
   const G = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 10_000, pendingDoc: doc2, pendingPollMs: 15 });
   await F.set("timed", { v: "uncharged" }, 20);
@@ -440,6 +463,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(60);
   ok(!kv.has("idem:b:timed"), "and sends it when Redis takes writes, the asking process gone");
   for (const x of [B, A2, C, D, E, G]) x.stop();
+  // Nothing is left for the next run: every store is stopped, and a list write one had in flight lands first.
+  await sleep(50);
+  for (const { doc: d } of docs) await d.update(() => ({ keys: {} }), { fallback: { keys: {} } });
+  const left = [];
+  for (const { doc: d } of docs) left.push(Object.keys((await d.read({ quiet: true })).body?.keys || {}).length);
+  ok(left.every((n) => n === 0), `every list is left empty (${left.join(",")})`);
+  // With a state database, this run's rows go too (best effort: an empty row harms nothing).
+  const sdb = await import("../src/state-db.js");
+  if (sdb.stateDbEnabled()) await sdb.stateQuery(`DELETE FROM ${sdb.stateDbSchema()}.documents WHERE name = ANY($1)`, [docs.map((d) => d.name).filter((n) => n.endsWith(RUN))]).catch(() => {});
 }
 // ---- shared, real Redis -----------------------------------------------------
 const url = String(process.env.REDIS_URL || "").trim();
@@ -490,6 +522,45 @@ if (!url) {
       await admin.quit().catch(() => {});
       P.stop();
     }
+  }
+  // A large answer's durable copy across two containers on the real Redis
+  // (src/idempotency-durable.js; the bucket is scripts/lib/s3-stub.js): the
+  // marker with the object's key is in Redis with the answer's own life, the
+  // other container reads the copy back, a reference restated there is the
+  // one the first container then reads, and a drop takes marker and object.
+  {
+    const { createS3Stub } = await import("./lib/s3-stub.js");
+    const { DURABLE_KEY_SUFFIX } = await import("../src/idempotency-durable.js");
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const stub = createS3Stub();
+    stub.install();
+    const dirOf = (l) => join(mkdtempSync(join(tmpdir(), `idem-store-durable-${l}-`)), "w");
+    const LA = withLargeAnswers(A, { dir: dirOf("a"), durable: stub.cfg, ttlMs: 60_000, sweepEveryMs: 3_600_000 });
+    const LB = withLargeAnswers(B, { dir: dirOf("b"), durable: stub.cfg, ttlMs: 60_000, sweepEveryMs: 3_600_000 });
+    const dk = key + "-durable";
+    const big = { tag: "d", data: "d".repeat(2 * 1024 * 1024) }, size = Buffer.byteLength(JSON.stringify(big), "utf8");
+    try {
+      ok(await LA.set(dk, big, size) === true && await waitUntil(() => LA.largeAnswers().durable.put === 1, { deadlineMs: 20_000 }), "real Redis: a large answer is kept and its copy sent");
+      const pttl = await c.pTTL("idem:b:" + dk + DURABLE_KEY_SUFFIX);
+      ok(pttl > 0 && pttl <= 60_000, `real Redis: the marker that holds the object's key lives exactly as long as the answer (${pttl} ms of 60000)`);
+      const back = await LB.get(dk);
+      ok(back && JSON.stringify(back).length === JSON.stringify(big).length && LB.largeAnswers().durable.hydrated === 1, "real Redis: another container, with no file, reads the copy back and answers");
+      const restated = await LB.reshell(dk, (shell) => (shell === undefined ? { shell: { wrapped: 1, body: null, charged: { tx: "0xT" } }, part: ["body"] } : null));
+      const viaA = await LA.get(dk);
+      ok(restated === true && viaA?.charged?.tx === "0xT" && JSON.stringify(viaA.body).length === JSON.stringify(big).length, "real Redis: a reference restated on one container is the form the container holding the file then serves");
+      await LA.drop(dk);
+      // The removal is a write that expires at once: gone within moments, read under a deadline.
+      ok(await waitUntil(async () => stub.objects.size === 0 && (await c.exists("idem:b:" + dk + DURABLE_KEY_SUFFIX)) === 0, { deadlineMs: 20_000 }), "real Redis: a drop removes the marker from Redis and the object from the bucket");
+      // A container that wrote nothing for the key reads Redis alone (the one
+      // that restated the reference keeps its own copy of it, as any writer does).
+      const D = createIdempotencyStore({ redis, local: createLocalIdempotencyStore({ ttlMs: 60_000 }) });
+      const LD = withLargeAnswers(D, { dir: dirOf("d"), durable: stub.cfg, ttlMs: 60_000, sweepEveryMs: 3_600_000 });
+      ok((await LD.get(dk)) === null && LD.keptState(dk) === null && LD.largeAnswers().durable.hydrated === 0, "real Redis: after the drop another container finds no answer, reads nothing back and reads nothing as lost");
+      D.stop();
+      ok(stub.state.badSignatures === 0, "every bucket request verified against its signature");
+    } finally { stub.restore(); }
   }
   A.stop(); B.stop(); await c.quit();
 }

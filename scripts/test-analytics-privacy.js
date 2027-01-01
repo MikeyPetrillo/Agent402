@@ -96,6 +96,9 @@ for (const [label, opts] of [
   const w = await run(page(opts));
   ok(nothingLoaded(w), `${label}: neither the Google tag nor the PostHog library loads before a choice`);
   ok(!!stripOf(w), `${label}: the strip asks`);
+  // robots.txt keeps crawlers off /api/consent-region, so a rendering crawler
+  // is the failed read above: the bar it is shown is never quoted in a result.
+  ok(stripOf(w).hasAttribute("data-nosnippet"), `${label}: the strip is marked data-nosnippet`);
 }
 {
   // The Google tag loads with CORS, so an error it throws is reported with its

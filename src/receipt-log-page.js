@@ -11,6 +11,7 @@
 import express from "express";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { repoUrl } from "./repo-link.js";
+import { isHostedService } from "./operator-identity.js";
 import { RECEIPT_KEYS_PATH, RECEIPT_HEADER, verifyReceipt } from "./receipt-signing.js";
 import { RECEIPT_STORE_DAYS } from "./receipt-store.js";
 import { RECEIPT_LOG_PAGE_PATH, RECEIPT_LOG_LIST_PATH, RECEIPT_LOG_PROOF_PATH, RECEIPT_LOG_CHAIN, RECEIPT_LOG_DATA_BRANCH } from "./receipt-log-switch.js";
@@ -30,13 +31,20 @@ export const HASHING_RULES = Object.freeze({
 });
 
 const branchUrl = (path = "receipt-log") => repoUrl(`tree/${RECEIPT_LOG_DATA_BRANCH}/${path}`);
+/**
+ * Is the repository these pages link the one this server's roots are copied to? Yes on the hosted service, and
+ * on a server whose operator named its own (AGENT402_REPO_URL). Otherwise the link would open our repository,
+ * which holds our roots and not this server's, so the pages name the branch and the path and link nothing.
+ */
+export const repoIsOurs = (baseUrl, env = process.env) => isHostedService(baseUrl, env) || Boolean(String(env.AGENT402_REPO_URL || "").trim());
 /** The steps to check a receipt with no request to this server. One list for the page and the JSON. */
-export function howToCheck({ baseUrl }) {
+export function howToCheck({ baseUrl, env = process.env }) {
+  const linked = repoIsOurs(baseUrl, env);
   return [
     `Save our public keys once: ${baseUrl}${RECEIPT_KEYS_PATH} (the command "agent402-receipt-verify pin" does this).`,
     `Keep the receipt: the ${RECEIPT_HEADER} value of the paid answer.`,
     `After the receipt's UTC day is over, ask for its proof once: POST ${baseUrl}${RECEIPT_LOG_PROOF_PATH} with { "receipt": "<the receipt>" }. Save the answer's "proof" beside the receipt. We keep what a proof is made from for ${RECEIPT_STORE_DAYS} days; a proof you saved checks for as long as the root is public.`,
-    `Read the day's root yourself, from either place it is published. From the repository: the file receipt-log/<year>/<day>.json on the ${RECEIPT_LOG_DATA_BRANCH} branch (${branchUrl()}); the commit history records when it was added. From ${RECEIPT_LOG_CHAIN.name}, for a day that has a file <day>.chain.json beside its entry: ask any ${RECEIPT_LOG_CHAIN.name} node for the transaction that file names (eth_getTransactionByHash), check that it is in a block and that it was sent by the address the file names, to that same address, and read its data as text. The text is ${COMMITMENT_PREFIX}:<day>:<root>.`,
+    !linked ? "Read the day's root yourself, somewhere other than this server. Ask the operator where to read it." : `Read the day's root yourself, from either place it is published. From the repository: the file receipt-log/<year>/<day>.json on the ${RECEIPT_LOG_DATA_BRANCH} branch${linked ? ` (${branchUrl()})` : ""}; the commit history records when it was added. From ${RECEIPT_LOG_CHAIN.name}, for a day that has a file <day>.chain.json beside its entry: ask any ${RECEIPT_LOG_CHAIN.name} node for the transaction that file names (eth_getTransactionByHash), check that it is in a block and that it was sent by the address the file names, to that same address, and read its data as text. The text is ${COMMITMENT_PREFIX}:<day>:<root>.`,
     "Check both offline: agent402-receipt-verify check-inclusion <receipt> --proof proof.json --root <root> --keys agent402-receipt-keys.json. It checks our signature with the keys you saved, then that the proof leads from your receipt to that root. It sends nothing to us.",
     "If two different roots were ever published for one day, rely on the earlier one. The later one is a public sign that something changed.",
   ];
@@ -52,6 +60,10 @@ export const RECEIPT_LOG_COPY = Object.freeze({
   save: `Save the proof when you get it. We keep the data a proof is made from for ${RECEIPT_STORE_DAYS} days and then delete it. A proof you saved can still be checked against the published root.`,
   late: "A receipt belongs to the UTC day it was issued. One that reaches the log after that day was closed is placed in the next open day, and its proof names that day. We do not add to a closed day.",
   where: `A daily job copies each closed day's root to the public repository, on the ${RECEIPT_LOG_DATA_BRANCH} branch, and it can also send it to ${RECEIPT_LOG_CHAIN.name} in one small transaction. The job can be late, and after a long outage a day may not appear there. Some days have no transaction on ${RECEIPT_LOG_CHAIN.name}. Until a root is published there, the one on this page is our word only.`,
+  // A self-hosted server that names no repository (repoIsOurs false): its operator decides where a root goes, so
+  // these two name no daily job of ours, no repository and no chain.
+  leadElsewhere: "When a paid answer comes with a signed receipt, we add its hash to that UTC day's log. Each closed day's root is one short value for the day. A saved proof shows that your receipt was in the set behind that root. It does not show that the answer was right, or that no receipt was left out.",
+  whereElsewhere: "This server's operator decides whether and where each closed day's root is published. Ask the operator where to read it. Until you can read a root somewhere other than this server, the one here is the operator's word only.",
   none: "No day is closed yet. The first root appears after the log's first full UTC day.",
   colDay: "Day (UTC)", ...(PUBLISH_DAY_COUNT ? { colCount: "Receipts" } : {}), colRoot: "Root", colWhere: "Published",
   whereRepo: "Repository entry",
@@ -89,22 +101,28 @@ const CSS = `
 .rl-scroll{overflow-x:auto}
 `;
 
-/** The page. `days` is publicDays(). */
-export function receiptLogPage({ baseUrl, days }) {
-  const c = RECEIPT_LOG_COPY;
-  const where = (d) => d.published.map((p) => `<a href="${esc(repoUrl(`blob/${p.branch}/${p.path}`))}" rel="noopener">${esc(c.whereRepo)}</a>`).join("<br>");
+const ROOT_HEX = /^[0-9a-f]{64}$/i;
+/** True for a row the page may draw: a real UTC day (isLogDay) with a root of 64 hex characters. */
+export const isShownDay = (d) => Boolean(d) && isLogDay(d.day) && typeof d.root === "string" && ROOT_HEX.test(d.root);
+
+/** The page. `days` is publicDays(); a row that is not a real day with a 64 hex root is left out. */
+export function receiptLogPage({ baseUrl, days, env = process.env }) {
+  const c = RECEIPT_LOG_COPY, linked = repoIsOurs(baseUrl, env);
+  const where = (d) => d.published.map((p) => (linked ? `<a href="${esc(repoUrl(`blob/${p.branch}/${p.path}`))}" rel="noopener">${esc(c.whereRepo)}</a>` : esc(c.whereRepo))).join("<br>");
   const countHead = PUBLISH_DAY_COUNT ? `<th>${esc(c.colCount)}</th>` : "";
+  // Only a row whose day is a real UTC day and whose root is 64 hex characters is drawn, so no other text can reach the table whatever the store holds.
+  days = (Array.isArray(days) ? days : []).filter(isShownDay);
   const rows = days.map((d) => `<tr><td>${esc(d.day)}</td>${PUBLISH_DAY_COUNT ? `<td>${esc(String(d.count))}</td>` : ""}<td>${esc(d.root)}</td><td>${where(d)}</td></tr>`).join("");
   const body = `<div class="rl-wrap"><section class="rl-body">
 <h1>${esc(c.h1)}</h1>
-<p>${esc(c.lead)}</p>
+<p>${esc(linked ? c.lead : c.leadElsewhere)}</p>
 <p>${esc(c.what)}</p>
 <h2>${esc(c.listHead)}</h2>
 ${days.length ? `<div class="rl-scroll"><table class="rl-table"><thead><tr><th>${esc(c.colDay)}</th>${countHead}<th>${esc(c.colRoot)}</th><th>${esc(c.colWhere)}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p>${esc(c.none)}</p>`}
-<p>${esc(c.where)}</p>
+<p>${esc(linked ? c.where : c.whereElsewhere)}</p>
 <p>${esc(c.jsonLine)} <a href="${RECEIPT_LOG_LIST_PATH}">${RECEIPT_LOG_LIST_PATH}</a></p>
 <h2>${esc(c.howHead)}</h2>
-<ol>${howToCheck({ baseUrl }).map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+<ol>${howToCheck({ baseUrl, env }).map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
 <p>${esc(c.proof)}</p>
 <p>${esc(c.save)}</p>
 <p>${esc(c.late)}</p>
@@ -116,7 +134,7 @@ ${ledgerFooterCompact()}`;
 }
 
 /** The list document. */
-export function receiptLogDocument({ baseUrl, days, limit }) {
+export function receiptLogDocument({ baseUrl, days, limit, env = process.env }) {
   return {
     document: "agent402-receipt-log",
     version: RECEIPT_LOG_VERSION,
@@ -124,9 +142,9 @@ export function receiptLogDocument({ baseUrl, days, limit }) {
     keys: `${baseUrl}${RECEIPT_KEYS_PATH}`,
     proof: `${baseUrl}${RECEIPT_LOG_PROOF_PATH}`,
     proofsKeptDays: RECEIPT_STORE_DAYS,
-    repository: { url: branchUrl(), branch: RECEIPT_LOG_DATA_BRANCH, path: "receipt-log/<year>/<day>.json" },
+    repository: { ...(repoIsOurs(baseUrl, env) ? { url: branchUrl() } : {}), branch: RECEIPT_LOG_DATA_BRANCH, path: "receipt-log/<year>/<day>.json" },
     onchain: { chain: RECEIPT_LOG_CHAIN.name, network: RECEIPT_LOG_CHAIN.network, record: "receipt-log/<year>/<day>.chain.json, on the same branch, for a day whose root was also sent on the chain", data: "the commitment as UTF-8 text, in a zero-value transaction from the sending address to itself" },
-    howToCheck: howToCheck({ baseUrl }),
+    howToCheck: howToCheck({ baseUrl, env }),
     days,
     ...(days.length === limit ? { next: `${baseUrl}${RECEIPT_LOG_LIST_PATH}?before=${days.at(-1).day}` } : {}),
   };

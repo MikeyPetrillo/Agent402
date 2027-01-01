@@ -197,7 +197,7 @@ try {
   ok(good.status === 200 && /Listing status: seller1\.example/.test(good.text) && />Listed</.test(good.text), "a listed seller has a status page");
   ok(/max-age=\d+, stale-while-revalidate=\d+/.test(good.headers.get("cache-control") || "") && /name="robots" content="noindex, follow"/.test(good.text), "it is cached like the directory pages and kept out of search indexes");
   ok(/Last read/.test(good.text) && /Routes held/.test(good.text) && /Base/.test(good.text) && /Answers 402/.test(good.text) && /not-enough-data/.test(good.text), "it shows the last read, routes, networks, the paywall check and the reputation word");
-  ok(/api\/reputation\/recheck\?seller=seller1\.example/.test(good.text) && /"replaces"/.test(good.text) && /mailto:/.test(good.text) && /href="\/sell\/status-words#/.test(good.text), "it says how to ask for a re-check, how to move and how to remove, and links each word's entry");
+  ok(/api\/reputation\/recheck\?seller=seller1\.example/.test(good.text) && /"replaces"/.test(good.text) && /agent402-succession/.test(good.text) && /Only the date you were first listed carries over/.test(good.text) && /mailto:/.test(good.text) && /href="\/sell\/status-words#/.test(good.text), "it says how to ask for a re-check, how to move and how to remove, and links each word's entry");
   const api = JSON.parse((await get("/api/index?seller=seller1.example")).text);
   // ---- a seller that moved by permanent redirect is one seller, under its new address
   const old = await get("/api/index?seller=seller-old.example"), oldBody = JSON.parse(old.text), oldPage = await get("/marketplace/seller/seller-old.example");
@@ -218,6 +218,19 @@ try {
   const look = await get("/marketplace/seller?host=https%3A%2F%2FSeller2.example%2F");
   ok(look.status === 302 && look.headers.get("location") === "/marketplace/seller/seller2.example", "the lookup form redirects a pasted origin to its host's page");
   ok((await get("/marketplace/seller/Seller2.Example")).headers.get("location") === "/marketplace/seller/seller2.example", "a host in capitals redirects to one address");
+  // ---- the owner form's way back: our prefix and the encoded name, never the path as sent
+  {
+    const { sellerStatusReturnPath } = await import("../src/seller-status-words.js");
+    const HERE = "https://agent402.test";
+    const forms = ["//evil.example", "/evil.example", "\\evil.example", "\\\\evil.example\\x", "%5Cevil.example", "%2F%2Fevil.example", "../../evil", "..%2F..%2Fx", "%2e%2e/%2e%2e/x", "https://evil.example", "https:%2F%2Fevil.example", "@evil.example", "%zz", "%", "seller2.example?next=//evil.example", "a\r\nLocation: https://evil.example"];
+    const stays = forms.map((f) => { const to = sellerStatusReturnPath(`/marketplace/seller/${f}`), u = new URL(to, HERE); return u.origin === HERE && u.pathname.startsWith("/marketplace/seller/") && to.startsWith("/marketplace/seller/") && !/[\\\r\n?#]/.test(to) && !to.slice("/marketplace/seller/".length).includes("/") && !/(^|\/)\.\.?(\/|$)/.test(to); });
+    ok(stays.every(Boolean), `the way back from the owner form stays on our host and under our prefix for //host, backslash and ../ names (${forms.filter((_, i) => !stays[i]).join(" | ") || "all hold"})`);
+    ok(sellerStatusReturnPath("/marketplace/seller/seller2.example") === "/marketplace/seller/seller2.example" && sellerStatusReturnPath("/marketplace/seller/a.example%2Fshop") === "/marketplace/seller/a.example%2Fshop" && sellerStatusReturnPath("/marketplace/seller/a.example/shop") === "/marketplace/seller/a.example%2Fshop", "a plain host keeps its address, and a path seller's slash is encoded");
+    const post = (path) => fetch(`${base}${path}`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "secret=x" });
+    const served = [];
+    for (const path of ["/marketplace/seller///evil.example", "/marketplace/seller/%5C%5Cevil.example", "/marketplace/seller/..%2F..%2Fevil", "/marketplace/seller/no-such-seller.example"]) { const r = await post(path); served.push([r.status, r.headers.get("location")]); await r.arrayBuffer(); }
+    ok(served.every(([st, to]) => st === 303 && typeof to === "string" && new URL(to, base).origin === new URL(base).origin && to.startsWith("/marketplace/seller/") && !to.slice("/marketplace/seller/".length).includes("/") && !to.includes("\\")) && served[3][1] === "/marketplace/seller/no-such-seller.example", `the server's own form sends an unknown name back to our own page (${served.map((x) => x.join(" ")).join(" | ")})`);
+  }
   const ported = await get("/marketplace/seller?host=seller2.example:8443");
   const portedPage = await get(ported.headers.get("location") || "/none");
   ok(ported.status === 302 && portedPage.status === 404 && /seller2\.example:8443/.test(portedPage.text), "a host with a port lands on its own page, with no second redirect");

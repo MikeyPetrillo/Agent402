@@ -6,9 +6,9 @@
 // accepted chain. Each entry's `summary` is reused verbatim by /llms-full.txt.
 import { KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE, KEYED_REPLAY_RULES_PATH } from "./idempotency-limits.js";
 import { getWalletHtml } from "./get-a-wallet.js";
-import { siteOrgRef } from "./site-org.js";
+import { siteOrgRef, mppOffered } from "./site-org.js";
 import { GUIDE_SITE, GUIDE_SITE_NAME, GUIDE_EXPLAINERS, guideLink, guideText } from "./ask402-links.js";
-import { creditsSalesEnabled } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
 import { LATE_SETTLE_EXCEPTION, UNCONFIRMED_RECEIPT_EXCEPTION } from "./front-door.js";
 import { connectorWires, connectorPayText, connectorLongCallText, X402_MCP_PAYMENT_KEY, X402_MCP_RECEIPT_KEY } from "./connector-pay.js";
 import { mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
@@ -203,29 +203,35 @@ export const LEARN = [
     glossary: "http-402",
     title: "HTTP 402 Payment Required: what the status code means",
     description: "HTTP 402 Payment Required was reserved for future use for decades. Today it is the price quote in pay-per-request APIs. What a 402 means, what this server puts in one, and how to tell whether you were charged.",
+    metaDescription: "HTTP 402 Payment Required is the price quote behind AI agent payments: what a 402 means, how x402 and MPP use it, and how to tell whether you were charged.",
     summary: "HTTP 402 Payment Required is the status code a server returns when a resource exists but costs money. Long reserved for future use, it is now the price quote in x402 and MPP: the 402 carries the payment terms in its headers, and the payment rides on the retry.",
     sections: [
       ["A status code that waited", [
-        P(`HTTP defines ${C("402 Payment Required")} and, in the current specification (RFC 9110), says only that it is reserved for future use.`),
-        P(`Pay-per-request protocols give it a job. A 402 now means "this resource is here, and this is what it costs". Two protocols define the details: x402, which puts the offer in a ${C("PAYMENT-REQUIRED")} header, and MPP, which uses the standard ${C("WWW-Authenticate")} header with a scheme named ${C("Payment")}.`),
+        P(`The current HTTP specification (RFC 9110) says only that ${C("402 Payment Required")} is reserved for future use.`),
+        P(`Pay-per-request protocols give it a job. A 402 now means "this resource is here, and this is what it costs". x402 puts the offer in a ${C("PAYMENT-REQUIRED")} header; MPP uses the standard ${C("WWW-Authenticate")} header with a scheme named ${C("Payment")}.`),
+      ]],
+      ["How an AI agent pays a 402", [
+        // Read at render time: the card sentence prints only while credits are on sale, "or MPP" only while MPP is offered.
+        () => { const link = (href, t) => `<a href="${href}">${t}</a>`, over = `over ${link("/learn/x402", "x402")}${mppOffered() ? ` or ${link("/learn/mpp", "MPP")}` : ""}`, puzzle = `For the pure-CPU tools it can solve the ${link("/guides/proof-of-work-free-tier", "proof-of-work puzzle")} the 402 points to and pay nothing.`;
+          return P(creditsSalesEnabled()
+            ? `An agent has more than one way to pay here. With a ${link("/credits", "prepaid credits key")}, bought by ${creditsPayShort()}, it sends the key with the request and gets the answer in one request, with no 402 in between. With a wallet, it signs the price the 402 names, ${over}, and sends the request again. ${puzzle}`
+            : `With a wallet, an agent signs the price the 402 names, ${over}, and sends the request again. ${puzzle}`); },
       ]],
       ["What a 402 from this server contains", [
-        P(`Every paid route answers an unpaid request with a 402 that carries both offers at once, plus a free path where one exists:`),
+        P(`Every paid route answers an unpaid request with a 402 carrying both offers, plus a free path where one exists:`),
         { code: RAW_402 },
-        `<ul><li>${C("PAYMENT-REQUIRED")}: the x402 offer, base64 JSON with one entry per accepted chain.</li><li>${C("WWW-Authenticate: Payment")}: the MPP challenges for the same price, one per method and currency (Tempo first, then Base and Celo).</li><li>${C("X-Pow-Challenge")}: on tools that accept proof-of-work, where to get a puzzle instead of paying money.</li></ul>`,
-        P(`A client that speaks only one of the two protocols should look for the header it understands. An unfamiliar ${C("WWW-Authenticate")} scheme does not mean there is no way to pay.`),
+        `<ul><li>${C("PAYMENT-REQUIRED")}: the x402 offer, base64 JSON with one entry per accepted chain.</li><li>${C("WWW-Authenticate: Payment")}: the MPP challenges for the same price, one per method and currency (Tempo first, then Base and Celo).</li><li>${C("X-Pow-Challenge")}: on tools that accept proof-of-work, where to get a puzzle.</li></ul>`,
+        P(`Reading a 402 is free: no payment is taken until a request carries a signed payment that matches one of its offers.`),
         // Read at render time: which clients get the x402 offer alone
         // (src/mpp-offer-gate.js), when MPP is offered at all.
         () => { const s = mppOfferGateSentenceIfOffered({ code: C }); return s ? P(s) : ""; },
       ]],
-      ["A 402 costs nothing", [
-        P(`Reading a 402 is free. It is a quote, not a charge, and no payment is taken until a request arrives carrying a signed payment that matches one of the offers.`),
-      ]],
       ["Was I charged?", [
-        P(`On this server settlement runs after the tool, and only for a successful response. So for a wallet payment the answer you hold tells you: a 200 with a ${C("PAYMENT-RESPONSE")} header (x402) or a ${C("Payment-Receipt")} header (MPP) was paid; a failed call is answered with no receipt header, or with an x402 receipt that reads ${C("success: false")}, and is not charged. ${SETTLE_FIRST_SENTENCE ? `A call paid before it ran answers ${C("charged: true")}.` : ""} ${SETTLE_FIRST_SENTENCE} ${LATE_SETTLE_EXCEPTION} ${UNCONFIRMED_RECEIPT_EXCEPTION} A Tempo push payment is sent before the call runs, so one that is not served is recorded as a refund owed and the 402 says so (${C("refundOwed")}). A payment that is refused comes back as another 402, and when the refusal is about the credential the body says why in plain words.`),
+        P(`On this server settlement runs after the tool, and only for a successful response, so the answer to a wallet payment tells you: a 200 with a ${C("PAYMENT-RESPONSE")} header (x402) or a ${C("Payment-Receipt")} header (MPP) was paid; a failed call is answered with no receipt header, or with an x402 receipt that reads ${C("success: false")}, and is not charged. ${SETTLE_FIRST_SENTENCE ? `A call paid before it ran answers ${C("charged: true")}.` : ""} ${SETTLE_FIRST_SENTENCE} ${LATE_SETTLE_EXCEPTION} ${UNCONFIRMED_RECEIPT_EXCEPTION} A Tempo push payment is sent before the call runs, so one that is not served is recorded as a refund owed and the 402 says so (${C("refundOwed")}). A refused payment comes back as another 402; when the refusal is about the credential, the body says why.`),
       ]],
     ],
-    links: [["/x402-test", "See why a payment was refused"], ["/learn/x402", "x402"], ["/learn/mpp", "MPP"], ["/integrations/tollbooth", "Answer 402s on your own site"], ["/tools", "Every priced route"]],
+    // Read at render time: the card page is linked only while credits are on sale.
+    get links() { return [["/x402-test", "See why a payment was refused"], ["/learn/x402", "x402"], ["/learn/mpp", "MPP"], ["/integrations/tollbooth", "Answer 402s on your own site"], ["/tools", "Every priced route"], ["/guides/x402-in-5-minutes", "x402 in 5 minutes"], ...(creditsSalesEnabled() ? [["/pay-per-call-api", "Pay per call by card"]] : [])]; },
   },
   {
     slug: "mpp",

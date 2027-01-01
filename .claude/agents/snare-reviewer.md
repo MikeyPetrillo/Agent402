@@ -789,11 +789,38 @@ model.
 Inputs: 200+ spaces, newlines, tabs or tab entities before or inside a scheme; numeric entities
 in every form; duplicated attributes; NBSP and vertical tab in unquoted values; `<a"b=">`,
 `<p ==">`, `</ x=">`; raw-text elements holding a quote or `<!--`; `<![CDATA[`; the same body
-under each content type the check accepts.
+under each content type the check accepts. For words the scanner looks for in the text a person
+sees: a word split across table cells, list items or one letter a line, with the gaps between
+the words at tags of the same kind; an accent on one letter, as a character, a combining mark or
+a reference; `dir=rtl` or right-to-left letters with the words written in reverse; U+202D and
+U+202E.
 Re-attack: never judge such a scanner by reading it. Run every case through a real browser-grade
 parser beside the scanner and fuzz the two against each other; any page the scanner passes in
 which the parser finds a script, an event handler, a redirect or an active link is a finding.
 Normalize first, cut afterwards. A type the scan does not model is refused, not guessed.
+
+### 30. Static analysis that read a different head than the one being judged (re-attack)
+Look for: any gate, report or claim of "the scanner is clean" that rests on the pull request's
+own analysis. Code scanning (CodeQL and the like) analyzes the PR's merge with the base as it
+was when the run started, and reports on a PR only the alerts that PR adds; the default branch
+is analyzed again after the merge, on another head, sometimes with a newer query pack. Found on
+our own main after a release whose PR analysis was clean: nine open alerts on the default
+branch (reflected text, an unvalidated redirect, an attribute rebuilt from a pattern, patterns
+in tests) that no PR had shown. The same split holds for any accepted-list keyed to a package
+and not to an advisory: a newer advisory on the same dependency, in the same version of ours,
+passed as already accepted.
+Inputs: after every merge, read the default branch's own open alert list (not the PR's
+checks), and compare it with the list before the merge; run the package audit against the
+registry as it is now and check that every accepted entry names the advisory ids it covers and
+that no other id is open on that dependency.
+Read closely: `.github/workflows/codeql.yml` (what it analyzes and when),
+`scripts/package-audit-accepted.json`, `scripts/test-package-audit.js`.
+Re-attack: for each release, the default-branch alert list after the merge is the evidence, never
+the PR's. An alert judged unreachable is still fixed in code or dismissed with a written reason:
+left open, it hides the next one. A reason text in a public accepted-list must be true for each
+package it is attached to: read every entry's reason against that package (what it pins, whether
+that version is published, what its own code does), and treat a reason copied across entries
+that does not hold for one of them as a finding.
 
 ### Also ask (cheap to check)
 SSRF through seller example inputs and redirects that re-send a token or signed payment; open

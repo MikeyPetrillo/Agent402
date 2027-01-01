@@ -589,7 +589,7 @@ export const TTS_TOOLS = [
     category: "ai",
     price: TTS_LITE_PRICE,
     description:
-      "Convert text to speech with Kokoro-82M, a fraction of the price of /api/tts. Returns base64-encoded mp3 or pcm. The same request shape and the same ten voice names as /api/tts, mapped to Kokoro's own voices; the voice is synthetic-sounding where the /api/tts and /api/tts-hd tiers are not, which is the whole trade. Use it for high-volume narration and notifications where cost matters more than timbre. No API key needed; pay per call via x402. Text capped at 800 chars.",
+      `Convert text to speech with Kokoro-82M at a flat ${TTS_LITE_PRICE} a call, under the /api/tts quote at every length. Returns base64-encoded mp3 or pcm. The same request shape and the same ten voice names as /api/tts, mapped to Kokoro's own voices; the voice is synthetic-sounding where the /api/tts and /api/tts-hd tiers are not, which is the whole trade. Use it for high-volume narration and notifications where cost matters more than timbre. No API key needed; pay per call via x402. Text capped at 800 chars.`,
     tags: [...SHARED_TAGS, "kokoro", "cheap", "lite"],
     discovery: {
       bodyType: "json",
@@ -656,7 +656,7 @@ export const TTS_TOOLS = [
     category: "ai",
     ...quotedFields("tts-hd"),
     description:
-      `Convert text to speech with the eleven-v4 model, priced per request from the length of the text. The most expressive speech tier; the quote is ${ttsQuoteFormula("tts-hd")}. Inline audio tags such as [whispering] are read as delivery cues. Returns base64-encoded audio. Same interface, voices, formats and backups as /api/tts. No API key needed; pay per call via x402 or MPP. Text capped at ${TIERS["tts-hd"].maxChars} chars. Model-backed.`,
+      `Convert text to speech with the eleven-v4 model, priced per request from the length of the text. The most expressive speech tier; the quote is ${ttsQuoteFormula("tts-hd")}. Inline audio tags such as [whispering] are read as delivery cues. Returns base64-encoded audio. /api/tts has the same interface, voices, formats and backups. No API key needed; pay per call via x402 or MPP. Text capped at ${TIERS["tts-hd"].maxChars} chars. Model-backed.`,
     tags: [...SHARED_TAGS, "eleven-v4", "hd"],
     discovery: {
       bodyType: "json",

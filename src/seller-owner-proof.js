@@ -24,14 +24,19 @@
 // a time, at most MAX_READS_IN_FLIGHT reads across sellers and at most
 // MAX_READS_PER_CALLER started by one caller's network (wideNetworkKey: an
 // IPv6 caller is its /48, an IPv4 caller its /24, the way the allowance
-// limiters count, so one party's many /64s are one caller); past either a call is answered busy, never queued. A
+// limiters count, so one party's many /64s are one caller); past either a call is answered busy, never queued.
+// A /48 or a /24 each is cheap to multiply, and eight of them naming sellers
+// whose origins hang held every slot, so the callers of one provider-sized
+// block (providerBlockKey: an IPv6 /32, an IPv4 /16) hold at most
+// MAX_READS_PER_BLOCK of the pool together; past it a call is answered as the
+// full pool is. A
 // read holds its slot at most MARKER_READ_TIMEOUT_MS (an origin that does not
 // answer by then reads as no marker), so one caller naming sellers whose
 // origins hang cannot hold the pool, and the map holds at most MAX_ENTRIES
 // sellers.
 import { createHash } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
-import { limitedWithRetryAfter, wideNetworkKey } from "./rate-limit.js";
+import { limitedWithRetryAfter, providerBlockKey, wideNetworkKey } from "./rate-limit.js";
 
 export const OWNER_PROOF_PATH = "/.well-known/agent402-owner";
 export const OWNER_PROOF_HEADER = "x-agent402-owner-proof";
@@ -45,6 +50,7 @@ const BAD_TTL_MS = 60_000;
 const MAX_ENTRIES = 2000;
 export const MAX_READS_IN_FLIGHT = 16;
 export const MAX_READS_PER_CALLER = 2;
+export const MAX_READS_PER_BLOCK = 4;
 export const MARKER_READ_TIMEOUT_MS = 4_000;
 
 /** What a seller does to read its detail free, in words (no figure). */
@@ -99,6 +105,7 @@ export function createOwnerProof({ readMarker, isIndexed, now = () => Date.now()
   const docs = new Map(); // seller key -> { doc, at }: the marker as last read
   const inFlight = new Map(); // seller key -> the read in flight
   const byCaller = new Map(); // caller key -> reads it started that are in flight
+  const byBlock = new Map(); // provider block -> reads its callers started that are in flight (at most the pool's size in keys)
   /** One marker read, ended at readTimeoutMs (null: no marker). */
   function readBounded(key) {
     let timer;
@@ -106,7 +113,7 @@ export function createOwnerProof({ readMarker, isIndexed, now = () => Date.now()
     return Promise.race([Promise.resolve().then(() => readMarker(key, OWNER_PROOF_PATH)).catch(() => null), cut]).finally(() => clearTimeout(timer));
   }
   /** The marker for `key`: the kept copy while it may answer this digest, else one read. */
-  async function markerFor(key, digest, caller) {
+  async function markerFor(key, digest, caller, block) {
     const held = docs.get(key);
     if (held) {
       const age = now() - held.at;
@@ -117,7 +124,10 @@ export function createOwnerProof({ readMarker, isIndexed, now = () => Date.now()
       if (inFlight.size >= MAX_READS_IN_FLIGHT) return BUSY;
       const mine = byCaller.get(caller) || 0;
       if (mine >= MAX_READS_PER_CALLER) return CALLER_BUSY;
+      const theirs = byBlock.get(block) || 0;
+      if (theirs >= MAX_READS_PER_BLOCK) return BUSY;
       byCaller.set(caller, mine + 1);
+      byBlock.set(block, theirs + 1);
       run = (async () => {
         const doc = await readBounded(key);
         docs.delete(key);
@@ -128,6 +138,8 @@ export function createOwnerProof({ readMarker, isIndexed, now = () => Date.now()
         inFlight.delete(key);
         const left = (byCaller.get(caller) || 1) - 1;
         if (left > 0) byCaller.set(caller, left); else byCaller.delete(caller);
+        const blockLeft = (byBlock.get(block) || 1) - 1;
+        if (blockLeft > 0) byBlock.set(block, blockLeft); else byBlock.delete(block);
       });
       inFlight.set(key, run);
     }
@@ -139,7 +151,7 @@ export function createOwnerProof({ readMarker, isIndexed, now = () => Date.now()
     if (!s) return { ok: false, reason: "malformed" };
     if (!key || !isIndexed(key)) return { ok: false, reason: "not-indexed" };
     const digest = digestOf(s);
-    const doc = await markerFor(key, digest, wideNetworkKey(String(caller || "?")));
+    const doc = await markerFor(key, digest, wideNetworkKey(String(caller || "?")), providerBlockKey(String(caller || "?")));
     if (doc === BUSY) return { ok: false, reason: "busy" };
     if (doc === CALLER_BUSY) return { ok: false, reason: "caller-busy" };
     return markerNames(doc, digest) ? { ok: true } : { ok: false, reason: "not-served" };

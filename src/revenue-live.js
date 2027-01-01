@@ -24,6 +24,7 @@ import { ownEvmWalletsFrom, ownSolanaDefault } from "./own-wallet-list.js";
 import { standingBand } from "./standing.js";
 import { join } from "node:path";
 import { ONFINALITY_RPCS, PUBLICNODE_RPCS } from "./rpc-terms.js";
+import { relatedLinksHtml } from "./related-links.js";
 import { ledgerShell, ledgerFooterCompact, codeBlock, sepRowCss } from "./ledger-chrome.js";
 import { RAILS, RAILS_AMP, GATED_RAILS, liveRails, railKey, chainDisplayName, isRetiredNetwork, RETIRED_RAILS_PRESENTATION, RETIRED_NETWORKS_KEY, RETIRED_NETWORKS_LABEL } from "./rails.js";
 import { onGatedRailOffered } from "./gated-rails.js";
@@ -2929,6 +2930,7 @@ export function revenuePage(baseUrl, snap) {
     <p style="font-size:var(--fs-md);color:var(--muted);margin-top:var(--sp-6);">Check us independently: <a href="https://www.x402scan.com/server/07eb3020-932a-436d-a739-557b6e47101d" rel="noopener">a public x402 explorer indexes our settlements</a>. Its totals include our own traffic, so they read higher than the external figures here; <a href="/transparency#revenue-figures">why the two differ</a>.</p>
     </section>
   </div>
+  ${relatedLinksHtml("revenue")}
   ${ledgerFooterCompact(baseUrl)}`;
   return ledgerShell({
     title, description, canonical, baseUrl, activePath: "/revenue",

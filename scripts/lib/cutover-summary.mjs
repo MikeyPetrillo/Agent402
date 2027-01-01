@@ -3,6 +3,14 @@
 // JSON line of exact figures, so the file-mode export and the database can be
 // compared figure for figure. CUTOVER_KEEP_SCHEMA=1 leaves the database
 // half's schema in place.
+//
+// The figures are windows and ages counted back from now (the last 24 hours
+// of sales, the oldest owed refund's age in whole hours), and the two modes
+// run as two processes seconds apart: a row that crossed a window's edge, or
+// an hour that turned, between them made equal stores read unequal. So the
+// parent names one instant (CUTOVER_NOW_MS) and both read their figures at
+// it: the clock is held there only while the ledgers' own readers run, which
+// take no turn of the loop, and is the real one for every load and query.
 const mode = process.env.CUTOVER_MODE || "file";
 const withDecide = process.argv[2] === "with-decide";
 const out = { mode };
@@ -16,6 +24,9 @@ if (mode === "pg") {
   if (typeof refunds.refundLedgerReady === "function") await refunds.refundLedgerReady();
 }
 
+const AT = Number(process.env.CUTOVER_NOW_MS);
+const realNow = Date.now;
+if (Number.isFinite(AT) && AT > 0) { Date.now = () => AT; out.at = AT; }
 // Sales: the public summaries plus exact counts and sums straight from the rows.
 const summary = sales.salesSummary();
 out.sales = {
@@ -40,6 +51,7 @@ for (const r of list) {
 const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
 for (const k of Object.keys(usdByStatus)) usdByStatus[k] = +usdByStatus[k].toFixed(9);
 out.refunds = { count: n, byStatus: sorted(byStatus), usdByStatus: sorted(usdByStatus), owedUsd: usdByStatus.owed || 0, totals: refunds.refundTotals(), alarm: refunds.refundAlarmStatus() };
+Date.now = realNow;
 
 // Exact row counts straight from the store each mode reads: the SQLite files
 // in file mode, the state tables in database mode. The two must be equal, or

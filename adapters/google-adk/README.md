@@ -14,6 +14,8 @@ Formerly `agent402-google-adk`: the same API under a new name. Change the depend
 
 > **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://agent402.tools/what-is-x402) and [MPP](https://agent402.tools/what-is-mpp) (Machine Payments Protocol). Every wallet-paid endpoint answers both on the same 402; paid tools take a prepaid credits key bought by card, or a wallet: over x402 through an `@x402/fetch` fetch and its `x402Client`, or over MPP through an mppx client passed as `mppClient`.
 
+> **Breaking in 0.5.0:** the error code `"WALLET_REQUIRED"` is now `"PAYMENT_SETUP_REQUIRED"`. See [When a call fails](#when-a-call-fails).
+
 ```bash
 npm install agent402-dev-kit-tools @google/adk zod
 ```
@@ -162,7 +164,7 @@ A failed call throws an `Agent402Error`: `agent402_call` (and each of the other 
 |---|---|---|
 | `INSUFFICIENT_FUNDS` | `InsufficientFundsError` | The paying wallet holds too little for this call (HTTP 402). `e.needs` names the network, the asset and the amount. |
 | `PAYMENT_REFUSED` | `PaymentRefusedError` | Another HTTP 402. From a credits key (`e.credits` is true): its balance is too low (`e.reason` is `insufficient`), a limit set on it refused the call, or the tool takes a wallet only; read the balance, and top up where credits are on sale, at https://agent402.tools/credits/account (`e.balancePage`). From a wallet: check its balance first. |
-| `WALLET_REQUIRED` | `WalletRequiredError` | The tool is paid and no credits key or wallet was passed. |
+| `PAYMENT_SETUP_REQUIRED` | `WalletRequiredError`, `PaymentSetupRequiredError` | `e.code` is `PAYMENT_SETUP_REQUIRED` when a tool needs a way to pay. A credits key, bought by card, pays for most paid tools. A few take only a wallet. **Breaking in 0.5.0:** `e.code` was `"WALLET_REQUIRED"`. Code that compares `e.code` with the string `"WALLET_REQUIRED"`, or uses that string as a `switch` case, stops matching once you update: compare with `"PAYMENT_SETUP_REQUIRED"`. With `returnErrors: true`, `error.code` in the result changed the same way. Code that checks `instanceof WalletRequiredError`, `e.name` or `ERROR_CODES.WalletRequiredError` keeps working. The old string is on the error as `e.legacyCode`. |
 | `BAD_INPUT` | `BadInputError` | The server refused the input (HTTP 400, 413, 414, 415 or 422). `e.body` is its answer. |
 | `UNKNOWN_TOOL` | `UnknownToolError` | The catalog has no tool with that slug. |
 | `SPENDING_LIMIT` | `SpendingLimitError` | One of your caps refused the call. |

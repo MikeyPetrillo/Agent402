@@ -26,11 +26,15 @@ export const PACKAGE_RENAMES = Object.freeze([
 /** The directory that holds the forwarding release of an earlier name. */
 export const shimDir = (r) => `renamed/${r.old}${r.registry === "pypi" ? "-py" : ""}`;
 
-/** The range a forwarding release depends on: every release of the new name
- *  from its first version up to 1.0. A caret on a 0.x version stops at the
- *  next minor, so the earlier name went on installing the new name's first
- *  line after the package had moved past it. */
-export const forwardRange = (r) => `>=${r.version} <1.0.0`;
+/** The range a forwarding release depends on, as the registry holds it: on npm
+ *  a caret on the new name's first version, which on a 0.x version stops at
+ *  the next minor; on PyPI every release from the first version up to 1.0.
+ *  Neither admits a release of the new name that carries a breaking change:
+ *  an earlier name that nobody touched keeps the behavior it was installed
+ *  with (scripts/test-client-major-floor.js). A wider range goes out only in a
+ *  new forwarding release, and never past the last version before a breaking
+ *  change. */
+export const forwardRange = (r) => r.registry === "pypi" ? `>=${r.version},<1` : `^${r.version}`;
 
 /** The one-time notice a forwarding release prints. */
 export const renameNotice = (r) => r.registry === "pypi"

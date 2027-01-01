@@ -3,7 +3,7 @@
   "name": "tools.agent402/agent402",
   "title": "Agent402.Tools: payments and trust for AI agents",
   "description": "Agentic Finance: your AI acts on live pages, market data, images and voice, paid by card or x402/MPP",
-  "version": "0.25.3",
+  "version": "0.25.4",
   "repository": {
     "url": "https://github.com/MikeyPetrillo/Agent402",
     "source": "github"
@@ -20,7 +20,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "agent402-mcp",
-      "version": "0.25.3",
+      "version": "0.25.4",
       "transport": {
         "type": "stdio"
       },
@@ -63,13 +63,13 @@
         },
         {
           "name": "AGENT402_SOLANA_RPC_URL",
-          "description": "Optional https Solana mainnet RPC a Solana payment reads the token mint and a recent blockhash from (default: a public Solana RPC endpoint whose terms allow automated use, which can refuse a steady run of reads for rate limit). Never printed.",
+          "description": "Optional https Solana mainnet RPC a Solana payment reads the token mint and a recent blockhash from (default: a public Solana RPC endpoint whose terms allow automated use, which can refuse a steady run of reads for rate limit). The wallet's USDC balance is read from it too. Never printed.",
           "isRequired": false,
           "isSecret": true
         },
         {
           "name": "AGENT402_NETWORKS",
-          "description": "Optional: restrict and order the chains to pay on (e.g. \"base,solana\" or a CAIP-2 like eip155:4663).",
+          "description": "Optional: pay only on these chains, in catalog calls and pay.fetch; the order decides between options of equal price (e.g. \"base,solana\" or a CAIP-2 like eip155:4663).",
           "isRequired": false,
           "isSecret": false
         },
@@ -182,6 +182,12 @@
           "isSecret": false
         },
         {
+          "name": "AGENT402_PURCHASE_RECORD_URL",
+          "description": "The https address of a purchase record you choose. Before you approve an outside payment, pay.fetch sends it the URL it is about to call, without the query, and the HTTP method, and shows the last delivery date it has (default: none).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
           "name": "AGENT402_TEMPO_RPC_URL",
           "description": "The Tempo RPC an MPP session's opening transaction is built against, and the wallet's Tempo token balances are read from (default: Tempo's public RPC).",
           "isRequired": false,
@@ -189,7 +195,7 @@
         },
         {
           "name": "AGENT402_BASE_RPC_URL",
-          "description": "The Base RPC read for the token allowance and permit nonce before a sponsored Permit2 approval is signed on an upto payment (default: https://mainnet.base.org).",
+          "description": "The Base RPC read for the token allowance and permit nonce before a sponsored Permit2 approval is signed on an upto payment (default: https://mainnet.base.org). The wallet's USDC balance is read from it too.",
           "isRequired": false,
           "isSecret": true
         }

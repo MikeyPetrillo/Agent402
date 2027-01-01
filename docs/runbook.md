@@ -231,8 +231,8 @@ exist the workflow stops, and `refundClick` on
 
 ## Answer-quality checks
 
-Two checks grade what the paid model tools answer. Both spend real money on real upstreams, so
-neither runs in CI and neither runs by itself unless switched on.
+Three checks grade what the paid model tools answer. Each spends real money on real upstreams, so
+none runs in CI and none runs by itself unless switched on.
 
 - `report-quality` (`spend.yml`) grades one rotating group of the paid reports each ISO week; four
   weeks cover all ten. It runs on dispatch (`gh workflow run spend.yml --ref main -f
@@ -243,6 +243,15 @@ neither runs in CI and neither runs by itself unless switched on.
   variable, default 3.00) by the list prices of the reports it asks for; the four groups' list prices sum to 2.55, 2.80, 1.20
   and 2.85, so about 9.40 for a full four-week cycle at most. A thin report opens "Scheduled check
   needs review: report-quality".
+- `decide-golden` (`spend.yml`) plans the golden set of `/api/decide` on a local boot and checks that
+  each plan can run (`scripts/decide-golden-eval.mjs`); no plan is executed and no seller is paid; the model
+  calls are billed to the audit keys. It runs on dispatch (`gh workflow run spend.yml --ref main -f job=decide-golden`), and weekly on Thursdays
+  once the repository variable `DECIDE_GOLDEN_WEEKLY` is set to `on`. Unset, the schedule starts
+  nothing. Every run waits for the `spending` environment's approval. It needs two secrets of its
+  own, `OPENROUTER_AUDIT_KEY` and `OPENAI_AUDIT_KEY`, and stops without them. One run is held to
+  `DECIDE_GOLDEN_MAX_USD` (default 3.00) by the cost the decision service meters, and fails under
+  `DECIDE_GOLDEN_MIN_PASS` percent of tasks passed (default 85) or when the cap stops it. A failed
+  run opens "Scheduled check needs review: decide-golden".
 - `scripts/known-answer-run.mjs` checks model-backed tools against answers fixed in advance, on a
   local boot with an audit key, under `KNOWN_ANSWER_MAX_USD` (default 3). It keeps its last results
   in a private directory to tell a drop from a first failure, so it is run by hand: once a month,
@@ -276,6 +285,24 @@ neither runs in CI and neither runs by itself unless switched on.
   each table); a build that still keeps files on a volume also restores those with
   `node scripts/backup-restore.js <object-file> --unbundle <dir>`. Start the app and read
   `/health`.
+- A restore brings back every row erased since that backup or snapshot was made. Before the app
+  takes traffic again, run every erasure and deletion request handled since the restored night
+  once more (`scripts/erase-subject.js`, from the owner's record of requests).
+- The hosting provider also snapshots a disk on whatever schedule the disk carries, and `/privacy`
+  states what it may be: daily only on the database disk (each snapshot deleted within a week),
+  none on the Redis disk. `disk-snapshots.yml` reads the schedules and every snapshot's expiry
+  daily and opens "Scheduled check needs review: disk-snapshots" when a schedule differs, a
+  daily snapshot of the database disk is kept more than 7 days, a snapshot on that disk is not
+  one of the daily ones (a manual, weekly or pre-patch one), any snapshot is kept longer than the
+  backup retention period (`BACKUP_KEEP_DAYS`, 14) or has no expiry, or the read fails. It needs the repository variables `RAILWAY_PROJECT_ID`,
+  `SNAPSHOT_DATABASE_VOLUME` and `SNAPSHOT_STORE_VOLUME` (each disk's name as the provider lists
+  it); unset, it pages.
+- After any database patch or upgrade, delete the provider's pre-patch disk backup once the patch
+  is confirmed good. It is a snapshot the page does not name (the page says daily ones only), so
+  the daily check pages while it exists, and it still holds any row erased after it was made.
+- When creating any new store on the hosting provider, set its snapshot schedule before it holds
+  data: off for Redis, daily only for the database. A new database service starts with daily,
+  weekly and monthly snapshots on.
 
 ### Restore drill (monthly)
 

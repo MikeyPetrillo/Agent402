@@ -26,6 +26,7 @@ import { requestBoardPage } from "../src/request-board-page.js";
 import * as sw from "../src/request-board-switch.js";
 import { ERRORS, STRANGER_NOTE, PAY_SELLER_DIRECTLY, NO_HELD_MONEY, STRANGER_PAGE_LABEL } from "../src/request-board-copy.js";
 import { createOwnerProof, digestOf, OWNER_PROOF_HEADER } from "../src/seller-owner-proof.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -299,6 +300,16 @@ let first = null;
   const plain = requestBoardPage("https://agent402.test", make(ON).feed(), {});
   ok(plain === requestBoardPage("https://agent402.test", null, {}) || (!plain.includes("Seller offers") && !plain.includes(NO_HELD_MONEY)), "with the second and third switches off the page names no offers, buying or ads");
   ok(requestBoardPage("https://agent402.test", null, {}).includes("cannot be shown right now"), "with the board unreadable the page says so and lists nothing");
+  {
+    // On with no secret every post is a 503, so the page must not say how to post or answer.
+    const unready = requestBoardPage("https://agent402.test", make(ON).feed(), { ready: false });
+    ok(plain.includes("To post, use a credits key that has paid for a call, or a wallet that has paid here before.") && !plain.includes("This server cannot take new requests or answers right now.")
+      && unready.includes('rb-lead">Say what you need and the most you will pay per call. A listed seller can answer with one of its own tools. Posting and reading are free. This server cannot take new requests or answers right now.</p>') && !unready.includes("To post, use a credits key"), "a board with no secret says in its lead that it cannot take new requests or answers, in place of how to post");
+    ok(plain.includes('id="rb-post-h"') && plain.includes('id="rb-answer-h"') && plain.includes("Authorization header"), "a ready board's page says how to post and how to answer");
+    ok(!unready.includes('id="rb-post-h"') && !unready.includes('id="rb-answer-h"') && !unready.includes("Authorization header") && !unready.includes("X-Agent402-Board-Proof") && unready.includes('id="rb-how-h"') && unready.includes('id="rb-open-h"'), "a board with no secret still lists requests and leaves out how to post and answer");
+    const server = serverSource(), routes = readFileSync(new URL("../src/request-board-routes.js", import.meta.url), "utf8");
+    ok(/if \(requestBoardOn\(\) && !requestBoard\.ready\(\)\) console\.warn\("\[request-board\] REQUEST_BOARD=on but no secret is set/.test(server) && /requestBoardPage\(baseUrl, feed, \{[^}]*ready: board\.ready\(\)/.test(routes), "the server logs one boot line for a board with no secret, and the page route passes the board's state");
+  }
   ok(!/wallet is (?:needed|required)|need a wallet|requires a wallet/i.test(html) && html.indexOf("credits key") < html.indexOf("With a wallet"), "the page puts the card path first and never says a wallet is needed");
 }
 

@@ -141,13 +141,13 @@ export function verifyReceipt(receipt, { keys, body, bodySha256, request } = {})
   const inWindow = Number.isFinite(iat) && (!key.validFrom || iat >= Date.parse(key.validFrom)) && (!key.validUntil || iat < Date.parse(key.validUntil));
   const checks = { signature: true, keyValidAtIssue: inWindow };
   if (!inWindow) return out(false, "key_not_valid_at_issue", { kid: head.kid, record, checks });
+  // Every value given is checked: an empty one is a value and matches nothing it should not (only null and undefined mean "not given").
   if (body != null || bodySha256 != null) {
-    const want = body != null ? responseDigest(body) : String(bodySha256).toLowerCase();
-    checks.response = want === record.responseSha256;
+    checks.response = (body == null || responseDigest(body) === record.responseSha256) && (bodySha256 == null || String(bodySha256).toLowerCase() === record.responseSha256);
     if (!checks.response) return out(false, "response_mismatch", { kid: head.kid, record, checks });
   }
-  if (request && typeof request === "object") {
-    checks.request = requestDigest(request.method, request.path, request.body) === record.requestSha256;
+  if (request != null) {
+    checks.request = isPlainObject(request) && requestDigest(request.method, request.path, request.body) === record.requestSha256;
     if (!checks.request) return out(false, "request_mismatch", { kid: head.kid, record, checks });
   }
   return out(true, null, { kid: head.kid, record, checks });
@@ -614,11 +614,17 @@ const entryUrlOf = (base, day, suffix) => `${noTrailingSlashes(base)}/${day.slic
  * on the data branch). `entriesUrl` is the folder the year folders are in.
  * @returns {Promise<{day:string,root:string,commitment:string,url:string}>}
  */
-export async function readRootFromRepository({ day, entriesUrl = DEFAULT_LOG_ENTRIES_URL, fetchImpl = globalThis.fetch } = {}) {
+export async function readRootFromRepository({ day, entriesUrl = DEFAULT_LOG_ENTRIES_URL, fetchImpl = globalThis.fetch, now = Date.now() } = {}) {
   if (!isLogDay(day)) throw new Error("give a UTC day written YYYY-MM-DD");
   const url = entryUrlOf(entriesUrl, day, ".json");
   const r = await fetchImpl(url);
-  if (r.status === 404) throw new Error("the repository has no entry for that day yet (the daily job can be late)");
+  if (r.status === 404) {
+    // A day that has not ended has no root; a day from before the log may have run has none to find.
+    const today = new Date(now).toISOString().slice(0, 10);
+    if (day >= today) throw new Error("that day has not ended yet, so it has no root");
+    if (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`) > 400 * 86_400_000) throw new Error("the repository has no entry for that day; the log may not have been running then");
+    throw new Error("the repository has no entry for that day yet (the daily job can be late)");
+  }
   if (!r.ok) throw new Error(`the repository answered ${r.status}`);
   const j = await r.json();
   const c = parseCommitment(j?.commitment);
@@ -633,8 +639,10 @@ export async function readRootFromRepository({ day, entriesUrl = DEFAULT_LOG_ENT
  * record, or no `rpcUrl`, answers `chain: null` with the reason.
  * @returns {Promise<{day:string,root:string,commitment:string,repository:object,chain:object|null,chainNote:string|null}>}
  */
-export async function readRoot({ day, rpcUrl, entriesUrl = DEFAULT_LOG_ENTRIES_URL, fetchImpl = globalThis.fetch } = {}) {
-  const repository = await readRootFromRepository({ day, entriesUrl, fetchImpl });
+export async function readRoot({ day, rpcUrl, entriesUrl = DEFAULT_LOG_ENTRIES_URL, fetchImpl = globalThis.fetch, now = Date.now() } = {}) {
+  // A node address that cannot be one is refused before anything is read: a day with no chain record never asks the node, so it would pass unseen.
+  if (rpcUrl != null && (typeof rpcUrl !== "string" || !/^https?:\/\//.test(rpcUrl))) throw new Error("give the address of a JSON-RPC node (rpcUrl)");
+  const repository = await readRootFromRepository({ day, entriesUrl, fetchImpl, now });
   let chain = null, chainNote = null;
   const r = await fetchImpl(entryUrlOf(entriesUrl, day, ".chain.json"));
   if (r.status === 404) chainNote = "this day has no chain record";
@@ -675,71 +683,114 @@ const USAGE = `Usage:
       Read a root from one transaction through a JSON-RPC node you choose.
   agent402-receipt-verify --help | --version`;
 
-function argOf(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
+// What each command takes: the options that need a value, and the bare ones. An option given with no value, an empty one
+// or an unknown one stops the command: left out quietly, the check it asks for would be skipped and the rest pass.
+const OPTIONS = {
+  pin: ["--keys-url", "--out"],
+  check: ["--keys", "--body", "--body-sha256"],
+  "check-report": ["--keys"],
+  "check-offer": ["--keys", "--method", "--resource"],
+  "check-inclusion": ["--keys", "--proof", "--root", "--commitment", "--entry"],
+  "read-root": ["--day", "--rpc", "--tx", "--from", "--entries-url"],
+};
+const BARE_OPTIONS = { "check-report": ["--json"] };
+/** A command's arguments: { values, bare, rest } or { problem }, one line that names the option. */
+function readArgs(cmd, argv) {
+  const values = new Map(), bare = new Set(), rest = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith("--")) { rest.push(a); continue; }
+    if (BARE_OPTIONS[cmd]?.includes(a)) { bare.add(a); continue; }
+    if (!OPTIONS[cmd].includes(a)) return { problem: `${cmd} has no option ${a.replace(/[^\x21-\x7e]/g, "?").slice(0, 40)}.` };
+    const v = argv[i + 1];
+    if (v === undefined || v.trim() === "" || v.startsWith("--")) return { problem: `${a} needs a value.` };
+    if (values.has(a)) return { problem: `${a} is given twice.` };
+    values.set(a, v);
+    i++;
+  }
+  return { values, bare, rest };
+}
+// A JSON file the command line was given. A file that does not parse fails with its name in front of the
+// parser's own words, so the reader knows which of the files named was wrong (a missing file's error names it already).
+function readJsonFile(file) {
+  try { return JSON.parse(readFileSync(file, "utf8")); } catch (e) {
+    const said = String(e?.message || e);
+    throw said.includes(String(file)) ? e : new Error(`${file}: ${said}`, { cause: e });
+  }
+}
 
 export async function cli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, fetchImpl = globalThis.fetch } = {}) {
   const [cmd, ...rest] = argv;
+  // A required value that is missing is named in one line before the usage text.
+  const needs = (...lines) => { stderr.write(`${lines.join("\n")}\n${USAGE}\n`); return 2; };
   if (!cmd || cmd === "--help" || cmd === "-h") { stdout.write(`${USAGE}\n`); return cmd ? 0 : 2; }
   if (cmd === "--version" || cmd === "-v") { stdout.write(`${JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version}\n`); return 0; }
+  if (!Object.hasOwn(OPTIONS, cmd)) { stderr.write(`${USAGE}\n`); return 2; }
+  // "<command> --help", with nothing beside it, prints the same usage. A check command still exits 2: a script can pass
+  // someone else's text where the receipt goes, and exit 0 there means "checked and valid".
+  if (rest.length === 1 && (rest[0] === "--help" || rest[0] === "-h")) { stdout.write(`${USAGE}\n`); return cmd.startsWith("check") ? 2 : 0; }
+  const args = readArgs(cmd, rest);
+  if (args.problem) return needs(args.problem);
+  const arg = (name) => args.values.get(name);
   if (cmd === "pin") {
-    const url = argOf(rest, "--keys-url") || DEFAULT_KEYS_URL;
-    const out = argOf(rest, "--out") || "agent402-receipt-keys.json";
+    const url = arg("--keys-url") || DEFAULT_KEYS_URL;
+    const out = arg("--out") || "agent402-receipt-keys.json";
     const pin = await fetchAndPin(url, { fetchImpl });
     savePin(out, pin);
     stdout.write(`pinned ${pin.keys.length} key(s) from ${url} to ${out}: ${pin.keys.map((k) => k.kid).join(", ")}\n`);
     return 0;
   }
   if (cmd === "check") {
-    const receipt = rest.find((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--")));
-    if (!receipt) { stderr.write(`${USAGE}\n`); return 2; }
-    const pin = loadPin(argOf(rest, "--keys") || "agent402-receipt-keys.json");
-    const bodyFile = argOf(rest, "--body");
-    const v = verifyReceipt(receipt, { keys: pin, ...(bodyFile ? { body: readFileSync(bodyFile) } : {}), ...(argOf(rest, "--body-sha256") ? { bodySha256: argOf(rest, "--body-sha256") } : {}) });
+    const receipt = args.rest[0];
+    if (!receipt) return needs("check needs a receipt.");
+    const pin = loadPin(arg("--keys") || "agent402-receipt-keys.json");
+    const bodyFile = arg("--body");
+    const v = verifyReceipt(receipt, { keys: pin, ...(bodyFile !== undefined ? { body: readFileSync(bodyFile) } : {}), ...(arg("--body-sha256") !== undefined ? { bodySha256: arg("--body-sha256") } : {}) });
     stdout.write(`${JSON.stringify({ valid: v.valid, reason: v.reason, detail: v.detail, kid: v.kid ?? null, record: v.record ?? null }, null, 2)}\n`);
     return v.valid ? 0 : 1;
   }
   if (cmd === "check-report") {
-    const files = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--keys");
+    const files = args.rest;
     if (!files.length) { stderr.write(`${USAGE}\n`); return 2; }
-    const pin = loadPin(argOf(rest, "--keys") || "agent402-receipt-keys.json");
-    const v = verifyReport(files.map((f) => JSON.parse(readFileSync(f, "utf8"))), { keys: pin });
-    stdout.write(`${rest.includes("--json") ? JSON.stringify(v, null, 2) : reportText(v)}\n`);
+    const pin = loadPin(arg("--keys") || "agent402-receipt-keys.json");
+    const v = verifyReport(files.map((f) => readJsonFile(f)), { keys: pin });
+    stdout.write(`${args.bare.has("--json") ? JSON.stringify(v, null, 2) : reportText(v)}\n`);
     return v.proven ? 0 : v.valid ? 3 : 1;
   }
   if (cmd === "check-offer") {
-    const offer = rest.find((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--")));
+    const offer = args.rest[0];
     if (!offer) { stderr.write(`${USAGE}\n`); return 2; }
-    const pin = loadPin(argOf(rest, "--keys") || "agent402-offer-keys.json");
-    const v = verifyOffer(offer, { keys: pin, ...(argOf(rest, "--method") ? { method: argOf(rest, "--method") } : {}), ...(argOf(rest, "--resource") ? { resource: argOf(rest, "--resource") } : {}) });
+    const pin = loadPin(arg("--keys") || "agent402-offer-keys.json");
+    const v = verifyOffer(offer, { keys: pin, ...(arg("--method") ? { method: arg("--method") } : {}), ...(arg("--resource") ? { resource: arg("--resource") } : {}) });
     stdout.write(`${JSON.stringify({ valid: v.valid, reason: v.reason, detail: v.detail, kid: v.kid ?? null, record: v.record ?? null }, null, 2)}\n`);
     return v.valid ? 0 : 1;
   }
   if (cmd === "check-inclusion") {
-    const flags = ["--proof", "--root", "--commitment", "--entry", "--keys"];
-    const receipt = rest.find((a, i) => !a.startsWith("--") && !(i > 0 && flags.includes(rest[i - 1])));
-    const proofFile = argOf(rest, "--proof");
-    if (!receipt || !proofFile) { stderr.write(`${USAGE}\n`); return 2; }
-    const pin = loadPin(argOf(rest, "--keys") || "agent402-receipt-keys.json");
-    const saved = JSON.parse(readFileSync(proofFile, "utf8"));
-    const entryFile = argOf(rest, "--entry");
-    const commitment = argOf(rest, "--commitment") ?? (entryFile ? JSON.parse(readFileSync(entryFile, "utf8"))?.commitment : undefined);
-    const v = verifyInclusion(receipt.trim(), { keys: pin, proof: saved?.proof ?? saved, ...(argOf(rest, "--root") ? { root: argOf(rest, "--root") } : {}), ...(commitment != null ? { commitment } : {}) });
+    const receipt = args.rest[0];
+    const proofFile = arg("--proof");
+    if (!receipt || !proofFile) return needs(...(proofFile ? [] : ["check-inclusion needs --proof <file>."]), ...(receipt ? [] : ["check-inclusion needs a receipt."]));
+    const pin = loadPin(arg("--keys") || "agent402-receipt-keys.json");
+    const saved = readJsonFile(proofFile);
+    const entryFile = arg("--entry");
+    if (entryFile !== undefined && arg("--commitment") !== undefined) return needs("give --commitment or --entry, not both.");
+    // An entry file that holds no commitment is a root that cannot be read, also when --root is given beside it.
+    const commitment = arg("--commitment") ?? (entryFile !== undefined ? readJsonFile(entryFile)?.commitment ?? "" : undefined);
+    const v = verifyInclusion(receipt.trim(), { keys: pin, proof: saved?.proof ?? saved, ...(arg("--root") ? { root: arg("--root") } : {}), ...(commitment != null ? { commitment } : {}) });
     stdout.write(`${JSON.stringify({ valid: v.valid, reason: v.reason, detail: v.detail, kid: v.receipt?.kid ?? null, day: v.day ?? null, root: v.root ?? null, carriedDays: v.carriedDays ?? null, record: v.receipt?.record ?? null }, null, 2)}\n`);
     return v.valid ? 0 : 1;
   }
   if (cmd === "read-root") {
-    const rpcUrl = argOf(rest, "--rpc"), tx = argOf(rest, "--tx"), from = argOf(rest, "--from"), day = argOf(rest, "--day");
+    const rpcUrl = arg("--rpc"), tx = arg("--tx"), from = arg("--from"), day = arg("--day");
     if (day) {
-      const r = await readRoot({ day, ...(rpcUrl ? { rpcUrl } : {}), ...(argOf(rest, "--entries-url") ? { entriesUrl: argOf(rest, "--entries-url") } : {}), fetchImpl });
+      const r = await readRoot({ day, ...(rpcUrl ? { rpcUrl } : {}), ...(arg("--entries-url") ? { entriesUrl: arg("--entries-url") } : {}), fetchImpl });
       stdout.write(`${JSON.stringify(r, null, 2)}\n`);
       return 0;
     }
-    if (!rpcUrl || !tx || !from) { stderr.write(`${USAGE}\n`); return 2; }
+    if (!rpcUrl || !tx || !from) return needs("read-root needs --day <YYYY-MM-DD>, or --rpc, --tx and --from.");
     const r = await readRootFromChain({ rpcUrl, tx, from, fetchImpl });
     stdout.write(`${JSON.stringify(r, null, 2)}\n`);
     return 0;
   }
-  stderr.write(`${USAGE}\n`);
   return 2;
 }
 

@@ -102,6 +102,9 @@
       if (held && opener) opener.focus();
     }
     bar.setAttribute("role", "region");
+    // A renderer that robots.txt keeps off /api/consent-region is asked like a
+    // visitor whose region is unknown; a search engine quotes none of the bar.
+    bar.setAttribute("data-nosnippet", "");
     bar.setAttribute("aria-label", "Analytics choice");
     bar.setAttribute("aria-live", "polite");
     bar.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;z-index:50;max-width:620px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3h);padding:var(--sp-3) var(--sp-3h);border-radius:var(--radius);background:var(--card);color:var(--ink);border:1px solid var(--hairline);box-shadow:0 10px 30px rgba(0,0,0,.35);font:var(--fs-md)/1.45 Geist,system-ui,sans-serif";

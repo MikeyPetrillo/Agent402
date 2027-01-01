@@ -130,7 +130,9 @@ LLC: credit the entity, never a personal name.
   lifecycle rule; each complete night ends with its manifest), `scripts/backup-vault.js` +
   `services/backup-vault/` (its own Railway cron service: copies each complete night into a vault bucket
   the server can only read, restores the newest into a throwaway Postgres monthly; the backup word
-  reads `unproven` when either is not current; `.claude/rules/ops.md`).
+  reads `unproven` when either is not current; `.claude/rules/ops.md`). `src/s3-wire.js` is the one SigV4
+  signer and bucket request, shared by the backup and by `src/idempotency-durable.js` (an encrypted copy
+  of a large kept answer in a bucket of its own, never a backup's; `.claude/rules/payments.md`).
 - `src/evm-log-ranges.js`: the block range of one `eth_getLogs` call on the keyed RPC lane: at most 10,000
   blocks, counted inclusively (`GETLOGS_MAX_BLOCKS`). A wider read is paged in order under a budget of calls
   its call site names, and a budget that ends first answers `notFullyRead` (`readLogsRanged`, `planLogRanges`);
@@ -206,7 +208,10 @@ LLC: credit the entity, never a personal name.
   gone. A note holds the listing's own shown, opened and bought counts and, for at most three topics its listing sits
   in, how many searches none of our own tools matched, as a range ("fewer than 10", "10 to 24"), never a number; never a search's words, a caller or another
   topic. Display only. Words in `src/seller-weekly-note-copy.js`, routes in `src/seller-weekly-note-routes.js`,
-  `scripts/test-seller-weekly-note.js`).
+  `scripts/test-seller-weekly-note.js`). `src/seller-first-sale.js` (off unless `SELLER_FIRST_SALE_MAIL=on` and the note is on): one
+  email, once, at the router's first purchase from the listing for an outside buyer, asked for by its own unticked box on
+  that form, counted from the day the address is confirmed; it reads a time only (`firstBought`, the rule behind "Bought through us"), names no buyer, tool or amount,
+  and the note's unsubscribe ends both. Words in `src/seller-first-sale-copy.js`.
 - `src/form-inbox.js` (hosted form inboxes: `form-inbox`, credits only, behind `FORM_INBOX`; credential-shaped
   fields refused and never stored, the bot-check secret sealed, a takedown and a records hold, retention enforced by
   a leased sweep; routes in `src/form-inbox-routes.js`, legal text in `src/form-inbox-copy.js`).
@@ -755,6 +760,12 @@ registered no token opens a browser session (header automation unchanged); enrol
   or the copy shows a new difference, never a first registration. It signs a sign-in message with a wallet made for
   the run and refuses a 402 that asks for a payment. One issue opens only when a refresh loses listings
   (`scripts/test-scan-listings-refresh.js`).
+- `disk-snapshots.yml` reads daily, with reads only, the hosting provider's disk snapshot settings against what
+  /privacy says of them (`scripts/disk-snapshots-check.js`): the database disk carries the daily schedule alone and
+  every snapshot on it is a daily one that expires within 7 days of when it was made, the shared store's disk and any
+  other disk carry no schedule, and no snapshot outlives `backupKeepDays()` or lacks an expiry. It fails closed: an
+  unset repo variable (`RAILWAY_PROJECT_ID`, `SNAPSHOT_DATABASE_VOLUME`, `SNAPSHOT_STORE_VOLUME`), a refused token or a
+  disk it cannot read is a finding, and one issue opens on any finding (`scripts/test-disk-snapshots-check.js`).
 - Other workflows gate on their own `.github/trigger-*` path filters, independent of deploy.yml.
 
 ## Splitting work across agents

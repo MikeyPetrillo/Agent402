@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (52 scripts, one process each)
+# @step 1: Offline suites (55 scripts, one process each)
 # Production image carries every script the server needs at runtime (derived from source, not listed)
 t node scripts/test-image-runtime-scripts.js
 # /api/pow/challenge envelope (free-tier gate — full shape + slug scoping + 404s)
@@ -27,6 +27,10 @@ t node scripts/test-quiet-gate.js
 t node scripts/test-selfcheck.js
 # /robots.txt policy (every LLM bot explicitly allowed, /api/ closed except the documented surfaces, sitemap URLs all allowed)
 t node scripts/test-robots-policy.js
+# Addresses we print that crawlers found dead: no address closes a sentence on the text files, tool text, OpenAPI descriptions or tool page tags; no placeholder address answers 404; the API explorer links tools by slug (booted)
+t node scripts/test-printed-addresses.js
+# The Related list on the transactions, chain, marketplace, tool directory, sell, changelog and report pages: once, before the footer, every link 200 under the heading its anchor states (booted)
+t node scripts/test-related-links.js
 # Crawl signals agree page by page: no crawl trap or open URL space indexable, Base node and article dates scoped, one sitemap list, no 404 canonical
 t node scripts/test-crawl-signals.js
 # Search landings for Form 4 insider trades and agent-to-agent payments: 200, title, canonical, source and not-advice lines, catalog prices, sitemap and llms.txt (boots FREE_MODE)
@@ -62,6 +66,8 @@ t node scripts/test-kept-files.js
 t node scripts/test-idempotency-inflight.js
 # A charged answer past the inline bound is kept by reference and replayed; the bound covers every route maximum.
 t node scripts/test-idempotency-large.js
+# A large kept answer's encrypted durable copy: replayed after a restart, never plaintext in the bucket, a lost one owed once and held for review, a tampered one never served, bounded (stub bucket, offline)
+t node scripts/test-idempotency-durable.js
 # The settle-first resend count is read again under the claim: a stale read never runs past the bound (offline)
 t node scripts/test-resend-count-under-claim.js
 t node scripts/test-idempotency-pow-binding.js

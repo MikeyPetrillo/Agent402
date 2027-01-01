@@ -948,17 +948,17 @@ export const X402_TOOLS = [
         // A shortened answer: it rides in the 402, which has a byte budget.
         example: {
           whatToBuild: [{
-            rank: 1, topic: "Audio and video", build: "A tool that works out how to keep a live broadcast in step for viewers in several regions.", callers: 4, callersLast30Days: 1, lastAsked: "2026-07-13",
+            rank: 1, need: "Keeping a live broadcast in step", topic: "Audio, video and live streams", build: "A tool that works out how to keep a live broadcast in step for viewers in several regions.", callers: 4, callersLast30Days: 1, lastAsked: "2026-07-13",
             outsideSellers: { state: "none found" }, why: "4 callers, counted per day, needed it in 180 days, last on 2026-07-13, 1 of them in the last 30 days. Our searches of outside listings found none for it.",
           }],
           summary: { realRequests: 17, callers: 31, notServedHere: 5, requestsWithWording: 1 },
           searchesByTopic: {
             countingSince: "2026-06-01", from: "2026-06-02", to: "2026-07-13", weeks: 6, searches: 96,
-            topics: [{ topic: "Images, QR codes and barcodes", searches: 61, noToolMatched: "fewer than 5" }, { topic: "Audio and video", searches: 35, noToolMatched: 12 }], fewerThan5: ["Travel and bookings"],
+            topics: [{ topic: "Images, QR codes and barcodes", searches: 61, noToolMatched: "fewer than 5" }, { topic: "Audio, video and live streams", searches: 35, noToolMatched: 12 }], fewerThan5: ["Travel and bookings"],
           },
           topics: [{
-            topic: "Audio and video", differentRequests: 4, callers: 9, firstSeen: "2026-05-30", lastSeen: "2026-07-13",
-            trend: "growing", notServedHere: 3, callersNotServed: 5, gaps: [{ callers: 3, count: 4 }], closestTools: [{ slug: "media-info", price: "$0.005", sales: 14, buyers: 3 }],
+            topic: "Unique IDs and codes", differentRequests: 4, callers: 9, firstSeen: "2026-05-30", lastSeen: "2026-07-13",
+            trend: "growing", notServedHere: 3, callersNotServed: 5, gaps: [{ callers: 3, count: 4 }], closestTools: [{ slug: "uuid", price: "$0.001", sales: 14, buyers: 3 }],
           }],
           sort: "callers", minCount: 1, limit: 50, qualifiedOnly: false, matchedClusters: 1,
           radar: [{

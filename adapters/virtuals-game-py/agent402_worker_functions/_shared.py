@@ -25,6 +25,13 @@ UNSET: Any = object()
 
 # --- the error family ----------------------------------------------------------
 
+# The code of a paid call made with no way to pay set up.
+PAYMENT_SETUP_REQUIRED = "PAYMENT_SETUP_REQUIRED"
+# The older name of the same constant: it equals PAYMENT_SETUP_REQUIRED, so
+# `e.code == WALLET_REQUIRED` still holds. The older code string itself,
+# "WALLET_REQUIRED", is on the error as `legacy_code`.
+WALLET_REQUIRED = PAYMENT_SETUP_REQUIRED
+
 
 class Agent402Error(Exception):
     """Every failure of an Agent402 call. Branch on `code`, not on the message.
@@ -48,7 +55,13 @@ class Agent402Error(Exception):
 class WalletRequiredError(Agent402Error, RuntimeError):
     """A paid tool, and no credits key or wallet to pay for it. Nothing was charged on any rail: x402, MPP or credits."""
 
-    code = "WALLET_REQUIRED"
+    code = PAYMENT_SETUP_REQUIRED
+    legacy_code = "WALLET_REQUIRED"
+
+
+# The same class under a name that says nothing of a wallet: a credits key, bought by card, is a way to pay too.
+# isinstance holds for both names, and the class is still named WalletRequiredError.
+PaymentSetupRequiredError = WalletRequiredError
 
 
 class SpendingLimitError(Agent402Error, RuntimeError):
@@ -251,7 +264,7 @@ def network_error(e: Exception, url: str, method: str = "", *, slug: Optional[st
 
 _NEXT_STEP = {
     "INSUFFICIENT_FUNDS": "The paying wallet does not hold enough to pay for this tool. Do not call it again until the wallet is funded. Use a tool that runs free, or tell the user the wallet needs funds.",
-    "WALLET_REQUIRED": "This tool is paid and no way to pay is set up: a credits key (bought by card) or a wallet. Use a tool that runs free, or tell the user to set up payment.",
+    PAYMENT_SETUP_REQUIRED: "This tool is paid and no way to pay is set up: a credits key (bought by card) or a wallet. Use a tool that runs free, or tell the user to set up payment.",
     "BAD_INPUT": "The input was refused. Read the message, correct the parameters and call again.",
     "UNKNOWN_TOOL": "No tool has this name. Call one of the tools you were given, by its exact name.",
     "SPENDING_LIMIT": "A spending cap refused this call before anything was paid. Do not call it again unless the cap is raised; tell the user which cap refused it.",

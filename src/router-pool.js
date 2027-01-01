@@ -41,6 +41,13 @@
 // by READY_ROUTER_WAIT_MS and READY_HOLD_MAX_MS), queries keep running on
 // this thread, and the worker is loaded when its query answers; a worker
 // whose query has not answered after three bounds is replaced.
+//
+// Early start. `prestartRouterWorkers` starts the worker threads before the
+// server listens, so each imports its modules (a second or more of CPU, longer
+// on a shared host in the busy turns after listen) while the boot waits on its
+// stores. A worker started this way only imports: it is sent nothing, and its
+// resync, index build and warm-up query begin at startRouterPool exactly as
+// for a worker started there.
 import { Worker } from "node:worker_threads";
 import { trackWorker } from "./memory-stores.js"; // the memory read asks each pool worker for its heap
 import { fileURLToPath } from "node:url";
@@ -65,6 +72,20 @@ export function configuredRouterWorkers(env = process.env) {
   if (raw === "") return crawlSwitch("X402_INDEX_CRAWL", env).on ? 1 : 0;
   const n = parseInt(raw, 10);
   return Number.isFinite(n) && n >= 0 ? Math.min(n, 4) : 1;
+}
+/** ROUTER_WORKER_HEAP_MB: the most old-generation heap one worker may hold, in
+ *  MB (unset, 0 or under 64: no cap of ours, as before). A worker holds a
+ *  second copy of the index, so a cap bounds what that copy can take from the
+ *  container. A worker that reaches it is ended by the runtime
+ *  (ERR_WORKER_OUT_OF_MEMORY) and leaves as any crashed worker does: every
+ *  query it held runs on this thread (failOver), later ones run here until a
+ *  replacement is loaded, and a worker that dies before or soon after loading
+ *  is respawned with backoff. A cap under what the index needs therefore
+ *  costs a resync per respawn and serves nothing from a worker: set it well
+ *  above the worker's measured heap (the operator memory read reports it). */
+export function routerWorkerHeapMb(env = process.env) {
+  const n = parseInt(env.ROUTER_WORKER_HEAP_MB, 10);
+  return Number.isFinite(n) && n >= 64 ? Math.min(n, 65_536) : 0;
 }
 let deadlineMs = envInt("ROUTER_QUERY_DEADLINE_MS", 10_000) || 10_000;
 const QUEUE_MAX = envInt("ROUTER_QUEUE_MAX", 256) || 256;
@@ -94,7 +115,7 @@ let scratchDir = null;
 let respawnBackoffMs = 0;
 let respawnTimer = null;
 const loadWaiters = [];
-const stats = { served: { worker: 0, inThread: 0 }, fallbacks: 0, queueFull: 0, deadlines: 0, crashes: 0, restarts: 0, cloneMs: 0, cloneFailures: 0, largestStoreMessage: { entries: 0, tools: 0 }, resyncs: 0, lastResyncMs: 0, busyMs: 0, warmups: { done: 0, timedOut: 0, failed: 0, lastMs: 0 } };
+const stats = { served: { worker: 0, inThread: 0 }, fallbacks: 0, queueFull: 0, deadlines: 0, crashes: 0, heapCapExits: 0, restarts: 0, cloneMs: 0, cloneFailures: 0, largestStoreMessage: { entries: 0, tools: 0 }, resyncs: 0, lastResyncMs: 0, busyMs: 0, warmups: { done: 0, timedOut: 0, failed: 0, lastMs: 0 } };
 
 const yieldToLoop = () => new Promise((r) => setImmediate(r));
 
@@ -354,7 +375,8 @@ function spawn() {
   const w = newRecord();
   workers.push(w);
   let worker;
-  try { worker = trackWorker("router-pool", new Worker(WORKER_FILE, { env: workerEnv() })); }
+  const heapMb = routerWorkerHeapMb();
+  try { worker = trackWorker("router-pool", new Worker(WORKER_FILE, { env: workerEnv(), ...(heapMb ? { resourceLimits: { maxOldGenerationSizeMb: heapMb } } : {}) })); }
   catch (e) {
     workers.splice(workers.indexOf(w), 1);
     console.warn(`[router-pool] worker spawn failed: ${String(e?.message || e).slice(0, 160)}`);
@@ -364,7 +386,10 @@ function spawn() {
   w.worker = worker;
   worker.unref(); // in-flight queries hold the loop through their deadline timers
   worker.on("message", (m) => onMessage(w, m));
-  worker.on("error", (e) => { console.warn(`[router-pool] worker ${w.id} error: ${String(e?.message || e).slice(0, 160)}`); });
+  worker.on("error", (e) => {
+    if (e?.code === "ERR_WORKER_OUT_OF_MEMORY") { stats.heapCapExits++; console.warn(`[router-pool] worker ${w.id} reached its heap limit${heapMb ? ` (ROUTER_WORKER_HEAP_MB=${heapMb})` : ""}: its queries run on the main thread and it is replaced`); return; }
+    console.warn(`[router-pool] worker ${w.id} error: ${String(e?.message || e).slice(0, 160)}`);
+  });
   worker.on("exit", (code) => onExit(w, code));
   return w;
 }
@@ -373,6 +398,8 @@ function onMessage(w, m) {
   if (!m || typeof m !== "object" || w.state === "dead") return;
   switch (m.t) {
     case "ready":
+      // Started ahead of the pool (prestartRouterWorkers): nothing is sent until startRouterPool.
+      if (!enabled) { w.readyEarly = true; return; }
       resync(w).catch((e) => { console.warn(`[router-pool] resync failed: ${String(e?.message || e).slice(0, 160)}`); recycle(w, "resync-failed"); });
       return;
     case "warmed":
@@ -569,9 +596,28 @@ export function startRouterPool({ workers: n = configuredRouterWorkers(), warmQu
   warmReady = typeof ready === "function" ? ready : null;
   _setRouterReplicaObserver(observe);
   _setRouterOffload(offload);
-  for (let i = 0; i < n; i++) spawn();
+  // Workers started ahead (prestartRouterWorkers) are kept: one that has
+  // imported is synced now, one still importing when its "ready" arrives.
+  let early = 0;
+  for (const w of [...workers]) {
+    if (w.state !== "starting") continue;
+    early++;
+    if (w.readyEarly) { w.readyEarly = false; resync(w).catch((e) => { console.warn(`[router-pool] resync failed: ${String(e?.message || e).slice(0, 160)}`); recycle(w, "resync-failed"); }); }
+  }
+  for (let i = workers.length; i < n; i++) spawn();
+  if (early) console.log(`[router-pool] ${early} router worker(s) were started before listen`);
   console.log(`[router-pool] ${n} router worker(s) starting; queries run on the main thread until one is loaded (deadline ${deadlineMs} ms)`);
   return n;
+}
+/** Start the worker threads ahead of startRouterPool (see "Early start" at the
+ *  top): they import their modules and wait. Idempotent; returns how many were
+ *  started. A worker that dies before the pool starts is not replaced here:
+ *  startRouterPool starts whatever is missing. */
+export function prestartRouterWorkers({ workers: n = configuredRouterWorkers() } = {}) {
+  if (enabled || workers.length || !n || process.env.AGENT402_ROUTER_WORKER === "1") return 0;
+  let started = 0;
+  for (let i = 0; i < n; i++) if (spawn()) started++;
+  return started;
 }
 export async function stopRouterPool() {
   enabled = false;
@@ -617,6 +663,8 @@ export const _routerPoolForTest = {
   setWarmupMs(ms) { warmupMs = ms; },
   /** Make the loaded worker throw an uncaught error (ROUTER_WORKER_TEST_HOOKS=1). */
   crashWorker() { const w = pickWorker(); if (w) w.worker.postMessage({ t: "__testCrash" }); return !!w; },
+  /** A query during which the worker allocates until its heap limit ends it (ROUTER_WORKER_TEST_HOOKS=1). */
+  fillHeapQuery(args, opts) { return offload({ ...args, __testFillHeap: true }, opts); },
   /** A query the worker busy-waits on for `ms` before scoring (ROUTER_WORKER_TEST_HOOKS=1). */
   hangQuery(ms, args, opts) { return offload({ ...args, __testHangMs: ms }, opts); },
   workerStats() {

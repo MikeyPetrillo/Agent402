@@ -52,7 +52,7 @@ const BOOK = {
   ],
 };
 const PREDICTED = [
-  ["BTC", [["VenueA", { fundingRate: "0.00005", nextFundingTime: NOW + 3_600_000, fundingIntervalHours: 4 }], ["HlPerp", { fundingRate: "0.0000125", nextFundingTime: NOW + 600_000, fundingIntervalHours: 1 }]]],
+  ["BTC", [["VenueB", { fundingRate: "0.0003", nextFundingTime: NOW + 3_600_000 }], ["VenueA", { fundingRate: "0.00005", nextFundingTime: NOW + 3_600_000, fundingIntervalHours: 4 }], ["HlPerp", { fundingRate: "0.0000125", nextFundingTime: NOW + 600_000, fundingIntervalHours: 1 }]]],
   ["ETH", [["HlPerp", { fundingRate: "-0.00005", nextFundingTime: NOW + 600_000, fundingIntervalHours: 1 }]]],
 ];
 // HIP-3 builder-deployed dexs (hyperliquid.gitbook.io Info endpoint > Perpetuals,
@@ -257,9 +257,11 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
 {
   const out = await h("perp-basis")({ coin: "BTC" });
   ok(near(out.markOraclePremiumPct, ((77267 - 77236) / 77236) * 100, 1e-4) && near(out.markOraclePremiumBps, ((77267 - 77236) / 77236) * 10_000, 1e-3), "perp-basis: mark vs oracle premium");
-  ok(out.predictedFunding.length === 2, "perp-basis: predicted funding per venue");
+  ok(out.predictedFunding.length === 3, "perp-basis: predicted funding per venue");
   const a = out.predictedFunding.find((v) => v.venue === "VenueA");
   ok(a.fundingIntervalHours === 4 && near(a.per8h, 0.0001) && typeof a.nextFundingTime === "string", "perp-basis: 4h venue normalized to 8h");
+  const none = out.predictedFunding.find((v) => v.venue === "VenueB");
+  ok(none && none.fundingIntervalHours === null && none.per8h === null && none.aprPct === null && none.fundingRate === 0.0003, "perp-basis: a venue whose interval is not stated is never read as 8-hour");
   ok(near(out.funding.hourly, 0.0000125) && near(out.impactPremiumPct, 0.038842, 1e-5), "perp-basis: funding + impact premium");
 }
 

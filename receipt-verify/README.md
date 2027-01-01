@@ -51,7 +51,10 @@ npx agent402-receipt-verify check "<receipt>" --keys agent402-receipt-keys.json 
 ```
 
 Exit code 0 when valid, 1 when invalid (the reason is printed), 2 on a usage
-error.
+error. An option with no value, an empty value or an unknown name is a usage
+error, so a check you asked for is never left out. `check --help` prints the
+usage and exits 2, as the other `check` commands do: only a receipt that was
+checked exits 0.
 
 From code:
 
@@ -64,7 +67,8 @@ const v = verifyReceipt(receipt, { keys: pin, body: answerText });
 ```
 
 `verifyReceipt` also takes `bodySha256` (the answer's digest) and `request`
-(`{ method, path, body }`, checked against `requestSha256`).
+(`{ method, path, body }`, checked against `requestSha256`). Every value you
+give is checked, an empty one too; only `null` and `undefined` mean not given.
 
 | `reason` | Meaning |
 |---|---|

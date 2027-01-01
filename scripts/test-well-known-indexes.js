@@ -8,7 +8,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createHash } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
-import { AGENT_SKILLS_SCHEMA, AI_CATALOG_SPEC_VERSION, API_CATALOG_PROFILE, SKILL_DESCRIPTION_MAX, agentSkillsIndex, skillFrontmatter } from "../src/well-known-indexes.js";
+import { AGENT_SKILLS_SCHEMA, AI_CATALOG_SPEC_VERSION, API_CATALOG_PROFILE, DISCOVERY_ALIASES, SKILL_DESCRIPTION_MAX, agentSkillsIndex, skillFrontmatter } from "../src/well-known-indexes.js";
 import { registerWellKnown } from "../src/well-known-store.js";
 
 let pass = 0, fail = 0;
@@ -75,6 +75,24 @@ for (const [label, site] of [["hosted", "https://agent402.tools"], ["self-hosted
     const descs = doc.linkset.flatMap((l) => (l["service-desc"] || []).map((d) => d.href));
     ok(descs.every((h) => urls.includes(h)), `${label}: the catalog lists every service description the API catalog names (${descs.join(", ")})`);
     ok(urls.includes(`${site}/llms.txt`) && urls.includes(`${site}/openapi.json`) && urls.includes(`${site}/mcp/server-card`) && !urls.some((u) => /agent-card/.test(u)), `${label}: llms.txt, the OpenAPI document and the MCP card are listed, and no A2A card while the endpoint is off`);
+
+    // Addresses crawlers ask for that this server holds under another name
+    // (DISCOVERY_ALIASES, and the compressed sitemap): each answers one 301
+    // to a document that answers 200. A format this server writes no document
+    // in is left the ordinary 404, and so is a neighboring address nobody listed.
+    for (const [from, to] of [...Object.entries(DISCOVERY_ALIASES), ["/sitemap.xml.gz", "/sitemap.xml"]]) {
+      const hop = await fetch(`${srv.url}${from}`, { redirect: "manual" });
+      await hop.arrayBuffer();
+      const target = await fetch(`${srv.url}${to}`, { redirect: "manual" });
+      await target.arrayBuffer();
+      ok(hop.status === 301 && hop.headers.get("location") === to && target.status === 200, `${label}: ${from} answers 301 to ${to}, which answers 200 (got ${hop.status} ${hop.headers.get("location")}, then ${target.status})`);
+    }
+    ok(DISCOVERY_ALIASES["/.well-known/mcp.json"] === "/.well-known/mcp/server-card.json" && DISCOVERY_ALIASES["/agents.json"] === "/.well-known/ai-catalog.json" && Object.keys(DISCOVERY_ALIASES).length === 2, `${label}: the MCP address goes to the server card and the agents address to the agent catalog, and nothing else is aliased`);
+    for (const p of ["/.well-known/ai-plugin.json", "/.well-known/openrpc.json", "/.well-known/mcp.yaml", "/agents.json.gz", "/sitemap.xml.zip"]) {
+      const miss = await fetch(`${srv.url}${p}`, { redirect: "manual" });
+      await miss.arrayBuffer();
+      ok(miss.status === 404, `${label}: ${p} names no document here and stays 404 (got ${miss.status})`);
+    }
   } finally { await srv.stop(); }
 }
 

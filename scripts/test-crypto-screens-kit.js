@@ -20,9 +20,10 @@ import { maxOf } from "./lib/spread-safe.js";
 
 import { CRYPTO_SCREENS_TOOLS, KEY_ONLY_SCREEN_SLUGS, SCREENS_MAX_TTL_MS, SCREEN_TTL, SCREEN_READS, readsPerDay, FUNDING_PAGE_CAP, FUNDING_PER_PAGE, UNKNOWN_ID_MAX, UNKNOWN_ID_TTL_MS, ANSWER_MEMO_MAX, DEX_BOARD_PAGES, DEX_BOARD_POOLS, resetScreensMemory, __test } from "../src/tools/crypto-screens-kit.js";
 import { clearCryptoMarketsCache, resetCgRateLimit, TTL, cgGet } from "../src/tools/crypto-markets-kit.js";
-import { COINGECKO_CREDIT, COINGECKO_API_URL, attributionTailOf } from "../src/data-attribution.js";
+import { COINGECKO_CREDIT, HYPERLIQUID_ATTRIBUTION, COINGECKO_API_URL, attributionTailOf } from "../src/data-attribution.js";
 import { METERED_SLUGS } from "../src/metered-slugs.js";
 import { RAW_MARKET_FIELDS } from "../src/resale-terms.js";
+import { __hlShared } from "../src/tools/hyperliquid-shared.js";
 import { cgDayCaps } from "../src/tools/coingecko-rate.js";
 import { oursMs } from "./lib/ours-clock.js";
 
@@ -33,10 +34,12 @@ const near = (a, b, eps = 1e-6) => typeof a === "number" && Math.abs(a - b) <= e
 const RAW = new Set(RAW_MARKET_FIELDS);
 const rawPaths = (v, path = "", acc = []) => { if (Array.isArray(v)) v.forEach((x) => rawPaths(x, `${path}[]`, acc)); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { const at = path ? `${path}.${k}` : k; if (RAW.has(k)) acc.push(at); rawPaths(x, at, acc); } return acc; };
 const noSourceFigure = (label, out) => { const hits = rawPaths(out); ok(hits.length === 0, `${label}: no source figure in the answer (${hits.join(", ") || "none"})`); };
+// funding-screener also reads the venues' funding hours from Hyperliquid, and credits both.
+const creditOf = (slug) => (slug === "funding-screener" ? `${HYPERLIQUID_ATTRIBUTION} ${COINGECKO_CREDIT}` : COINGECKO_CREDIT);
 const answered = new Set(), uncredited = [];
 const h = (slug) => {
   const fn = CRYPTO_SCREENS_TOOLS.find((t) => t.slug === slug).handler;
-  return (...args) => { resetCgRateLimit(); return fn(...args).then((r) => { answered.add(slug); if (r?.credit !== COINGECKO_CREDIT) uncredited.push(slug); return r; }); };
+  return (...args) => { resetCgRateLimit(); return fn(...args).then((r) => { answered.add(slug); if (r?.credit !== creditOf(slug)) uncredited.push(slug); return r; }); };
 };
 const raw = (slug) => CRYPTO_SCREENS_TOOLS.find((t) => t.slug === slug).handler;
 async function throws(promise, status, label, re) {
@@ -52,12 +55,17 @@ async function throws(promise, status, label, re) {
 // ----------------------------------------------------------------------------
 const calls = [];
 let routes = [];
+let hourReads = 0, hoursDown = false;
+const hl = (hours) => ({ fundingRate: "0.0001", nextFundingTime: 1, ...(hours ? { fundingIntervalHours: hours } : {}) });
+const HOURS_DOC = [["BTC", [["BinPerp", hl(8)], ["HlPerp", hl(1)], ["BybitPerp", hl(8)]]], ["ALT", [["BinPerp", hl(4)], ["HlPerp", hl(1)], ["BybitPerp", hl(null)]]], ["kDOG", [["BinPerp", hl(4)], ["BybitPerp", null]]]];
 const jsonRes = (status, body) => ({
   ok: status >= 200 && status < 300, status, headers: { get: () => null },
   json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)),
 });
 globalThis.fetch = async (url, init) => {
   const u = new URL(String(url));
+  // The venues' funding hours (Hyperliquid's API), counted apart from the reads of the priced source.
+  if (u.host === "api.hyperliquid.xyz") { hourReads++; return hoursDown ? jsonRes(500, { error: "down" }) : jsonRes(200, HOURS_DOC); }
   calls.push({ url: u, headers: init?.headers || {} });
   for (const [test, responder] of routes) if (test(u)) return typeof responder === "function" ? responder(u) : responder;
   return jsonRes(404, { error: "not found" });
@@ -87,7 +95,7 @@ for (const t of CRYPTO_SCREENS_TOOLS) {
   ok(t.category === "crypto" && Array.isArray(t.tags) && t.tags.length >= 5, `${t.slug}: category and tags`);
   ok(!/\u2014/.test(t.description) && !/\u2014/.test(JSON.stringify(t.discovery)), `${t.slug}: no em dash`);
   ok(t.attribution === "coingecko" && attributionTailOf(t.description) === COINGECKO_CREDIT && t.description.includes(COINGECKO_API_URL), `${t.slug}: description ends with the linked credit`);
-  ok(t.credit === COINGECKO_CREDIT && t.discovery.output.example.credit === COINGECKO_CREDIT, `${t.slug}: published example carries the credit`);
+  ok(t.credit === COINGECKO_CREDIT && t.discovery.output.example.credit === creditOf(t.slug), `${t.slug}: published example carries the credit`);
   ok(/Deterministic code over market data/.test(t.description) && t.modelBacked !== true, `${t.slug}: says it is deterministic code, and is not marked model-backed`);
   noSourceFigure(`${t.slug} published example`, t.discovery.output.example);
   ok(/`method`/.test(t.description), `${t.slug}: the description points to the answer's \`method\` field`);
@@ -142,6 +150,8 @@ ok(near(__test.weightedMean([{ v: 1, w: 1 }, { v: 3, w: 3 }], (r) => r.v, (r) =>
 // ----------------------------------------------------------------------------
 const perp = (market, symbol, index_id, funding_rate, open_interest, basis = 0.05, extra = {}) =>
   ({ market, symbol, index_id, funding_rate, open_interest, basis, volume_24h: 1_000_000, contract_type: "perpetual", expired_at: null, price: "100", ...extra });
+// The made-up venues below are given 8-hour rates; the real venues' hours are tested in their own block after them.
+__test.setDocHours(() => 8);
 const DERIVATIVES = [
   perp("Alpha Futures", "ETHUSDT", "ETH", 0.01, 6_000_000, 0.04),
   perp("Beta Futures", "ETH-PERP", "ETH", -0.02, 2_000_000, 0.06),
@@ -169,7 +179,7 @@ reset();
   // weights 6, 2, 2, 1.5 (millions): (0.01*6 - 0.02*2 + 0.05*2 + 0) / 11.5
   ok(near(out.funding.oiWeightedPct, +(0.12 / 11.5).toFixed(6)), `open-interest-weighted funding (${out.funding.oiWeightedPct})`);
   ok(near(out.funding.medianPct, 0.005) && !("minPct" in out.funding) && !("maxPct" in out.funding) && near(out.funding.dispersionPct, 0.07), "median and dispersion; no single venue's rate as min or max");
-  ok(near(out.funding.annualizedOiWeightedPct, +((0.12 / 11.5) * 1095).toFixed(4), 1e-3) && near(out.funding.annualizedMedianPct, 5.475, 1e-3) && /8-hour/.test(out.funding.annualizationAssumes), "annualized at three intervals a day, with the assumption stated");
+  ok(near(out.funding.annualizedOiWeightedPct, +((0.12 / 11.5) * 1095).toFixed(4), 1e-3) && near(out.funding.annualizedMedianPct, 5.475, 1e-3) && out.funding.unit === "percent per 8 hours" && !("annualizationAssumes" in out.funding), "annualized from the 8-hour rate, with no assumed interval");
   ok(out.funding.positiveVenueSharePct === 50, "half the venues pay positive funding");
   ok(out.openInterest.tier === "under $100M" && !("totalUsd" in out.openInterest) && near(out.openInterest.topVenueSharePct, 52.17) && out.openInterest.hhi === Math.round(__test.hhi([6, 2, 2, 1.5])), "open interest as a tier, top share and concentration index");
   ok(near(out.basis.oiWeightedPct, +((0.04 * 6 + 0.06 * 2 + 0.1 * 2) / 10).toFixed(4)) && near(out.basis.medianPct, 0.06) && near(out.basis.rangePct, 0.06) && !("minPct" in out.basis), "basis is weighted over the venues that report one, with its median and range");
@@ -275,6 +285,63 @@ reset();
   await throws(h("funding-screener")({ coin: "ETH", minOpenInterestUsd: 10 }), 400, "a floor under the minimum");
   await throws(h("funding-screener")({ sort: "best" }), 400, "an unknown sort");
   await throws(h("funding-screener")({ coin: "ETH", limit: 26 }), 400, "limit above 25 in coin mode");
+}
+
+// ----------------------------------------------------------------------------
+// funding-screener: venues that pay every one, four and eight hours stand on
+// one basis, and a venue whose hours nobody states is never guessed at. Until
+// 2026-12-31 every rate was read as an 8-hour one (an hourly venue came out
+// eight times too small and the ranking compared unlike rates).
+// ----------------------------------------------------------------------------
+{
+  __test.setDocHours(null);
+  reset();
+  routes = [[path("/derivatives"), () => jsonRes(200, [
+    perp("Hyperliquid (Futures)", "BTC-USD", "BTC", 0.00125, 10_000_000),   // hourly: 0.01 per 8 hours
+    perp("Binance (Futures)", "BTCUSDT", "BTC", 0.008, 20_000_000),
+    perp("Bybit (Futures)", "BTCUSDT", "BTC", -0.002, 10_000_000),
+    perp("Binance (Futures)", "BTCUSDC", "BTC", 0.9, 5_000_000),            // hours stated for the USDT contract only
+    perp("Gate (Futures)", "BTC_USDT", "BTC", 0.7, 55_000_000),             // hours stated nowhere
+    perp("Binance (Futures)", "ALTUSDT", "ALT", 0.004, 6_000_000),          // 4-hour: 0.008
+    perp("Bybit (Futures)", "ALTUSDT", "ALT", 0.004, 2_000_000),            // the source names no hours
+    perp("dYdX Chain", "ALT-USD", "ALT", 0.0005, 2_000_000),                // hourly: 0.004
+    perp("Deribit", "ALT_USDC-PERPETUAL", "ALT", 0.002, 2_000_000),         // 8-hour
+    perp("Binance (Futures)", "1000DOGUSDT", "1000DOG", 0.01, 3_000_000),   // Hyperliquid's kDOG, 4-hour: 0.02
+    perp("Gate (Futures)", "LONE_USDT", "LONE", 0.01, 3_000_000),
+    perp("OKX (Futures)", "THREE-USDT", "THREE", 0.01, 3_000_000), perp("Gate (Futures)", "THREE_USDT", "THREE", 0.01, 3_000_000), perp("MEXC (Futures)", "THREE_USDT", "THREE", 0.01, 3_000_000),
+  ])]];
+  const btc = await h("funding-screener")({ coin: "BTC", limit: 25 });
+  const of = (venue) => btc.highest.find((r) => r.venue === venue);
+  ok(near(of("Hyperliquid (Futures)")?.annualizedPct, 10.95) && of("Hyperliquid (Futures)").rateHours === 1 && of("Hyperliquid (Futures)").rateHoursFrom === "venue documentation", `an hourly venue is annualized from its hourly rate (${of("Hyperliquid (Futures)")?.annualizedPct})`);
+  ok(btc.highest.map((r) => r.venue).join() === "Hyperliquid (Futures),Binance (Futures),Bybit (Futures)", `the ranking compares 8-hour rates (${btc.highest.map((r) => r.venue).join()})`);
+  ok(of("Binance (Futures)").rateHours === 8 && of("Binance (Futures)").rateHoursFrom === "Hyperliquid API", "a venue's hours and who states them are answered");
+  ok(near(btc.funding.oiWeightedPct, 0.006) && near(btc.funding.medianPct, 0.008) && near(btc.funding.dispersionPct, 0.012) && near(btc.funding.annualizedMedianPct, 8.76), `mean, median and spread are over 8-hour rates (${JSON.stringify(btc.funding)})`);
+  ok(btc.venues === 5 && btc.funding.coverage.venues === 3 && btc.funding.coverage.openInterestSharePct === 40 && btc.flags.includes("partial-coverage"), "the answer says how much of the open interest its figures cover");
+  ok(btc.hoursUnknown.venues === 2 && btc.hoursUnknown.openInterestSharePct === 60 && btc.hoursUnknown.largest.map((r) => `${r.venue} ${r.symbol}`).join() === "Gate (Futures) BTC_USDT,Binance (Futures) BTCUSDC" && !btc.hoursUnknown.largest.some((r) => "annualizedPct" in r), "a venue with no stated hours is named, given no rate and kept out of every combined figure");
+  noSourceFigure("funding-screener (hours)", btc);
+  const alt = await h("funding-screener")({ coin: "ALT" });
+  ok(alt.funding.coverage.venues === 3 && near(alt.funding.medianPct, 0.004) && alt.highest[0].venue === "Binance (Futures)" && alt.highest[0].rateHours === 4 && near(alt.highest[0].annualizedPct, 8.76), `a 4-hour contract is doubled to 8 hours, and one with no figure is unknown (${JSON.stringify(alt.funding)})`);
+  const dog = await h("funding-screener")({ coin: "1000DOG" });
+  ok(near(dog.funding.medianPct, 0.02), "a thousand-unit contract is matched to its name on the source that states the hours");
+  await throws(h("funding-screener")({ coin: "LONE" }), 422, "a coin on no venue with stated hours is refused before any charge", /No source here states/);
+  // The source of the two venues' hours cannot be read, and no copy is kept: the others still compare, and the answer says so.
+  {
+    const kept = __test.memoCounts.kept, computed = __test.memoCounts.computed;
+    __hlShared.clear(); hoursDown = true;
+    const part = await h("funding-screener")({ coin: "BTC", limit: 25 });
+    ok(part.hoursSource?.read === false && /could not be read for this answer/.test(part.hoursSource.note) && part.highest.map((r) => r.venue).join() === "Hyperliquid (Futures)" && part.hoursUnknown.venues === 4 && part.funding.coverage.venues === 1 && part.venues === 5, `the hours source down: the call answers, with Binance and Bybit counted under hoursUnknown and the reason in words (${JSON.stringify(part.hoursSource)}, ${part.hoursUnknown.venues} unknown)`);
+    await throws(h("funding-screener")({ coin: "1000DOG" }), 502, "the hours source down and no other venue for the coin: refused, so nothing is charged", /Hyperliquid/);
+    await throws(h("funding-screener")({ sort: "funding" }), 502, "the hours source down and no coin left with three venues: the board is refused, so nothing is charged", /Hyperliquid/);
+    await throws(h("funding-screener")({ coin: "NOSUCH" }), 422, "a ticker no venue lists is still the caller's to fix", /NOSUCH/);
+    ok(__test.memoCounts.kept === kept && __test.memoCounts.computed === computed, "an answer without that source is not kept");
+    hoursDown = false; __hlShared.clear();
+    const whole = await h("funding-screener")({ coin: "BTC", limit: 25 });
+    ok(!("hoursSource" in whole) && whole.funding.coverage.venues === 3, "once the source answers, so does the whole comparison, with no such note");
+  }
+  const board = await h("funding-screener")({ sort: "funding" });
+  ok(board.coins.map((c) => c.coin).join() === "ALT,BTC" || board.coins.map((c) => c.coin).join() === "BTC,ALT", `the board lists coins with three venues on one basis (${board.coins.map((c) => c.coin).join()})`);
+  ok(board.coinsLeftOut.count === 1 && board.coins.every((c) => c.coverage.venues === 3) && board.unit === "percent per 8 hours", `and counts the coins it leaves out (${JSON.stringify(board.coinsLeftOut)})`);
+  __test.setDocHours(() => 8);
 }
 
 // ----------------------------------------------------------------------------
@@ -942,7 +1009,7 @@ ok(calls.every((c) => Object.keys(c.headers).every((k) => !/^x-cg-/i.test(k))), 
 // daily budget those seven callers spend.
 // ----------------------------------------------------------------------------
 {
-  reset();
+  reset(); __hlShared.clear(); // the venue hours are read with the first page, as on a fresh server
   poolDoc = POOL(); tradesDoc = TRADES;
   routes = [
     [path("/derivatives"), (u) => pagedRes(fullPage(Number(u.searchParams.get("page") || 1)), { next: true })], // every page full and above the floor: the cap is reached
@@ -1031,7 +1098,7 @@ ok(uncredited.length === 0, `every answer carried the source credit${uncredited.
     const pub = structuredClone(t.discovery.output.example);
     const pubText = JSON.stringify(pub);
     const ref = refAnswerOf(t, pub);
-    ok(typeof t.refAnswer !== "function" && JSON.stringify(ref) === pubText && ref.credit === COINGECKO_CREDIT, `${t.slug}: the resold answer is the public one, with the credit`);
+    ok(typeof t.refAnswer !== "function" && JSON.stringify(ref) === pubText && ref.credit === creditOf(t.slug), `${t.slug}: the resold answer is the public one, with the credit`);
   }
 }
 

@@ -15,7 +15,8 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
 import { isDeepStrictEqual } from "node:util";
-import { Challenge, Credential, PaymentRequest, Receipt, x402 } from "mppx";
+import { Challenge, Credential, PaymentRequest, Receipt } from "mppx";
+import * as x402 from "mppx/x402";
 import { Fetch, Mppx as MppClient, evm } from "mppx/client";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { verifyTypedData } from "viem";

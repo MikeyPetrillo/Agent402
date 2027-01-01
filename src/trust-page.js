@@ -15,6 +15,7 @@ import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } fr
 import { repoUrl } from "./repo-link.js";
 import { backupKeepDays, backupUtcHour, backupStaleHours, RETENTION_GRACE_DAYS } from "./backup.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
+import { keptAnswerCopiesOn } from "./idempotency-durable.js";
 import { ALWAYS_HEADERS } from "./security-headers.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { directUpstreamConfigured, directUpstreamName } from "./gateway-direct-upstream.js";
@@ -38,7 +39,7 @@ export { BREACH_NOTICE_SENTENCE };
  *  `providers` against the rendered privacy policy and a call site in src/. */
 export function trustSubprocessors() {
   const rows = [
-    { category: "Hosting and backup storage", name: "Railway", providers: ["Railway"], gets: "Everything the service stores, and the nightly backups (encrypted before upload)" },
+    { category: "Hosting and object storage", name: "Railway", providers: ["Railway"], gets: "Everything the service stores, the nightly backups and any copy of a large kept answer (each encrypted before upload)" },
     { category: "Network edge", name: "Cloudflare", providers: ["Cloudflare"], gets: "Every request to the site and its answer, with the caller's IP address and request headers, on the way to and from our server" },
     { category: "Card payments", name: "Stripe", providers: ["Stripe"], gets: "Card details on its hosted checkout, the email entered there; when the optional Stripe ledger mirror is on, settled on-chain payments (wallet address, transaction id, amount) for bookkeeping, with no email or card data" },
     { category: "Transactional email", name: "ZeptoMail, with Resend as a fallback", providers: ["ZeptoMail", "Resend"], gets: "The address and the message: report links, monitor reports, alerts" },
@@ -100,6 +101,11 @@ export function trustPage(baseUrl) {
   const description = "How to verify a paid call end to end, and how the hosted service handles buyer data, backups, incidents, refunds and security reports.";
   const keep = backupKeepDays(), hour = backupUtcHour(), stale = backupStaleHours();
   const cacheMin = Math.round(IDEM_TTL_MS / 60000);
+  // While a copy of a large kept answer is made in object storage (the store's
+  // own predicate, src/idempotency-durable.js): the stores row and the
+  // encryption sentence about that copy print only then, so a self-host or a
+  // server with no bucket names no store it does not have.
+  const copies = keptAnswerCopiesOn();
   const years = hstsYears();
   const link = (href, label) => `<a href="${esc(href)}" style="color:var(--ink);">${label}</a>`;
   const code = (t) => `<code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">${esc(t)}</code>`;
@@ -142,6 +148,8 @@ export function trustPage(baseUrl) {
           ["State database (Postgres)", "The sales and refund ledgers, card-purchase records, monitor and alert subscriptions, wallet-keyed memory, async job and task results", `Per record class, as the ${link("/privacy", "privacy policy")} lists`],
           ["Redis", "Shared rate-limit and free-trial counters, the cached answer to an identical retry, and a money record whose database write has not landed yet", `Counters for their window (one hour, or 24 hours for the free trial's daily allowance); cached answers up to ${cacheMin} minutes; a money record until its database write commits`],
           ["Backups (separate object storage)", "A nightly copy of the state database", `${keep} days`],
+          ["Database disk snapshots (hosting provider)", "A daily snapshot of the state database's disk, taken and kept by the hosting provider", "Each deleted within a week"],
+          ...(copies ? [["Kept-answer copies (object storage)", "An encrypted copy of a paid answer over 1 MB while it is kept for a repeat; the key to each copy is kept in Redis, not with the copy", "As long as the answer is kept; a copy left behind is deleted within minutes, or by the storage's retention rule within two days"]] : []),
           ["Operational logs", "Request paths and status codes", "The hosting platform's log retention"],
         ]),
         `Operator surfaces answer only to the operator's token, and a browser operator session ends after ${durationWords(opSessionIdleMs())} without a request and after ${durationWords(OP_SESSION_TTL_MS)} at most. The addresses and credentials of the database and Redis are settings on the host, never in the repository.${storesOnPrivateNetwork() ? " The server reaches the live database and Redis over the hosting platform's private network." : ""}`,
@@ -153,14 +161,15 @@ export function trustPage(baseUrl) {
       h: "Encryption",
       p: [
         `In transit: every answer carries ${code(`Strict-Transport-Security: ${HSTS}`)}, so a browser that has seen it reaches agent402.tools over HTTPS only, for ${words(years)} years.`,
-        `At rest: each backup object is encrypted on our server with AES-256-GCM before upload, so the storage holds ciphertext. In production the ${code("backup")} word on ${link("/api/gateway-status", "/api/gateway-status")} reads ${code("unencrypted")} if the key is missing, and that pages. A prepaid credits key is stored only as a hash. Links we email (confirmations, unsubscribes, monitor management) are HMAC-signed with dedicated secrets and verified in constant time.`,
+        `At rest: each nightly backup object is encrypted on our server with AES-256-GCM before upload, so the storage holds ciphertext. In production the ${code("backup")} word on ${link("/api/gateway-status", "/api/gateway-status")} reads ${code("unencrypted")} if the key is missing, and that pages. A prepaid credits key is stored only as a hash. Links we email (confirmations, unsubscribes, monitor management) are HMAC-signed with dedicated secrets and verified in constant time.`,
+        ...(copies ? [`A copy of a large kept answer is encrypted the same way before upload, under a key made for that one copy.`] : []),
       ],
       links: [[repoUrl("blob/main/src/security-headers.js"), "Headers code"], [repoUrl("blob/main/src/backup.js"), "Backup code"]],
     },
     {
       h: "Backups and restore tests",
       p: [
-        `The server copies every table of the state database to separate object storage once a night, in one consistent snapshot, starting at ${hh(hour)}, and each copy is deleted by the storage's retention rule after ${keep} days. The ${code("backup")} word reads ${code("stale")} when no run has succeeded in ${stale} hours, ${code("failed")} or ${code("held")} when a run did not finish, and ${code("not-expiring")} when a copy is still stored more than ${RETENTION_GRACE_DAYS} days past those ${keep} days; both outside observers page on each word.`,
+        `The server copies every table of the state database to separate object storage once a night, in one consistent snapshot, starting at ${hh(hour)}, and each copy is deleted by the storage's retention rule after ${keep} days. The ${code("backup")} word reads ${code("stale")} when no run has succeeded in ${stale} hours, ${code("failed")} or ${code("held")} when a run did not finish, and ${code("not-expiring")} when a copy is still stored more than ${RETENTION_GRACE_DAYS} days past those ${keep} days; both outside observers page on each word. The hosting provider also takes a daily snapshot of the database's disk and deletes each within a week.`,
         `Every change runs the restore tests before it merges: one decrypts and restores every object shape the nightly run writes, another restores state tables into a fresh Postgres schema and checks they come back equal.`,
       ],
       links: [["/api/gateway-status", "Backup word"], [repoUrl("blob/main/scripts/state-restore.js"), "Restore script"]],

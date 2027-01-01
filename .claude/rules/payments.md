@@ -105,7 +105,10 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   x402 EVM payment's identity (network, signed payer, nonce; `paymentNonceIdentityOf`) is the
   implicit key, so a re-sent signed payment is served from its first answer (`X-Replayed-Answer: 1`,
   no handler, no settle, no sale), except on a `hasLastingEffect` route, an identity-bound route
-  (a settled header can be rebuilt from chain data) or a streamed call; the store
+  (a settled header can be rebuilt from chain data) or a streamed call. A paid JSON 200 kept under
+  that implicit key, and its replay, carry the `KEPT_ANSWER_HEADER` notice (`src/idempotency-limits.js`;
+  set at the final `writeHead`, so never on a 402, a keyed, credits or proof-of-work call, a file or a
+  stream; it changes no body, charge or settlement; `scripts/test-idempotency.js`); the store
   (`src/idempotency-store.js`) is Redis-shared across replicas. An answer is kept up to `IDEM_MAX_BODY_BYTES` (96 MB, at or
   above every route's largest JSON answer, held there by `scripts/test-idempotency-large.js`); past
   `IDEM_INLINE_MAX_BYTES` (1 MiB) it is a private file on the serving container's disk and the store holds a
@@ -116,7 +119,32 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   read past that answers 503 `idempotent_replay_busy`, never a second run; another container finds no file and
   takes the normal path). The reference is kept under the answer's key plus `:large`, never the answer's own
   key, so a build without large answers (a rollback, a deploy's overlap) finds a miss, never the reference as a
-  body (`scripts/test-idempotency-large-rollback.js` runs the base build's middleware). Replays are counted per slug on
+  body (`scripts/test-idempotency-large-rollback.js` runs the base build's middleware). **Durable copy** (`src/idempotency-durable.js`,
+  on only with `IDEM_LARGE_S3_ENDPOINT`, `_BUCKET`, `_KEY_ID`, `_SECRET` all set, `REDIS_URL` and not `IDEM_LARGE_DURABLE=off`; unset, nothing
+  below runs and the path is the one above): the file is written and served locally as before and a copy goes behind the answer to a
+  bucket of its own (never the backup bucket), AES-256-GCM under a random key per object that lives only in a marker in the replay store
+  (the answer's key plus `:large:durable`) with the answer's remaining life; a container with the reference and no file reads the copy
+  back to its own disk, checks tag, length and sha256, and serves it through the same path; a bucket that does not answer reads busy
+  (503 `idempotent_replay_busy`), never lost; every process sweeps `kept/v1/` for objects past their time, and the bucket carries a
+  one-day lifecycle rule. The signer is `src/s3-wire.js`, shared with the backup (`IDEM_LARGE_S3_ADDRESSING` path or virtual). **A kept
+  answer lost anyway** (the read path says so: no file, and no copy that can ever be read; only with a durable copy configured) is booked
+  at the repeat as owed and held for review (`lostAnswerDebt`, note `held for review: kept answer lost ...`, one row per payment on the
+  ledger's evidence key), also for a keyless signed payment's large JSON answer; before the row is written the charge is put where every
+  later send reads it (the reference's stored form through `reshell`, the note for a file), so a process that still holds the file, this
+  build or the one before, names it to `onReplay` and the debt is voided before the answer goes out
+  (`scripts/test-idempotency-durable.js`). The public word for that row is `held`, never `owed`: the refund lookup and the payer's own
+  listing read it from the row's class (`publicRefundStatusOf`, `src/refund-status-word.js`: an `owed` row whose `hangupReason` is
+  `kept answer lost`), so they say no more than the 409 ("recorded and held for review, and has not been paid"); the row itself stays
+  `owed` (the operator's list, the refunds-owed alarm, the refund run's review hold), and is never `blocked`, which is blocked property.
+  **An answer cut short and asked for where it is not held** (a keyed call)
+  follows the same order when the cut answer was kept: a kept file's charge goes on its note first, JSON kept by reference (`ref` on
+  its note) has its reference restated as charged first, and a mark the shared store did not take books nothing (`bookCut`); an answer
+  kept nowhere is booked as before (class `answer cut and not kept`, owed, not a review hold), and so is one from a build that
+  did not record `ref`, unless the mark tried for it finds a kept copy. The debt of a kept answer is always held for review: a holder
+  that read its copy just before the mark may still send it. The 409 says what the ledger row that stands says (`bookAs`).
+  **The copies' bucket is never a backup's:** settings whose endpoint and bucket are those of `BACKUP_S3_*` or `BACKUP_VAULT_S3_*` (host
+  case, trailing slash, default port, path or virtual addressing, or a bucket already in the endpoint's host) make no copy, and the
+  store says why once at boot, with setting names only (`durableRefusalOf`). Replays are counted per slug on
   `/__operator/tool-failures.json`. A claim is renewed while its run is in flight and released when
   the run ends; `IDEM_INFLIGHT_MAX_MS` (default 2 hours, at least 1000) bounds how long one is held
   for a run whose response never ends (`src/idempotency-store.js`).
@@ -1408,7 +1436,7 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   amount, to whom and `since`, one mail a day in all lists every one owed or on its way (`owedMail`, the store's `owedMail.at`), `sellerAdReview` reads due (refund-pending while an approved one is not finished), and only
   `POST /__operator/seller-ads/refund-approve {"id", "live": true}` sends it (`approveRefund`; without `live` it shows what
   is owed). We name 2 business days for sending the refund of an ad declined or not read in time (the order page, the terms, its mail, the private page, with
-  `SELLER_AD_SEND_EXCEPT` beside it each time) and the terms name 5 for an ad we ended; when the money arrives is never promised: `refundSendBy` is that moment, in business days
+  `SELLER_AD_SEND_EXCEPT` beside it each time) and the terms name 5 for an ad we ended and for a payment turned away when it arrives (`TURNED_AWAY_WHY`: no place, another billing country, another ad of the seller running, sales off, an expired order, another amount; counted from the refund's own `at`, said in its mail and on the private page; never `region`, `wallet` or `second_payment`, which have no time); when the money arrives is never promised: `refundSendBy` is that moment, in business days
   (`src/business-days.js`: Monday to Friday less the US federal holidays, the one count for the page, the mails and the list), from the end of an unread ad's wait however late the job ran, on the
   row as `sendBy` and first in the daily mail, the first due first, marked OVERDUE once it has passed. The first debt is mailed at once, one owed inside the day of a mail is in the next,
   and one server sends it (`owedMail.noting`). The owner approves from a phone (`src/seller-ad-refund-click.js`): each refund that waits has a random 12-character code in that mail
@@ -1451,7 +1479,7 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   (`usdcOfferedAt`); the tax
   number goes to Stripe on a reverse-charge customer. While any record is held, /privacy, the advertising terms and the
   private page stay with the switch off (`sellerAdTextsServed`); their date follows the switch (`src/legal-switch-days.js`),
-  and the advertising terms' date also follows `SELLER_ADS_REVIEW`, whose two settings print different terms (`advertisingTermsDate`).
+  and the advertising terms' date also follows `SELLER_ADS_REVIEW`, whose two settings print different terms (`advertisingTermsDate`), and the day their own words were last written (`SELLER_AD_TERMS_ITEM_DATE`, which that page and an order's `termsDate` alone carry, pinned in `TERMS_ROWS` of `scripts/test-legal-dates.js`).
   A sanctions match from a proven site is a `seller-ad-match` event for review. The router, the index and the
   organic ranking never read the store. An advertiser's words are served only in `sellerProvided`. The pages that tell a
   seller the ad exists print one sentence, `sellerAdMention` / `sellerAdMentionText` (`src/seller-ads-copy.js`), only while

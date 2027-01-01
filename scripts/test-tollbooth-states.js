@@ -270,8 +270,13 @@ class Case {
     book.set(this.pay.nonce, this.b);
     await Promise.all(Array.from({ length: this.between === "copies" ? 3 : 1 }, () => this.send("/a")));
     // What a kill just after the answer leaves: not what a later timer writes.
-    if (this.between === "kill") { await pause(400); if (existsSync(this.file)) copyFileSync(this.file, `${this.file}.killed`); }
+    // The writes the gate makes at once are in by then. When no settlement was
+    // started it makes none, and its timed write (every 5 s) may have come while
+    // the request was counted and not yet answered: the next one has the answer.
+    if (this.between === "kill") { await pause(400); await until(() => this.sorted(), this.b.settles ? 2000 : 15_000); if (existsSync(this.file)) copyFileSync(this.file, `${this.file}.killed`); }
   }
+  /** Whether every request the stats file counts has its answer there too. */
+  sorted() { if (!existsSync(this.file)) return true; const k = JSON.parse(readFileSync(this.file, "utf8")).counters || {}; return (k.requests || 0) === REQUEST_PARTS.reduce((sum, part) => sum + (k[part] || 0), 0); }
   async two() {
     if (this.between === "forgot") { // a restart that finds no file: nothing is known of it
       this.owes();

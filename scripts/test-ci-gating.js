@@ -250,23 +250,26 @@ for (const [name, j] of Object.entries(jobs)) {
   const listing = jobsFor("listing-pass");
   const on = spend.on || spend[true] || {};
   ok(Object.keys(on).sort().join() === "schedule,workflow_dispatch", `spend.yml runs on dispatch and its schedules only: no push or pull_request trigger (${Object.keys(on).join(", ")})`);
-  // Two schedules, each naming its own cron in the gate of the jobs it starts:
-  // the listing pass's, and report-quality's, which starts nothing unless the
+  // Three schedules, each naming its own cron in the gate of the jobs it starts:
+  // the listing pass's, report-quality's, which starts nothing unless the
   // repository variable REPORT_QUALITY_WEEKLY is "on" (2.29.15;
-  // scripts/test-report-quality-cap.js holds its cap and gate).
-  const LISTING_CRON = "53 3 * * 3", QUALITY_CRON = "17 5 * * 1";
+  // scripts/test-report-quality-cap.js holds its cap and gate), and
+  // decide-golden's, the same under DECIDE_GOLDEN_WEEKLY (2.29.22;
+  // scripts/test-decide-golden-cap.js).
+  const LISTING_CRON = "53 3 * * 3", QUALITY_CRON = "17 5 * * 1", GOLDEN_CRON = "41 5 * * 4";
   const LISTING_SCHED = `(github.event_name == 'schedule' && github.event.schedule == '${LISTING_CRON}')`;
   const QUALITY_SCHED = `(github.event_name == 'schedule' && github.event.schedule == '${QUALITY_CRON}' && vars.REPORT_QUALITY_WEEKLY == 'on')`;
-  ok(Array.isArray(on.schedule) && on.schedule.map((x) => x.cron).join("|") === `${LISTING_CRON}|${QUALITY_CRON}`, "spend.yml carries exactly two schedules: the listing pass's and report-quality's");
-  // A scheduled run has no inputs, so only these four jobs may name a
+  const GOLDEN_SCHED = `(github.event_name == 'schedule' && github.event.schedule == '${GOLDEN_CRON}' && vars.DECIDE_GOLDEN_WEEKLY == 'on')`;
+  ok(Array.isArray(on.schedule) && on.schedule.map((x) => x.cron).join("|") === `${LISTING_CRON}|${QUALITY_CRON}|${GOLDEN_CRON}`, "spend.yml carries exactly three schedules: the listing pass's, report-quality's and decide-golden's");
+  // A scheduled run has no inputs, so only these six jobs may name a
   // schedule, each its own cron; every other job stays dispatch-only, and no
   // job starts on a schedule without naming which.
-  const SCHEDULED = { "listing-pass": LISTING_SCHED, "listing-pass-report": LISTING_SCHED, "report-quality": QUALITY_SCHED, "report-quality-page": QUALITY_SCHED };
+  const SCHEDULED = { "listing-pass": LISTING_SCHED, "listing-pass-report": LISTING_SCHED, "report-quality": QUALITY_SCHED, "report-quality-page": QUALITY_SCHED, "decide-golden": GOLDEN_SCHED, "decide-golden-page": GOLDEN_SCHED };
   for (const [name, j] of Object.entries(spend.jobs || {})) {
     const cond = String(j.if || "");
     const sched = /github\.event_name == 'schedule'/.test(cond);
     ok(sched === (name in SCHEDULED), `${name}: ${sched ? "runs" : "does not run"} on a weekly schedule`);
-    if (sched) ok(cond.includes(SCHEDULED[name]) && (cond.match(/github\.event_name == 'schedule'/g) || []).length === 1 && (cond.match(/github\.event\.schedule == /g) || []).length === 1, `${name}: its schedule clause names its own cron${name.startsWith("report-quality") ? " and the switch" : ""}, and no other`);
+    if (sched) ok(cond.includes(SCHEDULED[name]) && (cond.match(/github\.event_name == 'schedule'/g) || []).length === 1 && (cond.match(/github\.event\.schedule == /g) || []).length === 1, `${name}: its schedule clause names its own cron${/^(report-quality|decide-golden)/.test(name) ? " and the switch" : ""}, and no other`);
   }
   const choices = on.workflow_dispatch?.inputs?.job?.options || [];
   ok(on.workflow_dispatch?.inputs?.job?.type === "choice" && on.workflow_dispatch?.inputs?.job?.required === true && choices.includes("listing-pass") && choices.includes("mint-bazaar-rows"), "a required job choice picks the spend job");
@@ -274,7 +277,7 @@ for (const [name, j] of Object.entries(jobs)) {
     const own = Object.entries(jobsFor(c).jobs);
     // The listing pass and report-quality also run on their own weekly schedule (asserted above).
     const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const schedOf = c === "listing-pass" ? LISTING_SCHED : c === "report-quality" ? QUALITY_SCHED : null;
+    const schedOf = c === "listing-pass" ? LISTING_SCHED : c === "report-quality" ? QUALITY_SCHED : c === "decide-golden" ? GOLDEN_SCHED : null;
     const gate = schedOf ? `\\(?inputs\\.job == '${c}' \\|\\| ${esc(schedOf)}\\)?` : `inputs\\.job == '${c}'`;
     // A page job also waits on its spending job having started (approval given).
     ok(own.length >= 1 && own.every(([, j]) => new RegExp(`^(always\\(\\) && )?${gate}( && needs\\.[a-z-]+\\.outputs\\.started == 'true')?$`).test(String(j.if || ""))), `choice ${c} runs only its own job(s), each gated on the choice`);

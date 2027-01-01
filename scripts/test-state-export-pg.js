@@ -66,17 +66,26 @@ try {
   const bookOut = JSON.parse(readFileSync(join(out, "referral-settlements"), "utf8"));
   ok(bookOut.entries?.k1?.state === "charged-undelivered" && bookOut.sold?.k0?.tx === "0x1" && Array.isArray(bookOut.resolved) && !readdirSync(out).includes("referral-settlements.rows"), "the referral book's rows are exported folded into its one document, with no directory of their own");
 
-  // The money figures: file-mode readers on the export against the database.
-  const summary = (mode) => {
+  // The money figures: file-mode readers on the export against the database,
+  // both read at one instant (the children run seconds apart, and the figures
+  // are windows and ages counted back from now: scripts/lib/cutover-summary.mjs).
+  const AT = String(Date.now());
+  const summary = (mode, at = AT) => {
     const env = mode === "file"
-      ? { ...fileEnv, CUTOVER_MODE: "file", SALES_LEDGER_DB: join(out, "agent402-sales.db"), REFUND_DB_DIR: out, DECIDE_LEDGER_DB: join(out, "agent402-decide.db") }
-      : { ...dbEnv, CUTOVER_MODE: "pg", CUTOVER_KEEP_SCHEMA: "1", SALES_LEDGER_DB: join(empty, "agent402-sales.db"), REFUND_DB_DIR: empty, DECIDE_LEDGER_DB: join(empty, "agent402-decide.db") };
+      ? { ...fileEnv, CUTOVER_NOW_MS: at, CUTOVER_MODE: "file", SALES_LEDGER_DB: join(out, "agent402-sales.db"), REFUND_DB_DIR: out, DECIDE_LEDGER_DB: join(out, "agent402-decide.db") }
+      : { ...dbEnv, CUTOVER_NOW_MS: at, CUTOVER_MODE: "pg", CUTOVER_KEEP_SCHEMA: "1", SALES_LEDGER_DB: join(empty, "agent402-sales.db"), REFUND_DB_DIR: empty, DECIDE_LEDGER_DB: join(empty, "agent402-decide.db") };
     const r = run(["scripts/lib/cutover-summary.mjs", "with-decide"], env);
     try { const j = childJson(r.stdout); delete j.mode; return j; } catch { return { error: r.stderr.slice(-300) }; }
   };
   const fileFig = summary("file"), dbFig = summary("pg");
+  ok(fileFig.at === Number(AT) && dbFig.at === Number(AT), `both modes read their figures at the one instant the test named (${fileFig.at}, ${dbFig.at})`);
   ok(!fileFig.error && fileFig.rows?.sales === 605 && fileFig.refunds?.count === 262, `file mode on the export reads every sale and refund (${JSON.stringify(fileFig.rows || fileFig.error)})`);
   ok(JSON.stringify(fileFig) === JSON.stringify(dbFig), `counts and money totals equal in both modes${JSON.stringify(fileFig) === JSON.stringify(dbFig) ? "" : `:\n  file ${JSON.stringify(fileFig).slice(0, 400)}\n  db   ${JSON.stringify(dbFig).slice(0, 400)}`}`);
+  // CONTROL: the instant is part of the figures. The same export read an hour
+  // later gives other figures, so two reads a moment apart could differ too.
+  const laterFig = summary("file", String(Number(AT) + 3_600_000));
+  delete laterFig.at;
+  ok(!laterFig.error && JSON.stringify(laterFig) !== JSON.stringify({ ...fileFig, at: undefined }), "control: the same export read an hour later gives other figures (an age or a window moved), which is why both modes are read at one instant");
 
   // Every store boots in file mode on the export, and the boot changes no ledger row.
   const boot = run(["scripts/lib/state-stores.mjs", "boot", out], fileEnv);

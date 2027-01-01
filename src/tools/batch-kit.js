@@ -191,7 +191,7 @@ export function batchDiscountText(env = process.env) {
   const bps = batchDiscountBps(env), min = batchDiscountMinItems(env);
   if (!bps || min > batchMaxItems(env)) return "";
   const pct = String(Number((bps / 100).toFixed(2)));
-  return `${pct}% off each input when a call holds ${min} or more inputs`;
+  return `${pct}% off the total when a call holds ${min} or more inputs, rounded up to the next $0.001`;
 }
 /** One call's price: { totalMicro, listMicro, discountBps } for `items` inputs of a tool at `unitMicro`. */
 export function batchPriceOf(slug, unitMicro, items, env = process.env) {

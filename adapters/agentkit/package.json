@@ -1,6 +1,6 @@
 {
   "name": "agent402-action-provider",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Agent402 action provider for use with AgentKit (Agentic Finance over x402 or MPP): find and call Agent402's 500+ pay-per-call web tools, paid in USDC on Base from the agent's wallet or with a prepaid credits key. Formerly agent402-agentkit.",
   "type": "module",
   "main": "index.js",
@@ -49,7 +49,7 @@
   },
   "homepage": "https://agent402.tools",
   "dependencies": {
-    "agent402-client": ">=0.15.3 <1.0.0"
+    "agent402-client": ">=1.0.0 <2.0.0"
   },
   "peerDependencies": {
     "@coinbase/agentkit": ">=0.10.0 <1",

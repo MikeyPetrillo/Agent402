@@ -1,6 +1,6 @@
 {
   "name": "agent402-mcp",
-  "version": "0.25.3",
+  "version": "0.25.4",
   "mcpName": "tools.agent402/agent402",
   "author": "Havok Holdings LLC (formerly CardHavok LLC) <mike@agent402.tools> (https://agent402.tools)",
   "homepage": "https://agent402.tools",
@@ -104,7 +104,7 @@
     "@x402/evm": "2.35.0",
     "@x402/fetch": "2.35.0",
     "@x402/svm": "2.35.0",
-    "mppx": "0.24.3",
+    "mppx": "0.26.0",
     "viem": "2.58.10"
   },
   "overrides": {

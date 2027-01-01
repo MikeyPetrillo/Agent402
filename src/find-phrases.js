@@ -122,7 +122,7 @@ export const FIND_PHRASES = Object.freeze({
   "search-videos": "find a tutorial clip online; look for youtube clips on a topic; find recorded talks about a subject",
   "search-suggest": "suggest completions as i type; what might the user be trying to look up; related topics for a partial word",
   "answer": "just tell me the answer with sources; ask a factual question about current events; who won the game last night; quick fact with references",
-  "multi-search": "look up several topics at once; run many queries in one go; research five questions together cheaply",
+  "multi-search": "look up several topics at once; run many queries in one go; research five questions together in one request",
   "pdf-info": "how many pages does this pdf have; who wrote this pdf; is this pdf password protected; when was this pdf created",
   "pdf-merge": "join several pdfs into a single file; put two reports together; append one pdf to another; staple scanned files together",
   "pdf-extract-pages": "keep only pages 2 to 5 of a pdf; cut a chapter out of a pdf; break up a large pdf; save one page as its own file",

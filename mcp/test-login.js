@@ -184,6 +184,13 @@ try {
     ok(r.code === 0 && r.out.includes(stored(r.dir)) && (r.out.match(/a402_/g) || []).length === 1, "--show prints the key once; --email and --yes answer the questions");
   }
 
+  // ---- what a balance holds is cut to cents, never rounded up -----------------
+  {
+    reset({ balances: [{ keyId: KEY_A, balanceUsd: 1.996 }, { keyId: KEY_B, balanceUsd: 4.35 }] });
+    const r = await login([EMAIL, CODE, "1", "yes"]);
+    ok(r.out.includes(`${KEY_A}: $1.99`) && r.out.includes(`${KEY_B}: $4.35`) && r.out.includes(`Balance ${KEY_A} holds $1.99.`) && !r.out.includes("$2.00"), "$1.996 reads $1.99 in the list and the line after it");
+  }
+
   // ---- wrong code, then the right one; a spent code stops --------------------
   {
     reset();

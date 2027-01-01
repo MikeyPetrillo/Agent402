@@ -13,6 +13,8 @@ Formerly `agent402-agentkit`: the same API under a new name. Change the dependen
 
 > **Agent402 is the applied layer of [Agentic Finance](https://agent402.tools/agentic-finance)** - agents that pay and get paid on their own over the two open wires, [x402](https://x402.org) and MPP.
 
+> **Breaking in 0.6.0:** the error code `"WALLET_REQUIRED"` is now `"PAYMENT_SETUP_REQUIRED"`. See [When a call fails](#when-a-call-fails).
+
 ## Install
 
 ```bash
@@ -135,7 +137,7 @@ with a flag, pass the key there too, or no key is used and a warning says so.
 
 ## When a call fails
 
-`agent402_call` throws, and AgentKit's framework bindings hand the message to the model. The error is an `Agent402Error` of `agent402-client` (re-exported here), so code that wraps the action can branch on `e.code`: `INSUFFICIENT_FUNDS` (the wallet holds too little; `e.needs` names the network, asset and amount), `PAYMENT_REFUSED` (with `e.credits` true, the credits balance is too low or a limit refused the call: see `e.balancePage`), `WALLET_REQUIRED`, `BAD_INPUT` (a required field is missing or the server refused the input; nothing was signed for an input the route's own schema shows incomplete), `UNKNOWN_TOOL`, `SPENDING_LIMIT`, `SERVER_ERROR`. Each carries `status`, `reason`, `body` and `paid`. An unfunded attempt on the built-in host does not count against the spending caps.
+`agent402_call` throws, and AgentKit's framework bindings hand the message to the model. The error is an `Agent402Error` of `agent402-client` (re-exported here), so code that wraps the action can branch on `e.code`: `INSUFFICIENT_FUNDS` (the wallet holds too little; `e.needs` names the network, asset and amount), `PAYMENT_REFUSED` (with `e.credits` true, the credits balance is too low or a limit refused the call: see `e.balancePage`), `PAYMENT_SETUP_REQUIRED`, `BAD_INPUT` (a required field is missing or the server refused the input; nothing was signed for an input the route's own schema shows incomplete), `UNKNOWN_TOOL`, `SPENDING_LIMIT`, `SERVER_ERROR`. Each carries `status`, `reason`, `body` and `paid`. An unfunded attempt on the built-in host does not count against the spending caps. `e.code` is `PAYMENT_SETUP_REQUIRED` when a tool needs a way to pay. A credits key, bought by card, pays for most paid tools. A few take only a wallet. **Breaking in 0.6.0:** `e.code` was `"WALLET_REQUIRED"`. This version needs `agent402-client` 1.0.0 or later, and earlier versions of this package keep the earlier client and the earlier code. Code that compares `e.code` with the string `"WALLET_REQUIRED"`, or uses that string as a `switch` case, stops matching once you update: compare with `"PAYMENT_SETUP_REQUIRED"`. Code that checks `instanceof WalletRequiredError`, `e.name` or `ERROR_CODES.WalletRequiredError` keeps working. The old string is on the error as `e.legacyCode`.
 
 ## Example: buy data, ship it to Base
 

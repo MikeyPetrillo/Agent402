@@ -179,6 +179,35 @@ export async function topicCases({ cr, buy, ok }) {
       `a tool that also counts under a second topic is refused when either is ticked, in a sentence true of each, and a tool that runs it inherits the second topic (${read} read${wrong.length ? `; ${wrong.slice(0, 3).join(" | ")}` : ""})`);
     await tick(K, []);
   }
+  // ---- the second topics added in 2.29.22: one tool of each kind -----------------------
+  {
+    const alsoText = (id) => `For the "May not buy" list, this tool also counts as "${label(id)}", a topic this balance blocks. Change the list on the balance page.${NOT_CHARGED}`;
+    // [tool, the topic it is filed under, the topic it also counts under]
+    const rows = [["embed", "ai", "llm"], ["research", "llm", "ai"], ["time-convert", "time", "date-time"], ["iso-week", "date-time", "time"], ["onramp-link", "wallet", "crypto"], ["x402-quote", "payments", "crypto"], ["wallet-balance", "crypto", "wallet"]];
+    const wrong = [], b0 = await bal(K);
+    for (const [slug, filed, second] of rows) {
+      if (defOf(slug)?.category !== filed) { wrong.push(`${slug} is not filed under ${filed}`); continue; }
+      // Neither tick lets it run: the filed topic refuses it as before, the second one refuses it too.
+      await tick(K, [filed]);
+      const a1 = await call(K, slug);
+      await tick(K, [second]);
+      const a2 = await call(K, slug);
+      await tick(K, [filed, second]);
+      const both = await call(K, slug);
+      if (!(refused(a1, filed) && a1.body.error === ownText(filed) && !("categoryAlso" in a1.body))) wrong.push(`${slug} with ${filed} ticked: ${a1.went ? "ran" : JSON.stringify(a1.body).slice(0, 160)}`);
+      if (!(refused(a2, second) && a2.body.error === alsoText(second) && a2.body.categoryAlso === true && !("blockedTool" in a2.body))) wrong.push(`${slug} with ${second} ticked: ${a2.went ? "ran" : JSON.stringify(a2.body).slice(0, 160)}`);
+      if (!(refused(both, filed) && both.body.error === ownText(filed))) wrong.push(`${slug} with both ticked: ${both.went ? "ran" : JSON.stringify(both.body).slice(0, 160)}`);
+      for (const r of [a1, a2, both]) if (r.went) await end(K, r);
+    }
+    // A pack that runs one of them is refused for the second topic too, naming the tool.
+    await tick(K, ["date-time"]);
+    const pack = await call(K, "skill-timezone-planner");
+    if (pack.went) await end(K, pack);
+    const b1 = await bal(K);
+    ok(wrong.length === 0 && refused(pack, "date-time") && pack.body.categoryAlso === true && (ALSO_COUNTS_UNDER[pack.body.blockedTool] || []).includes("date-time") && b1.balanceUsd === b0.balanceUsd && b1.heldUsd === 0 && b1.calls === b0.calls,
+      `one tool of each kind added in 2.29.22 is refused under its filed topic as before and under its second topic too, with nothing held or charged, and a pack that runs one is refused with it${wrong.length ? ` - ${wrong.join(" | ")}` : ` (${rows.length} tools; pack: ${pack.body?.error})`}`);
+    await tick(K, []);
+  }
   // ---- a chat call that asks for a web search or a page read ---------------------------
   {
     const web = defOf("search").category, chat = defOf("v1-chat-pro").category;

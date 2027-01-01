@@ -31,7 +31,7 @@ import { wholeAnswer, OwedAnswers } from "./whole-answer.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS } from "./async-job.js";
 export { AsyncJobPendingError } from "./async-job.js";
 import { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, InsufficientFundsError, PaymentRefusedError, BadInputError, FUNDING_REASONS, errorOfAnswer, errorClassFor, answerGoneWords, agent402ErrorOf, saysNotCharged, isNetworkFailure, noteHost, creditsRefusal, repeatNote } from "./errors.js";
-export { Agent402Error, ERROR_CODES, WalletRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, FUNDING_REASONS, errorClassFor, errorOfAnswer, agent402ErrorOf, isNetworkFailure, saysNotCharged, noteHost, toolErrorResult } from "./errors.js";
+export { Agent402Error, ERROR_CODES, PAYMENT_SETUP_REQUIRED, WALLET_REQUIRED, WalletRequiredError, PaymentSetupRequiredError, SpendingLimitError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, FUNDING_REASONS, errorClassFor, errorOfAnswer, agent402ErrorOf, isNetworkFailure, saysNotCharged, noteHost, toolErrorResult } from "./errors.js";
 // AsyncJobPendingError lives in async-job.js, a file kept identical to the
 // MCP package's copy, so it joins the family here: its class and prototype
 // are parented to Agent402Error (its constructor's super call then runs the
@@ -61,7 +61,7 @@ export { MAX_POW_DIFFICULTY, MAX_POW_TRIES_FACTOR, solvePowAsync } from "./pow-s
 // `User-Agent: agent402-client/<version>` - a standard header, no extra
 // network calls - so a seller can attribute traffic (and settled payments)
 // to this SDK. Product token only; nothing about the caller rides along.
-const VERSION = "0.16.0";
+const VERSION = "1.0.0";
 const USER_AGENT = `agent402-client/${VERSION}`;
 // A package built on this SDK (an adapter) names itself first: its own
 // product token, then this one. Anything that is not one well-formed token

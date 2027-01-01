@@ -25,6 +25,26 @@ import { RECHECK_STATUSES, RECHECK_NOT_MEASURED_REASONS, RECHECK_PATH, WINDOW_DA
 
 export const STATUS_WORDS_PATH = "/sell/status-words";
 export const SELLER_STATUS_PATH = "/marketplace/seller";
+
+// Moving hosts, as /sell and every status page say it. The proofs and what
+// each one does are succeedsOrigin's and registerOriginNow's (src/x402-index.js,
+// whose SUCCESSION_PATH the file's path is held to by the test): either proof
+// carries the first-listed date (src/stats.js recordSellerRegistrationSeen)
+// and nothing else, and only the two files replace the old listing.
+export const MOVE_FILE_PATH = "/.well-known/agent402-succession";
+export const MOVE_PROOF_HTML = `Prove the move in one of two ways. Serve a JSON file at <code>${MOVE_FILE_PATH}</code> on each host: <code>{"succeeds":"https://YOUR-OLD-HOST"}</code> on the new one and <code>{"succeededBy":"https://YOUR-NEW-HOST"}</code> on the old one. Or have both hosts ask for payment to the same wallet address on the same network.`;
+export const MOVE_RESULT_HTML = "Only the date you were first listed carries over. With the two files, the new listing also replaces the old one, whose status page then says where it went; keep both files up. With the shared wallet alone, the old listing stays as it is.";
+/** Where the status page's form sends a caller back to: the fixed prefix and
+ *  the one name after it, percent-encoded whole. Built from the decoded name,
+ *  never from the request path as it came, so the address always stays on
+ *  this host whatever slashes, backslashes or dots the name holds. A name
+ *  with a bad escape is encoded as it came. */
+export function sellerStatusReturnPath(requestPath) {
+  const tail = String(requestPath || "").slice(SELLER_STATUS_PATH.length + 1);
+  let name = tail;
+  try { name = decodeURIComponent(tail); } catch { /* a bad escape: the text as it came, encoded below */ }
+  return `${SELLER_STATUS_PATH}/${encodeURIComponent(name)}`;
+}
 /** A host or path seller as the status page names it: no scheme, no query
  *  or fragment, no trailing slash. Reads its text in one pass (a pattern
  *  anchored at the end rereads a long run of slashes). */
@@ -244,7 +264,9 @@ export const ROUTER_VERDICT_ACTIONS = Object.freeze(Object.keys(DISPATCH_REASONS
 const escAttr = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 export const SELLER_LOOKUP_CSS = `.ss-form{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:0 0 var(--sp-4);max-width:560px}
 .ss-form input{flex:1;min-width:0;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3)}
-.ss-form label{flex-basis:100%;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint)}`;
+.ss-form label{flex-basis:100%;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint)}
+.ss-form .ss-check{display:flex;gap:var(--sp-2);align-items:flex-start;color:var(--ink)}
+.ss-form .ss-check input{flex:none}`;
 export function sellerLookupForm({ value = "", id = "ss-host", label = "Your API's host" } = {}) {
   return `<form class="ss-form" method="get" action="${SELLER_STATUS_PATH}" role="search">
   <label for="${escAttr(id)}">${escAttr(label)}</label>

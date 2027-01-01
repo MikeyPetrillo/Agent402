@@ -13,7 +13,7 @@
 //     unset (control: a malformed key is still named).
 //
 //   node mcp/test-bundle.js   (also run by mcp/test.js)
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -121,10 +121,20 @@ try {
     const e = { PATH: process.env.PATH, AGENT402_URL: `http://127.0.0.1:${stub.address().port}`, AGENT402_KEY_STORE: "off", AGENT402_CONFIG_DIR: cfg, AGENT402_TELEMETRY: "off" };
     const c = new Client({ name: "agent402-bundle-start-test", version: "0.0.0" });
     let started = null;
+    // What the server wrote before it stopped goes in the failure: a missing
+    // dependency (this package was never installed: npm --prefix mcp ci) reads
+    // as "Connection closed" without it.
+    let said = "";
     try {
-      await c.connect(new StdioClientTransport({ command: process.execPath, args: [join(unpacked, "server", "index.js")], env: e, stderr: "pipe" }));
+      const transport = new StdioClientTransport({ command: process.execPath, args: [join(unpacked, "server", "index.js")], env: e, stderr: "pipe" });
+      transport.stderr?.on("data", (b) => { if (said.length < 4000) said += b; });
+      await c.connect(transport);
       started = { version: c.getServerVersion()?.version, tools: (await c.listTools()).tools.length };
-    } catch (err) { started = { error: String(err?.message || err) }; } finally { await c.close().catch(() => {}); }
+    } catch (err) {
+      await new Promise((r) => setTimeout(r, 200)); // the last of its stderr
+      const why = /^Error \[[A-Z_]+\][^\n]*/m.exec(said)?.[0] || said.trim().split("\n").slice(-3).join(" | ");
+      started = { error: String(err?.message || err), stderr: why.slice(0, 400), ...(existsSync(join(HERE, "node_modules")) ? {} : { missing: "mcp/node_modules (run: npm --prefix mcp ci)" }) };
+    } finally { await c.close().catch(() => {}); }
     ok(!started.error && String(started.version || "").startsWith(pkg.version) && started.tools > 0, `the unpacked bundle starts and lists its tools at this version (${JSON.stringify(started)})`);
     const { spawnSync } = await import("node:child_process");
     const help = spawnSync(process.execPath, [join(unpacked, "server", "index.js"), "setup", "--help"], { env: e, encoding: "utf8" });

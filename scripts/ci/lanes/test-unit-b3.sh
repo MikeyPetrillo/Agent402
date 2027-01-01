@@ -153,5 +153,7 @@ t node scripts/test-push-alert.js
 t node scripts/test-rollback-plan.js
 # The report-quality run's spend cap (list prices; a report past it is not asked for and the run fails) and its weekly schedule, off unless REPORT_QUALITY_WEEKLY is on; the listing pass keeps its own schedule (offline, nothing spent)
 t node scripts/test-report-quality-cap.js
+# The golden run of /api/decide: its spending cap on metered cost (an unmetered call counts at the ceiling), its pass floor, and its weekly schedule, off unless DECIDE_GOLDEN_WEEKLY is on (stub target on loopback, nothing spent)
+t node scripts/test-decide-golden-cap.js
 # No number a caller sends holds the process: every free tool on its example with each number replaced by zero, negatives, fractions and huge ones, in worker threads with a deadline (offline)
 t node scripts/test-free-tier-endless.js

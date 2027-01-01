@@ -34,8 +34,9 @@
 
 import { maxOf, minOf } from "../spread-safe.js";
 import { cgGet, knownIdGate, ID_LIST_TTL_MS, reduceTickers, COIN_TICKERS_QUERY } from "./crypto-markets-kit.js";
+import { venueFundingIntervals } from "./derivatives-kit.js";
 import { cgScopeAll, cgReserveUnconfirmed } from "./coingecko-rate.js";
-import { attribute, creditAnswers, COINGECKO_CREDIT } from "../data-attribution.js";
+import { attribute, creditAnswers, COINGECKO_CREDIT, HYPERLIQUID_ATTRIBUTION } from "../data-attribution.js";
 import { markResaleComputed, markResaleCleared, MARKET_DATA_CLEARANCE } from "../resale-terms.js";
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget } from "../upstream-deadline.js";
 import { partialFields } from "../partial-answer.js";
@@ -195,11 +196,13 @@ const memoCounts = { computed: 0, kept: 0 };
 const docNumbers = new WeakMap(); // a cached document -> its number (the map holds no document alive)
 let docCount = 0;
 const docNumber = (doc) => { let n = docNumbers.get(doc); if (n === undefined) { n = ++docCount; docNumbers.set(doc, n); } return n; };
-function answerOnce(question, reads, compute) {
+/** `keep: false`: an answer a source is missing from is worked out each time, never kept. */
+function answerOnce(question, reads, compute, { keep = true } = {}) {
   // cgGet hands back objects and lists only; anything else is an upstream failure, never a TypeError here.
   if (reads.some((r) => r.data === null || typeof r.data !== "object")) throw bad("Market data upstream returned an unexpected shape", 502);
   const stamp = reads.map((r) => docNumber(r.data)).join("|");
   const head = { source: SOURCE, fetchedAt: oldest(reads), cached: allCached(reads) };
+  if (!keep) return { ...head, ...compute() };
   const hit = answerMemo.get(question);
   if (hit && hit.stamp === stamp) { memoCounts.kept++; return { ...head, ...JSON.parse(hit.json) }; }
   const answer = compute();
@@ -255,12 +258,46 @@ export const FUNDING_PER_PAGE = 250;
 export const FUNDING_PAGE_CAP = 24;
 /** A page after the first is not started with less than this left in the call's budget. */
 const FUNDING_PAGE_FLOOR_MS = 3_000;
-const FUNDING_INTERVALS_PER_YEAR = 3 * 365;
+// ONE BASIS FOR EVERY VENUE. The source passes on each venue's own rate, and a
+// venue's rate covers one, four or eight hours (Hyperliquid's is hourly,
+// Binance's and Bybit's are 8-hour on some contracts and 4-hour on others), so
+// every rate is put on 8 hours before any figure is worked out from it. Until
+// 2026-12-31 each was read as an 8-hour rate, and an hourly venue came out
+// eight times too small. The hours come from one of two places, and a venue
+// with neither is never guessed at: it is counted, named, and kept out of
+// every figure made from rates.
+//   - FUNDING_HOURS_BY_DOCS: the venue's own documentation fixes one figure
+//     for all its perpetuals (read 2026-12-31).
+//   - Hyperliquid's API states the hours of the matching Binance and Bybit
+//     USDT contract, coin by coin (venueFundingIntervals); a USDC or
+//     coin-margined contract there is not one it names.
+const FUNDING_BASIS_HOURS = 8;
+const FUNDING_BASIS_PER_YEAR = (24 / FUNDING_BASIS_HOURS) * 365;
+export const FUNDING_HOURS_BY_DOCS = Object.freeze({
+  "Hyperliquid (Futures)": 1, // hyperliquid.gitbook.io/hyperliquid-docs/trading/funding: "paid every hour"
+  "dYdX Chain": 1,            // docs.dydx.xyz/concepts/trading/funding: charged "every hour", the rate is per hour
+  "Deribit": 8,               // docs.deribit.com public/ticker: funding_8h, the rate the source passes on
+});
+const FUNDING_HOURS_FROM = Object.freeze({ "Binance (Futures)": "binance", "Bybit (Futures)": "bybit" });
+const docHours = (venue) => (Object.hasOwn(FUNDING_HOURS_BY_DOCS, venue) ? FUNDING_HOURS_BY_DOCS[venue] : null);
+let docHoursOf = docHours;
+/** The hours a venue's rate covers and where that is stated, or null. */
+export function fundingHoursOf({ venue, symbol, coin }, stated) {
+  const documented = docHoursOf(venue);
+  if (documented) return { hours: documented, from: "venue documentation" };
+  if (!Object.hasOwn(FUNDING_HOURS_FROM, venue) || symbol !== `${coin}USDT`) return null;
+  // Hyperliquid writes a thousand-unit contract "kPEPE"; the venues write "1000PEPE".
+  const name = coin.startsWith("1000") ? `K${coin.slice(4)}` : coin;
+  const hours = stated?.[name]?.[FUNDING_HOURS_FROM[venue]];
+  return hours > 0 ? { hours, from: "Hyperliquid API" } : null;
+}
+/** What an answer says when the source of the Binance and Bybit hours could not be read and no copy is kept. */
+const HOURS_UNREAD = Object.freeze({ read: false, note: "Hyperliquid's list of the hours that Binance and Bybit funding rates cover could not be read for this answer, so those venues' rates are left out of the funding figures and counted under `hoursUnknown`." });
 /** A venue whose annualized rate reaches this, either sign, is flagged. */
 const FUNDING_EXTREME_ANNUAL_PCT = 50;
 /** Open interest summed over the venues kept, answered as a band. */
 const OPEN_INTEREST_TIERS = Object.freeze([[1e8, "under $100M"], [1e9, "$100M to $1B"], [1e10, "$1B to $10B"], [Infinity, "$10B or more"]]);
-const FUNDING_METHOD = "Computed over the perpetual venues kept (live, carrying a funding rate, at or above the open-interest floor). funding.oiWeightedPct: mean funding per interval weighted by each venue's open interest; medianPct, dispersionPct (highest less lowest venue), stdevPct (sample standard deviation) and positiveVenueSharePct are over the venues; annualized figures are the per-interval rate x 1095 (3 intervals a day). Per venue: annualizedPct is its rate x 1095 rounded to 0.01; vsMedianPct is its rate less the median; percentile is the share of venues at or below its rate; openInterestSharePct is its share of the venues' open interest; basisVsMedianPct is its basis less the median basis. basis.rangePct is the widest basis less the narrowest. openInterest.tier bands the venues' summed open interest; hhi is the Herfindahl index of the open-interest shares (0-10000). Flags: wide-dispersion (spread above 0.05% per interval, 3+ venues), funding-sign-split (25-75% of 4+ venues positive), concentrated-open-interest (one venue above 50%); per venue extreme-positive-funding or extreme-negative-funding (annualized 50% or more either way) and far-from-median (more than 0.05% per interval from the median, 3+ venues).";
+const FUNDING_METHOD = "Computed over the perpetual venues kept (live, carrying a funding rate, at or above the open-interest floor). A venue's rate covers a set number of hours, often one, four or eight; rateHours is that figure and rateHoursFrom says who states it (the venue's documentation, or Hyperliquid's API for the matching Binance or Bybit USDT contract). Every rate with known hours is first put on 8 hours: rate x 8 / rateHours. A venue whose hours no source we read states is counted in hoursUnknown and left out of every figure made from rates. Over the venues with known hours: funding.oiWeightedPct is the mean 8-hour rate weighted by open interest; medianPct, dispersionPct (highest less lowest venue) and stdevPct (sample standard deviation) are over the venues; annualized figures are the 8-hour rate x 1095. funding.coverage counts those venues and their share of the open interest. positiveVenueSharePct is over every venue kept, since a sign needs no hours. Per venue: annualizedPct is its 8-hour rate x 1095 rounded to 0.01; vsMedianPct is its 8-hour rate less the median; percentile is the share of venues with known hours at or below its rate; openInterestSharePct is its share of the venues' open interest; basisVsMedianPct is its basis less the median basis. basis.rangePct is the widest basis less the narrowest. openInterest.tier bands the venues' summed open interest; hhi is the Herfindahl index of the open-interest shares (0-10000). Flags: wide-dispersion (spread above 0.05% per 8 hours, 3+ venues), partial-coverage (the venues with known hours hold under half of the open interest), funding-sign-split (25-75% of 4+ venues positive), concentrated-open-interest (one venue above 50%); per venue extreme-positive-funding or extreme-negative-funding (annualized 50% or more either way) and far-from-median (more than 0.05% per 8 hours from the median, 3+ venues).";
 function perpFields(t) {
   if (!t || typeof t !== "object" || t.contract_type !== "perpetual" || t.expired_at != null) return null;
   const f = num(t.funding_rate), oi = num(t.open_interest);
@@ -434,7 +471,12 @@ async function readPerpPages(minOi, mayPage = null) {
 }
 /** A list answer's partial fields, marked partial too when the scan ended early. */
 const withScan = (fields, scan) => (scan.complete ? fields : { ...fields, complete: false, truncated: true });
-const perpRow = (a) => ({ venue: a[0], symbol: a[1], coin: a[2], funding: a[3], oi: a[4], basis: a[5], volume: a[6] });
+/** One venue's row. `funding` is its rate on 8 hours, null while its hours are not known; `sign` needs none. */
+const perpRow = (a, stated) => {
+  const known = fundingHoursOf({ venue: a[0], symbol: a[1], coin: a[2] }, stated);
+  return { venue: a[0], symbol: a[1], coin: a[2], positive: a[3] > 0, funding: known ? (a[3] * FUNDING_BASIS_HOURS) / known.hours : null, hours: known?.hours ?? null, hoursFrom: known?.from ?? null, oi: a[4], basis: a[5], volume: a[6] };
+};
+const hoursKnown = (r) => r.funding != null;
 
 function fundingStats(rows) {
   const f = rows.map((r) => r.funding);
@@ -447,7 +489,6 @@ function fundingStats(rows) {
     min: minOf(f),
     max: maxOf(f),
     stdev: stdev(f),
-    positiveShare: (f.filter((x) => x > 0).length / f.length) * 100,
   };
 }
 
@@ -458,7 +499,7 @@ const fundingScreener = {
   category: "crypto",
   price: "$0.005",
   description:
-    "Perpetual funding for one coin across every listed derivatives venue, computed in one call: open-interest-weighted and median funding, the dispersion between the highest and lowest venue, annualized carry, the share of venues paying positive funding, cross-venue basis, an open-interest size tier and how concentrated open interest is, with the highest and lowest venues ranked against the median: each venue's annualized rate (per-interval rate x 1095, rounded to 0.01), its gap to the median, its percentile among the venues, its share of open interest, its basis against the median basis and flags for extreme funding. Every figure is computed here, and the `method` field states each formula. Omit `coin` for a board of coins ranked by open interest, dispersion or funding. Venues under the open-interest floor are left out. Flags name measured conditions (wide dispersion, a sign split, concentrated open interest, extreme funding). Deterministic code over market data; refreshed every 30 minutes. " + unreadShareRule("pages"),
+    "Perpetual funding for one coin across the listed derivatives venues, each rate with known hours put on 8 hours first: open-interest-weighted and median funding, the dispersion between the highest and lowest venue, annualized carry, the share of venues paying positive funding, cross-venue basis, an open-interest size tier and open-interest concentration. The highest and lowest venues are ranked against the median, each with its annualized rate (8-hour rate x 1095), the hours its own rate covers and who states them, its gap to the median, percentile, share of open interest and basis gap. Venues pay funding at different intervals, often every one, four or eight hours. One whose hours no source here states is counted in `hoursUnknown`, never guessed, and left out of the funding figures. Those left out can hold most of the open interest (`funding.coverage`). Omit `coin` for a board of coins ranked by open interest, dispersion or funding. The `method` field states each formula and flag. Deterministic code over market data; refreshed every 30 minutes. " + unreadShareRule("pages"),
   tags: ["crypto", "derivatives", "perpetuals", "funding", "funding-rate", "basis", "carry", "screener", "cross-exchange"],
   discovery: {
     input: { coin: "ETH" },
@@ -475,12 +516,13 @@ const fundingScreener = {
         source: "coingecko", fetchedAt: "2026-11-16T12:00:00.000Z", cached: false,
         mode: "coin", coin: "ETH", venues: 42, minOpenInterestUsd: 1000000,
         complete: true, truncated: false, scan: { pagesRead: 18, pageCap: FUNDING_PAGE_CAP, stoppedBy: "floor", complete: true },
-        funding: { unit: "percent per funding interval", oiWeightedPct: -0.0021, medianPct: -0.0034, dispersionPct: 0.0335, stdevPct: 0.0061, positiveVenueSharePct: 31, annualizedOiWeightedPct: -2.2995, annualizedMedianPct: -3.723, annualizationAssumes: "8-hour funding intervals (3 a day); venues with other intervals differ" },
+        funding: { unit: "percent per 8 hours", oiWeightedPct: 0.0041, medianPct: 0.0026, dispersionPct: 0.0145, stdevPct: 0.0061, positiveVenueSharePct: 31, annualizedOiWeightedPct: 4.4895, annualizedMedianPct: 2.847, coverage: { venues: 5, openInterestSharePct: 25.4 } },
+        hoursUnknown: { venues: 37, openInterestSharePct: 74.6, largest: [{ venue: "Third Futures", symbol: "ETH-USDT", openInterestSharePct: 7.4 }] },
         basis: { oiWeightedPct: 0.0612, medianPct: 0.0591, rangePct: 0.1287 },
         openInterest: { tier: "$10B or more", topVenueSharePct: 22.58, hhi: 1034 },
-        highest: [{ rank: 1, venue: "Example Futures", symbol: "ETH_PERP", annualizedPct: 19.93, vsMedianPct: 0.0216, percentile: 100, openInterestSharePct: 1.2, basisVsMedianPct: 0.0358, flags: [] }],
-        lowest: [{ rank: 1, venue: "Sample Derivatives", symbol: "ETHUSDT", annualizedPct: -16.75, vsMedianPct: -0.0119, percentile: 2.4, openInterestSharePct: 0.8, basisVsMedianPct: -0.0281, flags: [] }],
-        flags: ["funding-sign-split"],
+        highest: [{ rank: 1, venue: "Example Futures", symbol: "ETH_PERP", rateHours: 8, rateHoursFrom: "venue documentation", annualizedPct: 18.72, vsMedianPct: 0.0145, percentile: 100, openInterestSharePct: 1.2, basisVsMedianPct: 0.0358, flags: [] }],
+        lowest: [{ rank: 1, venue: "Sample Derivatives", symbol: "ETHUSDT", rateHours: 4, rateHoursFrom: "Hyperliquid API", annualizedPct: 2.76, vsMedianPct: 0, percentile: 20, openInterestSharePct: 0.8, basisVsMedianPct: -0.0281, flags: [] }],
+        flags: ["funding-sign-split", "partial-coverage"],
       },
     },
   },
@@ -503,90 +545,104 @@ async function fundingScreenerAnswer(i) {
       coin = i.coin.trim().toUpperCase();
     }
     const sort = takeChoice(i.sort, "sort", ["open_interest", "dispersion", "funding"], "open_interest");
-    const { reads, rows: perps, scan } = await readPerpPages(minOi, coin ? (page1) => coinMayPage(coin, page1) : null);
-    const annual = (pct) => round(pct * FUNDING_INTERVALS_PER_YEAR, 4);
-    const venuesAbove = () => perps.map(perpRow).filter((r) => r.oi >= minOi);
+    let hoursFailure = null;
+    const [{ reads, rows: perps, scan }, stated] = await Promise.all([readPerpPages(minOi, coin ? (page1) => coinMayPage(coin, page1) : null),
+      // The hours of two venues: without them the other venues still compare, so a failed read takes those two out and says so.
+      venueFundingIntervals().catch((e) => { hoursFailure = e || bad("The venue funding hours could not be read - try again later", 502); return null; })]);
+    const keeping = { keep: hoursFailure === null }, hoursNote = hoursFailure ? { hoursSource: HOURS_UNREAD } : {};
+    const annual = (pct) => round(pct * FUNDING_BASIS_PER_YEAR, 4);
+    const venuesAbove = () => perps.map((a) => perpRow(a, stated)).filter((r) => r.oi >= minOi);
+    const hoursDoc = stated ? docNumber(stated) : 0; // the kept answer is worked out again when the hours are read again
 
     if (!coin) {
       const limit = takeInt(i.limit, "limit", { min: 1, max: 50, dflt: 10 });
-      return answerOnce(`funding-board|${minOi}|${sort}|${limit}|${scan.stoppedBy}`, reads, () => {
+      return answerOnce(`funding-board|${hoursDoc}|${minOi}|${sort}|${limit}|${scan.stoppedBy}`, reads, () => {
       const all = venuesAbove();
       const by = new Map();
       for (const r of all) { if (!by.has(r.coin)) by.set(r.coin, []); by.get(r.coin).push(r); }
       const oiAll = sum(all.map((r) => r.oi));
-      // A coin needs three venues before a dispersion means anything.
-      const board = [...by.entries()].filter(([, rows]) => rows.length >= 3).map(([c, rows]) => {
-        const s = fundingStats(rows);
-        return { coin: c, venues: rows.length, oiWeightedFundingPct: round(s.weighted, 6), medianFundingPct: round(s.median, 6), dispersionPct: round(s.max - s.min, 6), annualizedOiWeightedPct: annual(s.weighted), openInterestSharePct: round(share(s.oiTotal, oiAll), 2), _oi: s.oiTotal };
+      // A coin needs three venues on one basis before a dispersion means anything.
+      const listed = [...by.entries()].filter(([, rows]) => rows.length >= 3);
+      const board = listed.filter(([, rows]) => rows.filter(hoursKnown).length >= 3).map(([c, rows]) => {
+        const known = rows.filter(hoursKnown), s = fundingStats(known), oiCoin = sum(rows.map((r) => r.oi));
+        return { coin: c, venues: rows.length, coverage: { venues: known.length, openInterestSharePct: round(share(s.oiTotal, oiCoin), 2) }, oiWeightedFundingPct: round(s.weighted, 6), medianFundingPct: round(s.median, 6), dispersionPct: round(s.max - s.min, 6), annualizedOiWeightedPct: annual(s.weighted), openInterestSharePct: round(share(oiCoin, oiAll), 2), _oi: oiCoin };
       });
+      if (board.length === 0 && hoursFailure) throw hoursFailure; // nothing left to compare
       const key = sort === "dispersion" ? (r) => r.dispersionPct : sort === "funding" ? (r) => Math.abs(r.oiWeightedFundingPct) : (r) => r._oi;
       board.sort((a, b) => key(b) - key(a));
       const coins = board.slice(0, limit).map(({ _oi, ...r }, idx) => ({ rank: idx + 1, ...r }));
       return {
         mode: "board", sort, minOpenInterestUsd: minOi, venuesScreened: all.length,
         ...withScan(partialFields(board.length, coins.length), scan), scan,
-        unit: "percent per funding interval",
-        annualizationAssumes: "8-hour funding intervals (3 a day); venues with other intervals differ",
+        unit: "percent per 8 hours", ...hoursNote,
+        coinsLeftOut: { count: listed.length - board.length, reason: "fewer than three venues whose funding hours a source here states" },
         coins,
       };
-      });
+      }, keeping);
     }
 
     const limit = takeInt(i.limit, "limit", { min: 1, max: 25, dflt: 5 });
-    return answerOnce(`funding-coin|${coin}|${minOi}|${limit}|${scan.stoppedBy}`, reads, () => {
+    return answerOnce(`funding-coin|${hoursDoc}|${coin}|${minOi}|${limit}|${scan.stoppedBy}`, reads, () => {
     const rows = venuesAbove().filter((r) => r.coin === coin);
     if (rows.length === 0) throw bad(`No perpetual venue lists "${coin}" with at least $${minOi} of open interest${scan.complete ? "" : ` among the venues read (down to about $${scan.openInterestReachedUsd} of open interest)`} - check the ticker or lower minOpenInterestUsd`, 422);
-    const s = fundingStats(rows);
+    const known = rows.filter(hoursKnown), unknown = rows.filter((r) => !hoursKnown(r));
+    if (known.length === 0 && hoursFailure) throw hoursFailure; // nothing left to compute: refused, never answered as "no hours stated"
+    if (known.length === 0) throw bad(`No source here states how many hours the funding rate of any venue listing "${coin}" covers (${rows.length} ${rows.length === 1 ? "venue" : "venues"}), so their rates cannot be compared - try another coin`, 422);
+    const s = fundingStats(known), oiTotal = sum(rows.map((r) => r.oi)), knownShare = share(s.oiTotal, oiTotal);
+    const positiveShare = (rows.filter((r) => r.positive).length / rows.length) * 100;
     const basisRows = rows.filter((r) => r.basis != null);
     const b = basisRows.map((r) => r.basis);
     const basisMid = median(b);
-    const rates = rows.map((r) => r.funding);
+    const rates = known.map((r) => r.funding);
     // No venue's own rate, basis or open interest is answered: each venue's
     // annualized rate is rounded to 0.01, and the rest is measured against
     // the venues (the median, a percentile, a share).
     const slim = (r, idx) => {
-      const annualPct = r.funding * FUNDING_INTERVALS_PER_YEAR;
+      const annualPct = r.funding * FUNDING_BASIS_PER_YEAR;
       const flags = [];
       if (Math.abs(annualPct) >= FUNDING_EXTREME_ANNUAL_PCT) flags.push(annualPct > 0 ? "extreme-positive-funding" : "extreme-negative-funding");
-      if (rows.length >= 3 && Math.abs(r.funding - s.median) > 0.05) flags.push("far-from-median");
+      if (known.length >= 3 && Math.abs(r.funding - s.median) > 0.05) flags.push("far-from-median");
       return {
-        rank: idx + 1, venue: r.venue, symbol: r.symbol,
+        rank: idx + 1, venue: r.venue, symbol: r.symbol, rateHours: r.hours, rateHoursFrom: r.hoursFrom,
         annualizedPct: round(annualPct, 2), vsMedianPct: round(r.funding - s.median, 6),
         percentile: percentileOf(rates, r.funding),
-        openInterestSharePct: round(share(r.oi, s.oiTotal), 2),
+        openInterestSharePct: round(share(r.oi, oiTotal), 2),
         basisVsMedianPct: r.basis == null || basisMid == null ? null : round(r.basis - basisMid, 4),
         flags,
       };
     };
-    const desc = [...rows].sort((x, y) => y.funding - x.funding);
-    const per = Math.min(limit, rows.length);
+    const desc = [...known].sort((x, y) => y.funding - x.funding);
+    const per = Math.min(limit, known.length);
     const oiShares = rows.map((r) => r.oi);
-    const topShare = share(maxOf(oiShares), s.oiTotal);
+    const topShare = share(maxOf(oiShares), oiTotal);
     const dispersion = s.max - s.min;
     const flags = [];
-    // Thresholds: a spread between venues above 0.05% per interval; at least a
+    // Thresholds: a spread between venues above 0.05% per 8 hours; at least a
     // quarter of venues on each side of zero; one venue above half the open interest.
-    if (rows.length >= 3 && dispersion > 0.05) flags.push("wide-dispersion");
-    if (rows.length >= 4 && s.positiveShare >= 25 && s.positiveShare <= 75) flags.push("funding-sign-split");
+    if (known.length >= 3 && dispersion > 0.05) flags.push("wide-dispersion");
+    if (rows.length >= 4 && positiveShare >= 25 && positiveShare <= 75) flags.push("funding-sign-split");
+    if (knownShare < 50) flags.push("partial-coverage");
     if (rows.length >= 2 && topShare > 50) flags.push("concentrated-open-interest");
     return {
       mode: "coin", coin, venues: rows.length, minOpenInterestUsd: minOi,
       ...withScan({ complete: true, truncated: false }, scan), scan,
       funding: {
-        unit: "percent per funding interval",
+        unit: "percent per 8 hours",
         oiWeightedPct: round(s.weighted, 6), medianPct: round(s.median, 6),
-        dispersionPct: round(dispersion, 6), stdevPct: round(s.stdev, 6), positiveVenueSharePct: round(s.positiveShare, 2),
+        dispersionPct: round(dispersion, 6), stdevPct: round(s.stdev, 6), positiveVenueSharePct: round(positiveShare, 2),
         annualizedOiWeightedPct: annual(s.weighted), annualizedMedianPct: annual(s.median),
-        annualizationAssumes: "8-hour funding intervals (3 a day); venues with other intervals differ",
+        coverage: { venues: known.length, openInterestSharePct: round(knownShare, 2) },
       },
+      ...hoursNote,
+      hoursUnknown: { venues: unknown.length, openInterestSharePct: round(100 - knownShare, 2), largest: [...unknown].sort((x, y) => y.oi - x.oi).slice(0, limit).map((r) => ({ venue: r.venue, symbol: r.symbol, openInterestSharePct: round(share(r.oi, oiTotal), 2) })) },
       basis: b.length ? { oiWeightedPct: round(weightedMean(basisRows, (r) => r.basis, (r) => r.oi), 4), medianPct: round(basisMid, 4), rangePct: round(maxOf(b) - minOf(b), 4) } : null,
-      openInterest: { tier: tierOf(OPEN_INTEREST_TIERS, s.oiTotal), topVenueSharePct: round(topShare, 2), hhi: Math.round(hhi(oiShares)) },
+      openInterest: { tier: tierOf(OPEN_INTEREST_TIERS, oiTotal), topVenueSharePct: round(topShare, 2), hhi: Math.round(hhi(oiShares)) },
       highest: desc.slice(0, per).map(slim),
       lowest: [...desc].reverse().slice(0, per).map(slim),
       flags,
       method: FUNDING_METHOD,
     };
-    });
+    }, keeping);
   }
 }
 
@@ -1343,13 +1399,14 @@ export const KEY_ONLY_SCREEN_SLUGS = Object.freeze(["dex-volume-board", "dex-poo
 // Every tool here reads CoinGecko, whose terms require the credit (see
 // COINGECKO_ATTRIBUTION in coingecko-rate.js), in the description and as the
 // `credit` field of every answer.
+creditAnswers(fundingScreener, HYPERLIQUID_ATTRIBUTION); // the venues' funding hours
 for (const t of CRYPTO_SCREENS_TOOLS) creditAnswers(attribute(t, "coingecko"), COINGECKO_CREDIT);
 // Resale terms (src/resale-terms.js): every screen here is computed, on
 // every surface alike: no answer carries a source figure (RAW_MARKET_FIELDS),
 // so the /ref and /aws copies serve the public answer as it is.
 markResaleComputed(CRYPTO_SCREENS_TOOLS, CRYPTO_SCREENS_TOOLS.map((t) => t.slug));
 
-export const __test = { readPerpPages, edgeOf, linkHasNext, tierOf, percentileOf, athBand, memoCounts, answerMemoSize: () => answerMemo.size, median, quantile, stdev, weightedMean, hhi, reducePerps, reduceStables, reduceCategoryPage, reducePlatforms, reducePoolPage, FUNDING_MIN_OI_USD, PEG_CLASS_BAND, LIST_SLICE_CHARS };
+export const __test = { /** The documented hours of made-up venues, for a suite; null restores the table. */ setDocHours: (fn) => { docHoursOf = fn || docHours; }, readPerpPages, edgeOf, linkHasNext, tierOf, percentileOf, athBand, memoCounts, answerMemoSize: () => answerMemo.size, median, quantile, stdev, weightedMean, hhi, reducePerps, reduceStables, reduceCategoryPage, reducePlatforms, reducePoolPage, FUNDING_MIN_OI_USD, PEG_CLASS_BAND, LIST_SLICE_CHARS };
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 // The screens read several documents a call: they stop short of the reserve

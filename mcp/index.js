@@ -42,12 +42,16 @@
 //   AGENT402_OUTSIDE_SESSIONS  when pay.fetch opens an MPP session (./mpp-session-pay.js): "only"
 //                         (default), "prefer" or "off"; AGENT402_TEMPO_RPC_URL names the Tempo RPC
 //                         (a session's opening transaction, and the wallet's Tempo token balances)
+//   AGENT402_PURCHASE_RECORD_URL  the https address of a record of outside purchases you choose (unset:
+//                         none). pay.fetch sends it the URL it is about to call, without the query,
+//                         and the method, and shows the day of the last delivery it has (./seller-check.js)
 //   AGENT402_ALLOW_PRIVATE_URLS  "1" lets pay.fetch reach a private or loopback address
 //   AGENT402_LINK_PAY     "on" lets pay.fetch pay an MPP card seller through your own Link CLI session
 //                         (./link-pay.js; you approve each payment in Link); AGENT402_LINK_CLI names the CLI
 //   AGENT402_TELEMETRY    "off": no anonymous install id is made or sent (./install-id.js)
-//   AGENT402_NETWORKS     restrict + order the chains to pay on (e.g. "robinhood" for USDG on
-//                         Robinhood Chain, "base,solana", or a raw CAIP-2 like eip155:4663), optional
+//   AGENT402_NETWORKS     pay only on these chains, in catalog calls and pay.fetch; the order decides
+//                         between options of equal price (e.g. "robinhood" for USDG on Robinhood
+//                         Chain, "base,solana", or a raw CAIP-2 like eip155:4663), optional
 import { format } from "node:util";
 import { randomBytes } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -86,7 +90,7 @@ import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.j
 import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, FOLDER_CHANGED, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 import { mintFundLink, FUND_CAIP_BY_NETWORK } from "./fund-link.js";
 import { serviceUrlSetting, usageText, unknownCommandText, powSetting, pasteCommand, creditsKeyText, walletKeyAlias, packageVersion, COMMAND_NAMES, FIRST_FLAGS } from "./settings.js";
-import { createBalanceReader, balanceLine, knownShort, usdLabel, BASE_CAIP2, SOLANA_CAIP2 } from "./wallet-balance.js";
+import { createBalanceReader, balanceLine, knownShort, usdLabel, BASE_CAIP2, SOLANA_CAIP2, createCoinReader, withCoveredNetwork, shortText, coveredOption, coveredText } from "./wallet-balance.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
 // through 2025-11-25 revisions it did under SDK v1, and the SDK lifts every
@@ -574,6 +578,14 @@ const PAY_ANY = createPayAny({
     const { tempoBalanceReader } = await import("./mpp-pay.js");
     return tempoBalanceReader(evmAccount(privateKeyToAccount).address, { rpcUrl: String(process.env.AGENT402_TEMPO_RPC_URL || "").trim() || null })(tokens);
   } : null,
+  // What the wallets hold in the coins of an x402 offer, read only when it can
+  // be paid in more than one (./wallet-balance.js), from the RPCs a payment
+  // is already built with: Base and Solana. Any other network is unknown.
+  coinBalances: createCoinReader({
+    wallets: () => walletAddresses(),
+    rpc: (caip) => (caip === BASE_CAIP2 ? BASE_RPC_URL || DEFAULT_BASE_RPC_URL : caip === SOLANA_CAIP2 ? SOLANA_RPC_URL : null),
+    fetchImpl: (...a) => globalThis.fetch(...a),
+  }),
   // A card charge only through the user's own Link session, only when turned on (./link-pay.js).
   link: linkPayEnabled(process.env) ? createLinkPayer({ env: process.env }) : null,
   walletSigner: (caip) => localWalletSigner(caip),
@@ -719,6 +731,18 @@ function getPayFetch() {
     if (SOLANA_AGENT_KEY) {
       await registerSolanaExact(client, await solanaSigner(), { rpcUrl: SOLANA_RPC_URL });
     }
+    // The payment is the cheapest option offered. With a wallet key for both
+    // Base and Solana, one a fresh balance read shows as short is set aside
+    // (./wallet-balance.js).
+    withCoveredNetwork(client, {
+      wallets: WALLETS,
+      read: COIN_BALANCES,
+      canRead: (caip) => Boolean(balanceRpcOf(caip === BASE_CAIP2 ? "base" : caip === SOLANA_CAIP2 ? "solana" : "")),
+      prefs: parseNetworkPrefs(process.env.AGENT402_NETWORKS),
+      allowance: signAllowance,
+      onShort: (rows) => { const e = signCtx.getStore(); if (e) e.short = rows; },
+      onCovers: (option) => { const e = signCtx.getStore(); if (e) e.covers = option; },
+    });
     // A 402 that offers no scheme this wallet signs is answered in words
     // (./x402-schemes.js): the schemes offered, the ones signed here, and
     // whether a newer agent402-mcp may sign one. Checked before the library
@@ -862,9 +886,16 @@ function walletAddresses() {
   })();
   return walletAddressesPromise;
 }
+const balanceRpcOf = (network) => (network === "base" ? (BASE_RPC_URL || (ON_DEFAULT_HOST ? DEFAULT_BASE_RPC_URL : null)) : network === "solana" ? (SOLANA_RPC_SET || ON_DEFAULT_HOST ? SOLANA_RPC_URL : null) : null);
 const BALANCES = createBalanceReader({
   wallets: walletAddresses,
-  rpc: (network) => (network === "base" ? (BASE_RPC_URL || (ON_DEFAULT_HOST ? DEFAULT_BASE_RPC_URL : null)) : (SOLANA_RPC_SET || ON_DEFAULT_HOST ? SOLANA_RPC_URL : null)),
+  rpc: balanceRpcOf,
+  fetchImpl: (...a) => globalThis.fetch(...a),
+});
+// The same networks, read for one payment (withCoveredNetwork in getPayFetch).
+const COIN_BALANCES = createCoinReader({
+  wallets: walletAddresses,
+  rpc: (caip) => balanceRpcOf(caip === BASE_CAIP2 ? "base" : caip === SOLANA_CAIP2 ? "solana" : ""),
   fetchImpl: (...a) => globalThis.fetch(...a),
 });
 // A balance decides how a call is paid only while the wallet pays on the
@@ -915,6 +946,14 @@ function fundingRefusalOf(text) {
   try { doc = JSON.parse(text); } catch { return null; }
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
   return (doc.reason === "insufficient-funds" || doc.reason === "no-token-account") && doc.retry !== "fund-gateway-deposit" ? doc : null;
+}
+
+/** Whether any server's 402 says in its own words that the wallet holds too little (its offer's `error`, or its body). */
+async function saysShortOfFunds(res) {
+  let words = await bodyTextOf(res.clone()).catch(() => "");
+  const h = res.headers.get("payment-required");
+  if (h && h.length <= 65536) { try { words += ` ${JSON.parse(Buffer.from(h, "base64").toString("utf8"))?.error || ""}`; } catch { /* none */ } }
+  return /insufficient[ _-]?(funds|balance)/i.test(words);
 }
 
 // What a credits key pays, in words: the gate's own three refusals
@@ -1457,6 +1496,9 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
   let pow = await freeInstead(tool, listUsdOf(tool));
   // Whether a signed payment left this process on this call.
   let paymentSent = false;
+  // A dearer option of the 402 that a balance read covers, when the cheaper
+  // one taken had no balance read (withCoveredNetwork's onCovers).
+  let covers = null;
   // The same call, whose payment was sent and whose answer never arrived.
   const openKey = `${tool.slug}\n${JSON.stringify(args)}`;
   const again = (HAS_WALLET || HAS_CREDITS) && UNREAD.find(openKey)
@@ -1672,7 +1714,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
           // The reply names the job; one that is never read leaves the call to repeat.
           if (e instanceof AsyncJobPendingError && entry.unread) { lost = true; entry.unread.held = hold.id; endWithReply(entry.unread, { counted: false }); }
           if (!(e instanceof AsyncJobPendingError)) e.message = `${String(e.message).replace(/\.\s*$/, "")}.${keep(hold, e)}`;
-        } else if (!entry.refusal && !entry.unpayable && !(e instanceof AsyncJobPendingError)) e.message = `${String(e.message).replace(/\.\s*$/, "")}. No payment was sent, so nothing was paid.`;
+        } else if (!entry.refusal && !entry.unpayable && !entry.short && !(e instanceof AsyncJobPendingError)) e.message = `${String(e.message).replace(/\.\s*$/, "")}. No payment was sent, so nothing was paid.`;
         // A refused first payment (the sponsored permit retry) is held as the
         // default host's failed answers are, until it expires unused.
         const firstHeld = holdRefused();
@@ -1680,6 +1722,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
         if (e instanceof AsyncJobPendingError) return withFirst(pendingJobResult(tool, e));
         if (entry.refusal && !entry.sent) return withFirst(signingRefusal(tool, entry.refusal));
         if (entry.unpayable && !entry.sent) return withFirst(unpayableResult(tool, entry.unpayable));
+        if (entry.short && !entry.sent) return withFirst(shortResult(tool, entry.short));
         throw e;
       }
       // A payment the seller settled BEFORE the call ran, whose run then
@@ -1742,6 +1785,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
       if (entry.heldRow) HELD.remove(entry.heldRow);
       if (refusedHold?.heldRow) HELD.remove(refusedHold.heldRow);
       paymentSent = Boolean(entry.sent || refusedHold);
+      covers = entry.covers || null;
     }
     // The seller refused the payment because the wallet holds too little
     // (its balance was not known here before the call, or changed since): a
@@ -1764,7 +1808,11 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     return { content: [{ type: "text", text: walletRequiredText(tool) }], isError: true };
   }
 
-  const out = await answerOf(tool, res, heldNote, { paymentSent, origin: url.origin });
+  // Refused for funds on a network whose balance is not read: the option a
+  // balance read covers is named, never paid in its place.
+  const named = covers && res.status === 402 && (fundingRefusalOf(await bodyTextOf(res.clone()).catch(() => "")) || await saysShortOfFunds(res)) ? covers : null;
+  const out = await answerOf(tool, res, named ? ` ${coveredText(named)}${heldNote}` : heldNote, { paymentSent, origin: url.origin });
+  if (named) out.structuredContent = { ...out.structuredContent, coveredOption: coveredOption(named) };
   if (pow && pow.why && !out.isError) {
     out.content = [...out.content, { type: "text", text: freeInsteadText(tool, pow) }];
     out._meta = { ...out._meta, [PAID_WITH_META_KEY]: { method: "proof-of-work", reason: pow.why } };
@@ -1812,6 +1860,15 @@ function unpayableResult(tool, why) {
   return {
     content: [{ type: "text", text: `Refused without paying: "${tool.slug}" cannot be paid from this server. ${why.text}${HAS_CREDITS ? "" : ` On Agent402's own services prepaid credits bought by card also pay, with no wallet: ${cardBuyAt()}.`}` }],
     structuredContent: { slug: tool.slug, paid: false, unpayableScheme: { offered: why.offered, signs: why.signs, unknownSchemes: why.unknownSchemes, keys: why.keys } },
+    isError: true,
+  };
+}
+
+/** The result for a call no wallet here covers on any network its 402 accepts: nothing was signed. */
+function shortResult(tool, rows) {
+  return {
+    content: [{ type: "text", text: `Refused without paying: "${tool.slug}" was not run. ${shortText(rows)} Add the amount short on any one of them, then call the tool again. ${cardRouteText()}` }],
+    structuredContent: { slug: tool.slug, paid: false, charged: false, reason: "wallet-short", short: rows },
     isError: true,
   };
 }

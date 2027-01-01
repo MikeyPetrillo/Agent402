@@ -264,7 +264,7 @@ export function mountRequestBoard(app, { board, env = process.env, baseUrl, clie
   app.get(BOARD_PAGE_PATH, async (req, res) => {
     await board.fresh();
     const feed = await board.feedSliced();
-    const html = requestBoardPage(baseUrl, feed, { buy: requestBoardBuyOn(env), offers: requestBoardOffersOn(env) });
+    const html = requestBoardPage(baseUrl, feed, { buy: requestBoardBuyOn(env), offers: requestBoardOffersOn(env), ready: board.ready() });
     if (!feed) return res.status(503).set("Retry-After", "30").set("Cache-Control", "no-store").type("html").send(html);
     return sendPage(req, res, html, requestBoardBuyOn(env) ? feed.mostWanted?.topics?.[0]?.topicLabel || null : undefined);
   });

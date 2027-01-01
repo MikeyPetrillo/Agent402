@@ -95,10 +95,10 @@ try {
     const linked = (html) => [...section(html).matchAll(/href="\/guides\/([a-z0-9-]+)"/g)].map((m) => m[1]);
     let withGuides = 0, checked = 0;
     for (const t of tools) {
-      if (!["transfer-authorization", "testnet-fund", "x402-quote", "route-execute", "whois", "stats", "unit-convert"].includes(t.slug)) continue;
+      if (!["transfer-authorization", "testnet-fund", "x402-quote", "route-execute", "whois", "stats", "slugify"].includes(t.slug)) continue;
       const html = (await text(`/tools/${t.slug}`)).body;
       const guides = linked(html);
-      if (["whois", "stats", "unit-convert"].includes(t.slug)) { ok(guides.length === 0 && !/Guides that use this tool/.test(html), `/tools/${t.slug}: no guide names it, so no section`); continue; }
+      if (["whois", "stats", "slugify"].includes(t.slug)) { ok(guides.length === 0 && !/Guides that use this tool/.test(html), `/tools/${t.slug}: no guide names it, so no section`); continue; }
       withGuides++;
       ok(guides.length >= 1, `/tools/${t.slug}: links at least one guide (${guides.join(", ")})`);
       for (const g of guides) {

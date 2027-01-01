@@ -44,6 +44,9 @@ export const KEEP_DAYS = 35;
 export const FLUSH_MS = 60_000;
 /** (seller, day) pairs waiting in memory; past it a new pair is not counted. */
 export const MAX_PENDING = 30_000;
+/** A full map is sent without waiting for the timer, at most this often: the
+ *  pairs it turns away are lost for the seconds a write takes, not for FLUSH_MS. */
+export const FULL_FLUSH_MS = 15_000;
 /** An answer that names more rows than this is a download of the list, not a search result. */
 export const ROWS_MAX = 100;
 const SELLER_MAX = 512;
@@ -157,6 +160,41 @@ function fileStore(file) {
   };
 }
 
+/** A purchase that counts: the run delivered, the seller was paid, the buyer's payment settled, and it was no run of ours. */
+const paidFor = (r) => Boolean(r) && !r.internal && Boolean(r.charged) && Boolean(r.delivered) && Boolean(r.sellerPaid);
+/** Whether a row's buyer is known not to be us, each payer asked about once. */
+function outsideBuyers(isOurs) {
+  const known = new Map();
+  return async (r) => {
+    if (r.outsideBuyer === true) return true;
+    if (!r.payer) return false;
+    if (!known.has(r.payer)) known.set(r.payer, await Promise.resolve(isOurs(r.payer)).catch(() => null));
+    return known.get(r.payer) === false;
+  };
+}
+const hostOfSeller = (seller) => { try { return new URL(seller).host.toLowerCase(); } catch { return ""; } };
+/** Rows read between two turns of the event loop (firstBoughtFrom). */
+const ROWS_PER_TURN = 2000;
+/**
+ * When each of `sellers` was first bought from, by the rule boughtFrom counts
+ * by: a Map of seller to a time in ms, without the ones never bought from.
+ * Times only: no row, buyer or anything else of a purchase is answered.
+ * `aloneOnHost(seller)` is asked only for a seller whose host a keyless row names.
+ */
+export async function firstBoughtFrom(rows, sellers, { isOurs, aloneOnHost = () => false }) {
+  const wanted = new Set(sellers), byHost = new Map(), alone = new Map(), first = new Map(), outside = outsideBuyers(isOurs);
+  for (const s of wanted) { const h = hostOfSeller(s); if (h) byHost.set(h, [...(byHost.get(h) || []), s]); }
+  const isAlone = (s) => { if (!alone.has(s)) alone.set(s, aloneOnHost(s) === true); return alone.get(s); };
+  let n = 0;
+  for (const r of rows) {
+    if (++n % ROWS_PER_TURN === 0) await new Promise((next) => setImmediate(next));
+    if (!paidFor(r) || !Number.isFinite(r.at)) continue;
+    const named = r.sellerKey ? (wanted.has(r.sellerKey) && hostOfSeller(r.sellerKey) ? [r.sellerKey] : []) : (byHost.get(r.seller) || []).filter(isAlone);
+    for (const s of named) if (!(first.get(s) <= r.at) && await outside(r)) first.set(s, r.at);
+  }
+  return first;
+}
+
 /**
  * What the router bought from `seller` in the window, from its own record: runs
  * that delivered, whose seller was paid and whose buyer's payment settled.
@@ -165,18 +203,13 @@ function fileStore(file) {
  * it counts for `seller` only when `aloneOnHost`.
  */
 export async function boughtFrom(rows, seller, { from, isOurs, aloneOnHost = false }) {
-  let host = ""; try { host = new URL(seller).host.toLowerCase(); } catch { return 0; }
+  const host = hostOfSeller(seller), outside = outsideBuyers(isOurs);
+  if (!host) return 0;
   let n = 0;
-  const known = new Map();
   for (const r of rows) {
-    if (!r || r.at < from || r.internal || !r.charged || !r.delivered || !r.sellerPaid) continue;
+    if (!paidFor(r) || r.at < from) continue;
     if (r.sellerKey ? r.sellerKey !== seller : !(aloneOnHost && r.seller === host)) continue;
-    if (r.outsideBuyer !== true) {
-      if (!r.payer) continue;
-      if (!known.has(r.payer)) known.set(r.payer, await Promise.resolve(isOurs(r.payer)).catch(() => null));
-      if (known.get(r.payer) !== false) continue;
-    }
-    n++;
+    if (await outside(r)) n++;
   }
   return n;
 }
@@ -219,13 +252,18 @@ export function createListingActivity({
   const searches = hourly("listing-shown", SEARCHES_PER_ADDRESS_HOUR), views = hourly("listing-opened", VIEWS_PER_ADDRESS_HOUR);
   // One address adds to one seller's total once an hour.
   const again = { shown: hourly("listing-shown-again", 1), opened: hourly("listing-opened-again", 1) };
-  let timer = null, flushing = null, pruned = "", begun = null, said = false;
+  let timer = null, flushing = null, pruned = "", begun = null, said = false, fullAt = -Infinity;
 
   function bump(kind, seller, address) {
     if (again[kind].check(`${limiterKey(address)}|${seller}`).limited) return;
     const key = `${dayOf(now())} ${seller}`;
     let n = pending.get(key);
-    if (!n) { if (pending.size >= MAX_PENDING) return; pending.set(key, (n = [0, 0])); }
+    if (!n) {
+      // A full map asks for its write as it turns the pair away (flush never rejects).
+      if (pending.size >= MAX_PENDING && now() - fullAt >= FULL_FLUSH_MS) { fullAt = now(); void flush(); }
+      if (pending.size >= MAX_PENDING) return;
+      pending.set(key, (n = [0, 0]));
+    }
     n[KINDS.indexOf(kind)]++;
   }
   /** One answered search or filtered list. `asked` is what it asked for; an answer to nothing asked is not counted. Never throws. */
@@ -347,5 +385,7 @@ export function createListingActivity({
     } catch { out.bought = unread; }
     return out;
   }
-  return { noteShown, noteViews, flush, start, view, between, stop: () => { clearInterval(timer); timer = null; }, pendingForTest: () => Object.fromEntries(pending) };
+  /** When each of `sellers` was first bought from, over the record's whole life: times only (src/seller-first-sale.js). Throws while the record cannot be read. */
+  const firstBought = async (sellers) => firstBoughtFrom(await routerRows(), sellers, { isOurs, aloneOnHost });
+  return { noteShown, noteViews, flush, start, view, between, firstBought, stop: () => { clearInterval(timer); timer = null; }, pendingForTest: () => Object.fromEntries(pending) };
 }

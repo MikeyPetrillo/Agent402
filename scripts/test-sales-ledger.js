@@ -138,6 +138,14 @@ ok(s.totals.external.sales >= 2, "ledger still readable after garbage rows");
   const after = mppSales({ limit: 100 });
   ok(after.count === before + 1, "mppSales count includes the mpp-tempo settlement");
   ok(after.byNetwork.tempo === 1, "mppSales byNetwork breaks out the tempo settlement by its own network label");
+  // The public view built across event-loop turns (src/server.js revenueAllTime)
+  // is the one-turn view, value for value, and the detailed view is untouched.
+  const { mppSalesAsync } = await import("../src/sales-ledger.js");
+  const stepped = await mppSalesAsync();
+  ok(JSON.stringify(stepped) === JSON.stringify(mppSales({ detailed: false })) && stepped.count === before + 1 && Array.isArray(stepped.txs), "mppSalesAsync answers what mppSales answers in public");
+  ok(mppSales({ detailed: true, limit: 100 }).returned >= 1 && !("settlements" in stepped), "the operator's detailed rows are not in the public view");
+  const serverSrc = (await import("./lib/server-source.js")).serverSource();
+  ok(/const mpp = await mppSalesAsync\(\); await revenueTurn\(\);/.test(serverSrc) && !/memoSurfaceAsync\("revenue:allTime"[^]{0,400}mppSales\(\{/.test(serverSrc), "the all-time revenue figures read the MPP totals on turns of their own");
 }
 
 // --- Public MPP aggregate is ALL-TIME and external-first, never "the 30 newest

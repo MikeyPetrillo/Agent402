@@ -79,7 +79,11 @@ const packs = await (await fetch(`${TARGET}/api/skill-packs.json`)).json();
 const routeByPath = new Map();   // "/api/x" -> { price, method }
 const priceBySlug = new Map();
 for (const e of pricing.endpoints || []) {
-  routeByPath.set(e.path, { price: e.price, method: e.method });
+  // fromServed: for a route quoted per request whose list price is a floor no
+  // served request pays (tts, tts-hd), the quote of its smallest real body,
+  // which /api/pricing publishes beside the floor and a "from $X" states.
+  const listUsd = Number(String(e.price).replace("$", ""));
+  routeByPath.set(e.path, { price: e.price, method: e.method, fromServed: e.quoted === true && Number.isFinite(e.fromInputQuoteUsd) && e.fromInputQuoteUsd > listUsd ? e.fromInputQuoteUsd : null });
   priceBySlug.set(e.slug, e.price);
 }
 const packSlugs = new Set((packs.packs || []).map((p) => p.slug));
@@ -309,7 +313,9 @@ for (const file of files) {
     }
 
     if (routesOnLine.length === 1 && pricesOnLine.length === 1 && routeByPath.has(routesOnLine[0])) {
-      const real = String(routeByPath.get(routesOnLine[0]).price).replace("$", "");
+      // "from $X" beside such a route is the least a served request pays, never its list floor.
+      const row = routeByPath.get(routesOnLine[0]);
+      const real = row.fromServed !== null && /\bfrom \$/.test(line) ? String(row.fromServed) : String(row.price).replace("$", "");
       if (Number(pricesOnLine[0]) !== Number(real)) {
         priceMismatches++;
         if (priceMismatches <= 12) console.error(`  price: ${rel} -> ${routesOnLine[0]} says $${pricesOnLine[0]}, catalog says $${real}`);

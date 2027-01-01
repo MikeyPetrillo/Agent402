@@ -62,7 +62,7 @@ import { ncTaxableKind } from "./nc-sales-tax.js";
 import { crawlIntervalLabel, discoveryIntervalLabel, LISTING_STALE_AFTER_MS } from "./crawl-cadence.js";
 import { CRAWL_ERROR_CAUSES } from "./crawl-error-cause.js";
 import { routerChoiceSentence, routingProofSentence } from "./routing-proof.js";
-import { IDEM_MAX_BODY_LABEL, KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE, keyedReplayShort, KEYED_REPLAY_RULES_LABEL, KEYED_REPLAY_RULES_PATH } from "./idempotency-limits.js";
+import { IDEM_MAX_BODY_LABEL, KEYED_REPLAY_WHO, KEYED_REPLAY_ELSE, keyedReplayShort, KEYED_REPLAY_RULES_LABEL, KEYED_REPLAY_RULES_PATH, KEPT_ANSWER_HEADER, KEPT_ANSWER_VALUE, KEPT_ANSWER_SENTENCE } from "./idempotency-limits.js";
 import { mppFlagshipRows } from "./mpp-flagship.js";
 import { PRICED_BY_MODEL_NOTE } from "./tools/llm-gateway-kit.js";
 import { meteredTwinPath, meteredQuoteSentence, meteredRoutesInline, flatTiersLine, isMeteredChatSlug, meteredTimeoutSentence, meteredTimeoutShort } from "./metered-lead.js";
@@ -70,7 +70,7 @@ import { PARAM_ALIASES, requiredFieldAliasesOf } from "./input-aliases.js";
 import { kalshiToolsEnabled } from "./kalshi-switch.js";
 import { UNIT_CATEGORIES } from "./tools/convert-gen.js";
 import { toolJudgeEnabled } from "./tool-judge.js";
-import { fromPriceLabel } from "./quoted-from.js";
+import { fromPriceLabel, leastServedUsdOf } from "./quoted-from.js";
 import { CARD_ART_VERSION } from "./brand-mark.js";
 import { stepsDone } from "./build-steps.js";
 import { SETTLE_FIRST_SENTENCE, settleFirstClause } from "./settle-first-copy.js";
@@ -310,15 +310,21 @@ export function toolMetaDescription(tool, { computePayable = false, mpp = true, 
   lead = cutAtWord(lead, room);
   if (!/[.!?]$/.test(lead)) lead += ".";
   let out = `${lead} ${pay}`;
+  // The route never ends a sentence: a crawler that reads "/api/<slug>." as an
+  // address asks for the path with the period (scripts/test-url-sentence-end.js).
+  const route = ` ${tool.method} ${tool.path} needs no API key or signup.`;
+  const noKey = " No API key or signup.";
   const fillers = [
-    ` ${tool.method} ${tool.path}.`,
-    " No API key or signup.",
+    route,
+    noKey,
     (tool.tags || []).length ? ` Tags: ${(tool.tags || []).slice(0, 4).join(", ")}.` : "",
     ` Category: ${CATEGORIES[tool.category]?.label ?? tool.category}.`,
   ];
+  let routeSaid = false;
   for (const f of fillers) {
     if (out.length >= MIN) break;
-    if (f && out.length + f.length <= MAX) out += f;
+    if (f === noKey && routeSaid) continue;
+    if (f && out.length + f.length <= MAX) { out += f; routeSaid = routeSaid || f === route; }
   }
   return out.length > MAX ? out.slice(0, MAX) : out;
 }
@@ -684,7 +690,9 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
       provider: siteOrgRef(baseUrl),
       offers: {
         "@type": "Offer",
-        price: tool.price.replace("$", ""),
+        // A list price that is a floor no served request pays (tts, tts-hd:
+        // src/quoted-from.js) is not an offer: the least real quote is.
+        price: (leastServedUsdOf(tool) > priceUsdOf(tool) ? fromPriceLabel(tool) : tool.price).replace("$", ""),
         priceCurrency: "USD",
         description: creditsOnly ? `${pw.long}, paid from a prepaid credits key only.` : `${pw.long}, paid ${byCard ? "by card with a prepaid credits key, or " : ""}over x402 in ${railsOrFor(tool)}${orMpp}. ${noSignupSentence("No signup, no API key.")}${computePayable ? " Or free with proof-of-work (no wallet)." : ""}`,
       },
@@ -1356,7 +1364,7 @@ const QUERY_PARAM_TYPES = new Set(["number", "integer", "boolean"]);
 const OPENAPI_451 = Object.freeze({ description: "Unavailable in the caller's region (reason unavailable_in_region), or a paid request whose region could not be read (reason location_unreadable), before any payment is verified or settled: charged false on x402; a Tempo push transfer is not claimed." });
 // Said once, in info.x-guidance; each operation's 429 points here (the same
 // words on every operation were 0.2 MB of the document).
-const PAID_LIMITS_GUIDANCE = (baseUrl) => `Rate limits: a paid call to an HTTP route meets no general request rate limit, nor does a paid tool call on the hosted MCP connector. The free tier and unpaid price checks are rate limited, and what can refuse a paid call with 429 (refused or failed payments, calls in flight a wallet's balance does not cover, a tool's own cap) is listed with its figures at ${baseUrl}${BUYING_AT_VOLUME_PATH}.`;
+const PAID_LIMITS_GUIDANCE = (baseUrl) => `Rate limits: a paid call to an HTTP route meets no general request rate limit, nor does a paid tool call on the hosted MCP connector. The free tier and unpaid price checks are rate limited, and ${baseUrl}${BUYING_AT_VOLUME_PATH} lists, with its figures, what can refuse a paid call with 429 (refused or failed payments, calls in flight a wallet's balance does not cover, a tool's own cap).`;
 const OPENAPI_429 = Object.freeze({ description: "Refused before the tool runs: one of the documented limits (info.x-guidance says which a paid call meets), such as a rate limit or a wallet whose balance does not cover its paid calls in flight. Not charged on x402; a Tempo transfer sent before the call is recorded as owed and repaid after on-chain proof. Retry after Retry-After when present." });
 
 // Inlined, not a $ref: naive dereferencers that crawl this document resolve
@@ -1533,7 +1541,7 @@ export function* openapiSpecSteps(baseUrl, catalog, { jsonBodyLimitOf = null, ow
           // from: a real paid answer and its date, and model-generated when so.
           description: discovery?.output?.captured && !binaryTypesOf(tool) ? `Success. ${captureNote(discovery.output.captured)}` : "Success",
           // A replayed answer says so (src/idempotency.js).
-          headers: { "X-Idempotent-Replay": { $ref: "#/components/headers/IdempotentReplay" }, "X-Replayed-Answer": { $ref: "#/components/headers/ReplayedAnswer" } },
+          headers: { "X-Idempotent-Replay": { $ref: "#/components/headers/IdempotentReplay" }, "X-Replayed-Answer": { $ref: "#/components/headers/ReplayedAnswer" }, ...(creditsOnly ? {} : { [KEPT_ANSWER_HEADER]: { $ref: "#/components/headers/KeptAnswer" } }) },
           // A binary tool answers raw bytes (one content type per format it
           // can produce), never the JSON note its discovery example carries.
           // The listing's type (the one the published example answers with)
@@ -2003,7 +2011,7 @@ export function* openapiSpecSteps(baseUrl, catalog, { jsonBodyLimitOf = null, ow
       summary: "One outside seller's reputation, measured by this server",
       description: "Free. What this server's own crawl and its router's own paid calls measured about one outside x402 seller over a rolling 30-day window: manifest uptime, paywall (402) uptime, responsiveness of the 402, price matches listing (the live 402 price against the price the seller's own documents list) and delivery (measured from purchases Agent402's router made for buyers), with age. This is the summary: a verdict and one word per metric (high at a score of 0.9 or more, medium at 0.6 or more, low under it, or not-enough-data below the metric's minimum sample) with its last measurement and how many readings it holds against the minimum it needs (readings, readingsNeeded, moreNeeded and a sentence in state; delivery without a count), and no score. The paid seller-reputation tool (GET /api/seller-reputation) returns the scores, sample sizes, methods, latency buckets, per-route outcomes and day-by-day history behind each word. No metric counts payments or buyers: router purchases, our own wallets and test traffic are never buyer evidence, and settlement counts are not part of the record. Per-route rows are capped (returned, matched, complete and truncated say so). Computed off the request path by a scheduled pass.",
       tags: ["transparency"],
-      parameters: [{ name: "seller", in: "query", required: true, description: "The seller's host or origin, as on /api/index?seller=.", schema: { type: "string", maxLength: 512 } }],
+      parameters: [{ name: "seller", in: "query", required: true, description: "The seller's host or origin, as /api/index?seller= takes it.", schema: { type: "string", maxLength: 512 } }],
       responses: {
         200: { description: "The seller's reputation summary.", content: { "application/json": { schema: { type: "object", required: ["seller", "reputation", "tools"], properties: { seller: { type: "string" }, reputation: { type: "object" }, reputationDetail: { type: "string" }, tools: { type: "array", items: { type: "object" } }, returned: { type: "integer" }, matched: { type: "integer" }, complete: { type: "boolean" }, truncated: { type: "boolean" } } } } } },
         400: { description: "No seller named, or one longer than 512 characters." },
@@ -2097,7 +2105,7 @@ export function* openapiSpecSteps(baseUrl, catalog, { jsonBodyLimitOf = null, ow
       operationId: "getRouterBenchmarks",
       security: [],
       summary: "Router benchmarks: measured outcomes across outside sellers, in aggregate",
-      description: "Free. Aggregates over the 30-day reputation records this server holds: the share of the router's recorded purchases an outside seller answered 200 after taking the payment, and the measured uptime, 402 responsiveness and price-match scores of the sellers the router bought from beside the indexed sellers it did not buy from. No seller is named; a statistic is published only when at least five sellers are scored on it and otherwise reads not-enough-data; no field counts payments, purchases, buyers or settlements. One seller's own record is on /api/reputation?seller=.",
+      description: "Free. Aggregates over the 30-day reputation records this server holds: the share of the router's recorded purchases an outside seller answered 200 after taking the payment, and the measured uptime, 402 responsiveness and price-match scores of the sellers the router bought from beside the indexed sellers it did not buy from. No seller is named; a statistic is published only when at least five sellers are scored on it and otherwise reads not-enough-data; no field counts payments, purchases, buyers or settlements. /api/reputation?seller= holds one seller's own record.",
       tags: ["transparency"],
       responses: {
         200: { description: "The benchmark document.", content: { "application/json": { schema: { type: "object", required: ["benchmark", "recordState", "windowDays", "delivery", "cohorts", "comparison", "legend"], properties: { benchmark: { type: "string" }, recordState: { type: "string", enum: ["ready", "loading", "not-measured-here"] }, windowDays: { type: "integer" }, minCohortSellers: { type: "integer" }, delivery: { type: "object" }, cohorts: { type: "object" }, comparison: { type: "object" }, legend: { type: "string" } } } } } },
@@ -2192,7 +2200,7 @@ export function* openapiSpecSteps(baseUrl, catalog, { jsonBodyLimitOf = null, ow
       operationId: "registerSeller",
       security: [],
       summary: "List an x402 API on the open index, or move a listing to a new host",
-      description: "Free, no account. Reads the origin's documents and routes and lists it when one of them names a paid mainnet route. Call it again after a change to have them re-read. To move a listing, register the new origin with `replaces` naming the old one; the answer says whether the history carries over. To remove a listing, use /api/index/owner-choice. 5 calls an hour per caller.",
+      description: "Free, no account. Reads the origin's documents and routes and lists it when one of them names a paid mainnet route. Call it again after a change to have them re-read. To move a listing, register the new origin with `replaces` naming the old one; the answer says whether the first-listed date carries over. /api/index/owner-choice removes a listing. 5 calls an hour per caller.",
       tags: ["transparency"],
       requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["origin"], properties: { origin: { type: "string", maxLength: 300, description: "Your API's public https origin (or origin and app path), or its bare host name." }, replaces: { type: "string", maxLength: 300, description: "The origin this one replaces, when you move a listing." }, ...(freePreviewOn() ? { freePreview: { type: ["string", "null"], maxLength: FREE_PREVIEW_URL_MAX, description: FREE_PREVIEW_OPENAPI_FIELD } } : {}) } }, example: { origin: "https://<your-api-host>" } } } },
       responses: {
@@ -2303,6 +2311,8 @@ export function* openapiSpecSteps(baseUrl, catalog, { jsonBodyLimitOf = null, ow
       headers: {
         IdempotentReplay: { description: `true when this 200 was replayed from the first answer to the same buyer, route and body (an Idempotency-Key or the x402 payment-identifier extension, ${KEYED_REPLAY_WHO}; or a re-sent EVM payment): no handler ran and nothing settled again.`, schema: { type: "string", enum: ["true"] } },
         ReplayedAnswer: { description: "1 when the replay was keyed on a re-sent signed EVM payment (same nonce, route and body) and the first copy had no Idempotency-Key; an answer bought under a key is returned only with that key. A file is kept only for a call that carried an Idempotency-Key. Not on identity-bound routes, routes with a lasting effect or streamed calls.", schema: { type: "string", enum: ["1"] } },
+        // A wallet-paid answer kept under its payment alone, and its replay.
+        KeptAnswer: { description: `${KEPT_ANSWER_SENTENCE} This header marks such an answer sent without a key, and its replay (x402, or MPP's evm method). Never with an Idempotency-Key or the x402 payment-identifier extension, a credits key or a proof-of-work solve, nor on identity-bound routes, routes with a lasting effect, streamed calls or files.`, schema: { type: "string", enum: [KEPT_ANSWER_VALUE] } },
       },
       securitySchemes: {
         x402: { type: "apiKey", in: "header", name: "PAYMENT-SIGNATURE", description: "x402 v2 payment payload (USDC, EIP-3009 authorization) - answer to the 402's PAYMENT-REQUIRED header." },

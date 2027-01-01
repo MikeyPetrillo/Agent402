@@ -48,6 +48,23 @@
 // The files are this process's: a replay that reaches another container (a
 // deploy's overlap, a second replica) finds the reference and no file, and
 // takes the normal path, exactly as an answer that was never kept.
+//
+// A DURABLE COPY (src/idempotency-durable.js), only with a bucket of its own
+// configured and a shared store: the file is written and served here exactly
+// as above, a copy encrypted under a key of its own is sent behind the answer,
+// and a process that finds the reference and no file reads the copy back to
+// its own disk first and then serves it through the same path. Then, and only
+// then, the reference also carries `at` (when it was written) and `d: 1` (a
+// copy is on its way), which a build without this code ignores. With no
+// bucket configured nothing in this file runs differently from before: no
+// field is added, no other key is read or written, no request leaves.
+//
+// A DEFINITE LOSS. With a durable copy configured, a read that finds the
+// reference and can say that neither a file nor a copy will ever answer it
+// (no copy was made and none is on its way, or the copy is not found, not
+// authentic or not this answer) remembers the key (keptState): the proof the
+// middleware books a lost kept answer on (src/idempotency.js sayNotKept). A
+// bucket that does not answer is never a loss: the read answers busy.
 import { createHash } from "node:crypto";
 import { lstat, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -57,6 +74,7 @@ import { createReadBudget, holdKeysOf, readHold, sendFileBytes } from "./job-rea
 import { ensurePrivateDirAsync, privateOpenAsync, privateReadFileAsync, privateWriteAtomicAsync } from "./private-file.js";
 import { IDEM_INLINE_MAX_BYTES, IDEM_MAX_BODY_BYTES } from "./idempotency-limits.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
+import { createDurableCopies, durableConfigOf, durableRefusalOf, durableMarkerOf, keptAnswerCopiesOn, DURABLE_KEY_SUFFIX, UPLOAD_GRACE_MS } from "./idempotency-durable.js";
 
 /** The directory's name: it must match the backup's cache exclusion. */
 export const LARGE_ANSWER_DIR_NAME = "agent402-idempotency-answer-cache";
@@ -193,6 +211,28 @@ export function largeAnswerCounts() {
   const last = [...LIVE].at(-1);
   return last ? last.largeAnswers() : null;
 }
+/** Wait, at most `timeoutMs`, for the durable copies still on their way (the drain); at once when none is configured. */
+export function largeAnswerDurableFlush({ timeoutMs = 10_000 } = {}) {
+  return Promise.all([...LIVE].map((s) => s.flushDurable({ timeoutMs }))).then(() => {});
+}
+/** An answer with more life than this gets no durable copy: the bucket's own
+ *  lifecycle rule (one day) would remove the object before its time. */
+export const DURABLE_MAX_LIFE_MS = 20 * 3600_000;
+/** Keys this process has read as lost, at most. */
+const LOST_KEYS_MAX = 1024;
+
+// Settings that ask for a durable copy and are refused (a backup's bucket):
+// said once a process, as the server builds its store at boot, with setting
+// names only. Not said when the copy is switched off (IDEM_LARGE_DURABLE=off).
+let durableRefusalSaid = false;
+function sayDurableRefusal() {
+  if (durableRefusalSaid || String(process.env.IDEM_LARGE_DURABLE || "").trim().toLowerCase() === "off") return;
+  let why = null;
+  try { why = durableRefusalOf(); } catch { why = null; }
+  if (!why) return;
+  durableRefusalSaid = true;
+  console.warn(`[idempotency-durable] durable copies of large kept answers are OFF: ${why}. Large answers are kept on this process's disk only.`);
+}
 
 /**
  * Wrap a replay store so answers past the inline bound are kept by reference.
@@ -207,6 +247,10 @@ export function withLargeAnswers(store, {
   ttlMs = IDEM_TTL_MS,
   now = () => Date.now(),
   sweepEveryMs = 60_000,
+  // The bucket a durable copy goes to (durableConfigOf's shape), or null for
+  // none. Unset: the settings, and only beside a shared store with a Redis
+  // named, since the key of a copy lives in that store and nowhere else.
+  durable: durableGiven = undefined,
 } = {}) {
   // name -> { id, exp, bytes }: what this process wrote and has not removed.
   const files = new Map();
@@ -222,7 +266,11 @@ export function withLargeAnswers(store, {
   const forget = (name) => { const f = files.get(name); if (f) { diskBytes -= f.bytes; files.delete(name); } };
   const forgetOther = (name) => { const f = others.get(name); if (f) { othersBytes -= f.bytes; others.delete(name); } };
   let removed = new Set(); // names removed while the folder is being listed
-  const remove = async (name) => {
+  // `copy`: the answer itself is over (its time, a drop, a newer copy of the
+  // same key), so its durable copy goes too. A file removed only to make room
+  // keeps its copy, and is read back from it if it is asked for again.
+  const remove = async (name, { copy = false } = {}) => {
+    if (copy && durable) { const m = NAME.exec(name); if (m) void durable.remove({ name, id: m[1], exp: Number(m[2]) }).catch(() => {}); }
     removed.add(name); forget(name); forgetOther(name);
     try { await rm(join(dir, name), { force: true }); } catch { /* the next sweep */ }
     removed.add(name); forgetOther(name); // a listing begun meanwhile may have seen it
@@ -252,11 +300,13 @@ export function withLargeAnswers(store, {
       othersBytes += bytes;
     }
   };
-  const prepare = () => (ready ||= (async () => { await ensurePrivateDirAsync(dir); await list(); })().catch((e) => { ready = null; throw e; }));
+  const prepare = () => (ready ||= (async () => { await ensurePrivateDirAsync(dir); await list(); if (durable) void durable.sweep(); })().catch((e) => { ready = null; throw e; }));
   const sweep = async () => {
     const t = now();
-    for (const [name, f] of [...files]) if (f.exp <= t) { await remove(name); counts.swept++; }
+    for (const [name, f] of [...files]) if (f.exp <= t) { await remove(name, { copy: true }); counts.swept++; }
     await list();
+    for (const [k, l] of [...lost]) if (l.exp <= t) lost.delete(k);
+    if (durable) await durable.sweep();
   };
   const timer = setInterval(() => { sweep().catch(() => {}); }, sweepEveryMs);
   timer.unref?.();
@@ -264,6 +314,63 @@ export function withLargeAnswers(store, {
   const replays = createReadBudget({ maxBytes: REPLAYS_HELD_MAX_BYTES, keysOf: (who) => holdKeysOf(who, { networks: false }) });
   const take = (n) => { if (held + n > memoryMaxBytes && held > 0) return false; held += n; return true; };
   const give = (n) => { held = Math.max(0, held - n); };
+  // Room for `bytes` more under the disk bound: the soonest to expire go first.
+  let incoming = 0; // bytes of copies being read back to this disk now
+  const makeRoom = async (bytes) => {
+    if (diskBytes + othersBytes + incoming + bytes > diskMaxBytes) {
+      const order = [...files, ...others].sort((a, b) => a[1].exp - b[1].exp);
+      for (const [n] of order) { if (diskBytes + othersBytes + incoming + bytes <= diskMaxBytes) break; await remove(n); }
+    }
+    return diskBytes + othersBytes + incoming + bytes <= diskMaxBytes;
+  };
+  // The copies are built on the predicate copy reads (keptAnswerCopiesOn: the
+  // bucket settings and a REDIS_URL that is not blank), so a page that names
+  // them and this store cannot answer differently for one environment.
+  const durableCfg = durableGiven === undefined ? (store.kind === "shared" && keptAnswerCopiesOn() ? durableConfigOf() : null) : durableGiven;
+  if (durableGiven === undefined && !durableCfg) sayDurableRefusal();
+  const durable = durableCfg ? createDurableCopies({
+    cfg: durableCfg, store, dir, now, bucketMaxBytes: diskMaxBytes,
+    // The place a copy read back takes on this disk, held until it is a file here or given up.
+    room: async (bytes) => {
+      if (bytes > diskMaxBytes) return null;
+      try { await prepare(); } catch { return null; }
+      if (!(await makeRoom(bytes))) return null;
+      incoming += bytes;
+      let given = false;
+      return () => { if (!given) { given = true; incoming = Math.max(0, incoming - bytes); } };
+    },
+  }) : null;
+  // key -> { exp, bytes }: answers this process read as definitely lost (a
+  // reference, no file, and no copy that can ever be read), until their time.
+  const lost = new Map();
+  // Reads that say when they failed: a failed read is never "nothing there".
+  const readOf = typeof store.read === "function" ? (k) => store.read(k) : async (k) => { try { return { body: await store.get(k), failed: false }; } catch { return { body: null, failed: true }; } };
+  // key -> true: the last read of its answer here found nothing and could not ask the shared store.
+  const unread = new Map();
+  const noteUnread = (key, failed) => { unread.delete(key); if (failed) { unread.set(key, true); while (unread.size > LOST_KEYS_MAX) unread.delete(unread.keys().next().value); } };
+  const noteLost = (key, exp, bytes) => { lost.delete(key); lost.set(key, { exp, bytes }); while (lost.size > LOST_KEYS_MAX) lost.delete(lost.keys().next().value); };
+  // A reference with no file here: "here" once its copy is a file on this
+  // disk, "busy" when that cannot be said now (the bucket, the disk, a copy
+  // that may still be on its way), "lost" when it never will be.
+  const recover = async (key, name, ref, exp, bytes) => {
+    // The marker that could not be read says nothing of the copy: asked again, never lost.
+    const read = await readOf(`${key}${DURABLE_KEY_SUFFIX}`);
+    if (read.failed) return "busy";
+    const marker = durableMarkerOf(read.body);
+    if (marker && marker.exp === exp && marker.bytes === bytes && marker.sha256 === ref.sha256) {
+      const id = idOf(key);
+      const how = await durable.hydrate({ name, id, exp, bytes, sha256: ref.sha256 }, marker.k);
+      if (how === "here") {
+        if (!files.has(name)) { forgetOther(name); files.set(name, { id, exp, bytes }); diskBytes += bytes; }
+        lost.delete(key);
+      } else if (how === "lost") noteLost(key, exp, bytes);
+      return how;
+    }
+    // No marker yet: the copy may be on its way from the process that wrote the answer.
+    if (ref.d === 1 && Number(ref.at) > 0 && now() - Number(ref.at) < UPLOAD_GRACE_MS) return "busy";
+    noteLost(key, exp, bytes);
+    return "lost";
+  };
 
   const wrapped = {
     ...store,
@@ -279,7 +386,8 @@ export function withLargeAnswers(store, {
      */
     async get(key, { onOpen = null, who = null } = {}) {
       // Both reads at once: a lookup takes no longer than it did.
-      const [v, r] = await Promise.all([store.get(key), store.get(`${key}${LARGE_KEY_SUFFIX}`).catch(() => null)]);
+      const [{ body: v, failed }, { body: r, failed: refFailed }] = await Promise.all([typeof store.read === "function" ? store.read(key) : store.get(key).then((body) => ({ body, failed: false })), readOf(`${key}${LARGE_KEY_SUFFIX}`)]);
+      noteUnread(key, (failed || refFailed) && (v === null || v === undefined) && (r === null || r === undefined));
       // A reference is never an answer, wherever it is found.
       const plain = refOf(v) ? null : v;
       const ref = refOf(r);
@@ -294,7 +402,11 @@ export function withLargeAnswers(store, {
       // replaced is known to be gone: otherwise it may be that one, without
       // its charge, and the key reads as a miss.
       const other = ref.cleared === true ? plain : null;
-      if (!files.has(name)) { counts.missing++; return other; }
+      if (!files.has(name)) {
+        const how = durable ? await recover(key, name, ref, exp, bytes) : "gone";
+        if (how === "busy") { counts.busy++; return { [LARGE_BUSY]: 1 }; }
+        if (how !== "here") { counts.missing++; return other; }
+      }
       if (typeof onOpen === "function") {
         const hold = readHold(replays, { who });
         if (!hold.grow(REPLAY_HOLD_BYTES)) { counts.busy++; return { [LARGE_BUSY]: 1 }; }
@@ -357,11 +469,8 @@ export function withLargeAnswers(store, {
         const bytes = data.length;
         // One file per key: an earlier copy (the same answer, kept again as
         // charged) gives way, then the soonest to expire until it fits.
-        for (const [n, f] of [...files]) if (f.id === id) await remove(n);
-        if (diskBytes + othersBytes + bytes > diskMaxBytes) {
-          const order = [...files, ...others].sort((a, b) => a[1].exp - b[1].exp);
-          for (const [n] of order) { if (diskBytes + othersBytes + bytes <= diskMaxBytes) break; await remove(n); }
-        }
+        for (const [n, f] of [...files]) if (f.id === id) await remove(n, { copy: true });
+        await makeRoom(bytes);
         const sha256 = await digestInTurns(data);
         await privateWriteAtomicAsync(join(dir, name), data);
         forgetOther(name);
@@ -377,10 +486,15 @@ export function withLargeAnswers(store, {
         let cleared = false;
         try { cleared = (await store.set(key, null, 4, { ttlMs: 1 })) !== false; } catch { cleared = false; }
         if (!cleared && (replaces || store.kind !== "shared")) { await remove(name); return false; }
-        const ref = { [LARGE_REF]: { exp, bytes, sha256, cleared, part: path, fields: largeFieldsOf(partValue), ...(path.length ? { shell: placeAt(value, path, null) } : {}) } };
+        // A durable copy is made only for an answer the bucket's own rule would not outlive.
+        const copied = Boolean(durable) && life <= DURABLE_MAX_LIFE_MS && durable.accepts(bytes);
+        const ref = { [LARGE_REF]: { exp, bytes, sha256, cleared, part: path, fields: largeFieldsOf(partValue), ...(path.length ? { shell: placeAt(value, path, null) } : {}), ...(copied ? { at: now(), d: 1 } : {}) } };
         const ok = await store.set(`${key}${LARGE_KEY_SUFFIX}`, ref, Buffer.byteLength(JSON.stringify(ref), "utf8"), { ...rest, ttlMs: life });
         if (ok === false) { await remove(name); return false; }
         counts.kept++;
+        lost.delete(key);
+        // Behind the answer: returns at once, and a copy that fails only loses the copy.
+        if (copied) durable.enqueue({ key, name, id, exp, bytes, sha256 });
         return true;
       } catch {
         return false;
@@ -393,15 +507,61 @@ export function withLargeAnswers(store, {
      */
     async drop(key) {
       const id = idOf(key);
-      for (const [n, f] of [...files]) if (f.id === id) await remove(n);
+      for (const [n, f] of [...files]) if (f.id === id) await remove(n, { copy: true });
+      lost.delete(key);
       const gone = await Promise.all([
         store.set(`${key}${LARGE_KEY_SUFFIX}`, null, 4, { ttlMs: 1 }).catch(() => false),
         store.set(key, null, 4, { ttlMs: 1 }).catch(() => false),
+        // The key of its copy, wherever the copy was written: without it the object cannot be read.
+        ...(durable ? [store.set(`${key}${DURABLE_KEY_SUFFIX}`, null, 4, { ttlMs: 1 }).catch(() => false)] : []),
       ]);
       return gone.every((x) => x !== false);
     },
+    /** Whether a durable copy is made here (a bucket of its own is configured). */
+    keepsDurable: Boolean(durable),
+    /**
+     * `{ exp, bytes }` when a read in this process found `key`'s answer kept
+     * (its reference, still in its life) and definitely lost: no file here and
+     * no copy that can ever be read. Null otherwise, and always null without a
+     * durable copy configured: there, an answer not held here may be on
+     * another container's disk, and nothing says it is lost.
+     */
+    keptState(key) {
+      const l = lost.get(key);
+      return l && l.exp > now() ? { exp: l.exp, bytes: l.bytes } : null;
+    },
+    /** Whether the last read of `key` here found nothing because the shared store could not be read: then nothing says
+     *  the answer is gone, and no caller may say so or book its debt. */
+    unreadState(key) { return unread.get(key) === true; },
+    /**
+     * Rewrite the small part of `key`'s reference: `make(shell, part)` is
+     * handed the answer's stored form without its bytes (undefined when the
+     * file is the whole answer) and answers `{ shell, part }`, the form the
+     * bytes now sit in. The bytes, their file and the reference's life are
+     * untouched. Resolves true only when every process reads the new form
+     * (the shared store took the write): a process that still holds the file
+     * then serves the answer in that form, and so does a build without this
+     * method, which reads the reference as any other. Throws when the
+     * reference could not be read: false says there is none to rewrite.
+     */
+    async reshell(key, make) {
+      const { body: r, failed } = await readOf(`${key}${LARGE_KEY_SUFFIX}`);
+      if (failed) throw new Error("the reference could not be read");
+      const ref = refOf(r);
+      if (!ref) return false;
+      const exp = Number(ref.exp), path = pathOf(ref.part), life = exp - now();
+      if (!(life > 0) || !path || (path.length > 0 && !(ref.shell && typeof ref.shell === "object"))) return false;
+      let next = null;
+      try { next = make(path.length ? ref.shell : undefined, path); } catch { next = null; }
+      const part = pathOf(next?.part);
+      if (!part || !part.length || !(next.shell && typeof next.shell === "object") || valueAt(next.shell, part) !== null) return false;
+      const out = { [LARGE_REF]: { ...ref, part, shell: next.shell } };
+      try { return (await store.set(`${key}${LARGE_KEY_SUFFIX}`, out, Buffer.byteLength(JSON.stringify(out), "utf8"), { ttlMs: Math.ceil(life), replaces: true })) !== false; } catch { return false; }
+    },
+    /** Resolves once no durable copy is on its way, or after `timeoutMs` (the drain). */
+    flushDurable({ timeoutMs = 10_000 } = {}) { return durable ? durable.flush({ timeoutMs }) : Promise.resolve(true); },
     /** Counts and bytes (operator view and tests). */
-    largeAnswers() { return { ...counts, files: files.size, diskBytes, othersFiles: others.size, othersBytes, heldBytes: held, replays: replays.view(), diskMaxBytes, memoryMaxBytes, maxBytes, inlineMaxBytes, pendingRemovals: typeof store.pendingRemovals === "function" ? store.pendingRemovals() : null }; },
+    largeAnswers() { return { ...counts, ...(durable ? { durable: durable.counts(), lostKeys: lost.size } : {}), files: files.size, diskBytes, othersFiles: others.size, othersBytes, heldBytes: held, replays: replays.view(), diskMaxBytes, memoryMaxBytes, maxBytes, inlineMaxBytes, pendingRemovals: typeof store.pendingRemovals === "function" ? store.pendingRemovals() : null }; },
     stop() { clearInterval(timer); LIVE.delete(wrapped); store.stop?.(); },
   };
   LIVE.add(wrapped);

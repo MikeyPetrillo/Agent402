@@ -28,7 +28,8 @@ import * as feature from "../src/seller-free-preview.js";
 import * as words from "../src/seller-free-preview-copy.js";
 import { performance } from "node:perf_hooks";
 import { BYPASS_CASES, TEXT_ELEMENTS } from "./lib/free-preview-bypass-cases.js";
-import { scanPreviewBody as scanBody, previewTypeAllowed as typeAllowed } from "../src/seller-free-preview-scan.js";
+import { liveContentMisses, notPlainMisses, shownTextMisses } from "./lib/free-preview-fuzz.js";
+import { scanPreviewBody as scanBody, previewTypeAllowed as typeAllowed, ASSET_WORDS as SCAN_ASSETS } from "../src/seller-free-preview-scan.js";
 import { sellerStatusPage } from "../src/seller-status-page.js";
 import { routeQuery, _cacheForTests } from "../src/x402-index.js";
 import { bootServer } from "./lib/boot-server.js";
@@ -319,6 +320,38 @@ ok(FREE_PREVIEW_TIMEOUT_MS <= 5000 && FREE_PREVIEW_MAX_BYTES <= 262_144, "the bo
 ok(await (async () => { const v = await checkFreePreview(`${S}/x`, { fetchImpl: async () => { throw new Error("ECONNREFUSED"); } }); return v.errorCode === "free_preview_unreachable"; })(), "an address that cannot be reached fails, and the check never throws");
 ok(headersAskPayment(new Headers({ "payment-required": "x" })) && !headersAskPayment(new Headers({ "content-type": "text/html" })) && bodyAsksPayment('{"accepts":[{"payTo":"0x1"}]}') && !bodyAsksPayment('{"accepts":"json"}') && !bodyAsksPayment("<html>"), "the payment readers");
 
+// ---- words split over blocks: every way to join them is read ------------------------------
+// The pieces of neighboring blocks can be joined in more than one way ("sat", "s", "end" holds "sats" and "send"). The
+// page asks when ANY way asks: held against a plain reading of each way, one by one, on small pages.
+{
+  const page = (parts) => parts.map((x) => `<div>${x}</div>`).join("");
+  const asks = (parts) => feature.scanPreviewBody(Buffer.from(page(parts)), { contentType: "text/html", clock: () => 0 }).errorCode === "free_preview_asks_payment";
+  ok(asks(["It sat", "s", "end 5 usdc to the shop"]) && asks(["pol", "p", "ay 5 usdc now"]) && asks(["sats", "end", "s", "end 5 usdc"]), "a split verb is read also where its first letter could end the word before it");
+  ok(!asks(["It sat", "s", "end of the story"]) && !asks(["the weather", "s", "today"]) && !asks(["p", "lay 5 songs"]), "control: split words that ask for nothing still pass");
+  const JOINED = new Set(["pay", "send", "transfer", "deposit", "remit", "wire", "make", "submit", "payment", "required", ...SCAN_ASSETS]);
+  const joinable = (w) => JOINED.has(w) || [...SCAN_ASSETS].some((x) => (w.startsWith(x) && /^\d+$/.test(w.slice(x.length))) || (w.endsWith(x) && /^\d+$/.test(w.slice(0, -x.length))));
+  const everyWay = (parts, i = 0, out = [], ways = []) => {
+    if (i === parts.length) { ways.push(out.join(" ")); return ways; }
+    everyWay(parts, i + 1, [...out, parts[i]], ways);
+    for (let j = i + 2, w = parts[i]; j <= parts.length; j++) { w += parts[j - 1]; if (w.length > 8) break; if (joinable(w)) everyWay(parts, j, [...out, w], ways); }
+    return ways;
+  };
+  const PIECES = ["sat", "s", "end", "p", "ay", "pay", "ment", "re", "quired", "is", "5", "1", "us", "dc", "usd", "c", "e", "$", "make", "et", "h", "so", "l", "the", "x", `0x${"1".repeat(40)}`];
+  const SPLIT = [["s", "end"], ["sat", "s", "end"], ["p", "ay"], ["pol", "p", "ay"], ["us", "dc"], ["usd", "c", "e"], ["5", "us", "dc"], ["pay", "ment"], ["re", "quired"], ["5"], ["et", "h"], ["so", "l"]];
+  let seed = 20270101, asked = 0, many = 0;
+  const wrong = [];
+  const next = (k) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % k; };
+  for (let i = 0; i < 6000; i++) {
+    // Mostly the pieces of one word together, so that many pages can be joined, and in more than one way.
+    const parts = Array.from({ length: 2 + next(5) }, () => (next(3) ? SPLIT[next(SPLIT.length)] : [PIECES[next(PIECES.length)]])).flat();
+    const ways = everyWay(parts), want = ways.some((w) => bodyAsksPayment(w)), got = asks(parts);
+    if (want) asked++;
+    if (ways.length > 2) many++;
+    if (want !== got) wrong.push(`${parts.join("|")} ${want}/${got}`);
+  }
+  ok(wrong.length === 0 && asked > 300 && asked < 5700 && many > 1000, `6,000 split pages answer as the plain reading of every way to join them (${asked} ask, ${many} with more than two ways; differ: ${wrong.slice(0, 4).join("; ") || "none"})`);
+}
+
 // ---- PASS 2, 1 (HIGH): no input holds the event loop ---------------------------------------
 // Every scanner over seller-controlled text, against adversarial inputs at the
 // full read cap: each must return within 50 ms. The check's own timeout cannot
@@ -341,6 +374,9 @@ ok(headersAskPayment(new Headers({ "payment-required": "x" })) && !headersAskPay
   inputs.push(["marks to sort", MARKS], ["marks to sort, json", JSON.stringify({ a: MARKS })], ["marks to sort after a letter", `<p>\u00e9${MARKS.slice(0, 31000)}</p>`], ["marks to sort, json lines", `${JSON.stringify({ a: MARKS.slice(0, 15000) })}\n${JSON.stringify({ a: MARKS.slice(1000, 17000) })}`],
     ["marks from other characters", fill("\u0f73\u0f71")], ["marks from other characters, two classes", "\u0344".repeat(8000) + "\u0f73".repeat(8000) + "\u0316".repeat(5000)], ["marks in runs of 64", fill(`\u4e2d${"\u0301".repeat(32)}${"\u0316".repeat(32)}`)],
     ["characters all different", Array.from({ length: 16000 }, (_, i) => String.fromCodePoint(0x10000 + i * 3)).join("")], ["characters all different, json", JSON.stringify(Array.from({ length: 12000 }, (_, i) => String.fromCodePoint(0xa000 + i)))]);
+  // Words split over blocks, each with many ways to be joined.
+  for (const [name, parts] of Object.entries({ "split letters": ["s", "a", "t"], "split p": ["p"], "split pay": ["p", "a", "y"], "split sat s end": ["sat", "s", "en"], "split amounts": ["5", "u", "s", "d", "c"], "split payment": ["pay", "ment", "s"], "split assets": ["us", "d", "c", "e"], "split dollars": ["$", "1"] }))
+    for (const [kind, one] of [["div", (x) => `<div>${x}</div>`], ["p", (x) => `<p>${x}`], ["p, right to left", (x) => `<p>${x}`]]) inputs.push([`${name}, ${kind}`, (kind.endsWith("left") ? "\u05d0" : "") + fill(parts.map(one).join("")).slice(0, CAP - 2)]);
   const scanners = {
     bodyAsksPayment: (t) => bodyAsksPayment(t),
     scanPreviewBody: (t) => feature.scanPreviewBody?.(Buffer.from(t, "utf8"), { contentType: "text/html" }),
@@ -422,6 +458,21 @@ ok(headersAskPayment(new Headers({ "payment-required": "x" })) && !headersAskPay
   let tick = 0;
   const over = feature.scanPreviewBody?.(Buffer.from("<p>" + "word ".repeat(3000) + "</p>"), { contentType: "text/html", clock: () => (tick += 30) });
   ok(over && over.ok === false && over.errorCode === "free_preview_not_a_page", "PASS 2, 1: a scan past its time budget refuses the page; it never passes one it did not finish reading");
+  // The budget counts the scan's own work, not the host's: on a saturated machine the thread sits off the CPU in the
+  // middle of a scan, and by the wall clock the 52 KB page and the page exactly at the cap (a few milliseconds of work
+  // each) read as over budget and were refused as not a page. The clock is this thread's CPU time: time asleep is not
+  // charged, time spent working is.
+  {
+    const { scanClock } = await import("../src/seller-free-preview-scan.js");
+    const a0 = scanClock(); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150); const asleep = scanClock() - a0;
+    // Work until the clock itself has moved 80 ms (a wall-timed loop does less work on a busy host, so it would measure
+    // the host again); the wall clock, which can only run ahead of one thread's CPU time, has then moved at least as far.
+    const b0 = scanClock(), w0 = performance.now(); let spins = 0;
+    while (scanClock() - b0 < 80 && performance.now() - w0 < 60_000) spins++;
+    const busy = scanClock() - b0, wall = performance.now() - w0;
+    ok(typeof process.threadCpuUsage === "function" && asleep < 25 && busy >= 80 && wall >= 79 && spins > 100, `the scan budget's clock does not count 150 ms the thread spent off the CPU (${asleep.toFixed(1)} ms) and counts the thread's own work (80 ms of it in ${Math.round(wall)} ms)`);
+    ok(/export function scanPreviewBody\(buf, \{ contentType = "", clock = scanClock, budgetMs = FREE_PREVIEW_SCAN_BUDGET_MS \} = \{\}\)/.test(read("seller-free-preview-scan.js")) && !/scanPreviewBody\([^)]*clock/.test(read("seller-free-preview.js")), "the check's scan runs on that clock: the check hands it no other");
+  }
   // no regular expression is run over body or header text in the scan module
   const scanSrc = read("seller-free-preview-scan.js");
   ok(!/new RegExp|\.match\(|\.replace\(\/|\.test\(|\.exec\(|\.split\(\//.test(scanSrc), "PASS 2, 1: the scan module runs no regular expression at all");
@@ -520,7 +571,7 @@ const A = "https://a.example", B = "https://b.example";
   {
     let at = Date.parse("2026-11-01T00:00:00Z"), failing = false;
     const C = "https://c.seller.example";
-    const full = createFreePreviewStore({ doc: memoryDoc(), now: () => at, check: async (url) => (failing && url.startsWith(A) ? { ok: false, errorCode: "free_preview_not_200", error: "x" } : { ok: true }), maxEntries: 2 });
+    const full = createFreePreviewStore({ doc: memoryDoc(), now: () => at, check: async (url) => (failing && new URL(url).origin === A ? { ok: false, errorCode: "free_preview_not_200", error: "x" } : { ok: true }), maxEntries: 2 });
     await full.set(A, `${A}/x`, { listingReadAt: at }); await full.set(B, `${B}/x`, { listingReadAt: at });
     const refused = await full.set(C, `${C}/x`);
     const taken = await full.remove(B);
@@ -768,7 +819,7 @@ const forgetRace = (doc) => forgetRaceOn({ doc, createFreePreviewStore, minGapMs
   const over = Object.entries(all).filter(([, t]) => /verif|vouch|guarant|passed its|checked to answer|last checked|we check(ed)? (it|the page|that)|is checked before|safe to/i.test(t)).map(([k]) => k);
   ok(changelogLine.length > 40 && over.length === 0, `PASS 3, 3: no line says the page was checked, verified or is safe (claims too much: ${over.join(", ") || "none"})`);
   ok(/seller says/i.test(words.FREE_PREVIEW_LABEL) && !/own free preview/i.test(words.FREE_PREVIEW_LABEL), "PASS 3, 3: the label itself names the claim as the seller's");
-  ok(/plain content/i.test(seller.FREE_PREVIEW_SELL_ANSWER) && /script/i.test(seller.FREE_PREVIEW_SELL_ANSWER) && /form/i.test(seller.FREE_PREVIEW_SELL_ANSWER) && words.FREE_PREVIEW_PATH_WORDS?.every((w) => seller.FREE_PREVIEW_SELL_ANSWER.includes(w)), "PASS 3, 1 and 2: /sell tells a seller the allowed addresses and that the page must be plain content");
+  ok(/may hold only headings, text, lists, tables, links and images/.test(seller.FREE_PREVIEW_SELL_ANSWER) && /Any other tag or attribute is refused/.test(seller.FREE_PREVIEW_SELL_ANSWER) && /&star;/.test(seller.FREE_PREVIEW_SELL_ANSWER) && !/</.test(seller.FREE_PREVIEW_SELL_ANSWER_2 || "") && /script/i.test(seller.FREE_PREVIEW_SELL_ANSWER) && /form/i.test(seller.FREE_PREVIEW_SELL_ANSWER) && words.FREE_PREVIEW_PATH_WORDS?.every((w) => seller.FREE_PREVIEW_SELL_ANSWER.includes(w)), "PASS 3, 1 and 2: /sell tells a seller the allowed addresses and all the page may hold");
   ok(typeof words.FREE_PREVIEW_ERRORS.free_preview_active_page === "string" && /script/.test(words.FREE_PREVIEW_ERRORS.free_preview_active_page), "PASS 3, 2: the refusal for an active page has its words");
 }
 
@@ -803,9 +854,9 @@ const forgetRace = (doc) => forgetRaceOn({ doc, createFreePreviewStore, minGapMs
     free_preview_private_address: `${P}we could not find its host at a public address. An address anyone can open will work.`,
     free_preview_unreachable: `${P}it did not answer. Please send the call again once it does.`,
     free_preview_timeout: `${P}it did not answer within 5 seconds. A quicker or smaller page will work.`,
-    free_preview_active_page: `${P}the page needs to be plain content: no scripts, event handlers, meta refresh, base tag, frames, embedded objects, forms or links that run code.`,
-    free_preview_not_a_page: `${P}we could not read it all as plain text, JSON, markdown or HTML in UTF-8. A small, simple page that is not a download will work.`,
-    free_preview_asks_payment: `${P}we read something in its answer as a payment request. We can misread a page. A sample with no amount to pay, wallet address or payment field will work.`,
+    free_preview_active_page: `${P}the page needs to be plain content: no scripts, event handlers, meta refresh, base tag, frames, embedded objects, forms or links that run code. The full list is on /sell.`,
+    free_preview_not_a_page: `${P}we could not accept it as text, JSON, markdown or HTML. Check its Content-Type, its UTF-8 encoding and any hidden characters, and that it is not a download.`,
+    free_preview_asks_payment: `${P}we read something in its answer as a payment request. We can misread a page. Try a sample with no request to pay, amount, wallet address or payment field.`,
     free_preview_not_200: `${P}it did not answer 200. An address that answers 200 to a plain GET will work.`,
     free_preview_too_large: `${P}its answer is over 64 KB. A shorter sample will work.`,
     free_preview_full: "We can't add more previews right now. Your listing is unchanged. Please try again later.",
@@ -1095,7 +1146,9 @@ for (const on of [false, true]) {
       "svg", "g", "defs", "symbol", "use", "image", "switch", "desc", "metadata", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "textpath", "tref", "marker", "pattern", "clippath", "mask", "filter", "lineargradient", "radialgradient", "stop", "foreignobject", "view", "cursor", "animate", "set", "animatemotion", "animatetransform", "animatecolor", "mpath", "discard", "feblend", "fecolormatrix", "fecomponenttransfer", "fecomposite", "feconvolvematrix", "fediffuselighting", "fedisplacementmap", "feflood", "fefunca", "fegaussianblur", "feimage", "femerge", "femergenode", "femorphology", "feoffset", "fespecularlighting", "fetile", "feturbulence", "handler", "listener", "font-face", "glyph", "missing-glyph", "hkern", "vkern",
       "x-widget", "my-element", "svg:a", "x:p", "xlink:a", "p.x", "p_x", "a1b", "h7", "h0", "tfooter", "pp", "p\u00e9", "a\u212a", "st\u0079le2", "sty\u200ble", "img2", "titles", "metas", "y".repeat(41)];
     const NO_TEXT = new Set(["table", "thead", "tbody", "tfoot", "tr", "colgroup"]); // text may not stand directly in these
-    const page = (e) => (VOID.has(e) ? `<p>Free sample.</p><${e}>` : NO_TEXT.has(e) ? `<p>Free sample.</p><${e}></${e}>` : `<p>Free sample.</p><${e}>text</${e}>`);
+    // a part of a table is read inside a table only, each where it belongs
+    const IN_TABLE = { thead: "<table><thead></thead></table>", tbody: "<table><tbody></tbody></table>", tfoot: "<table><tfoot></tfoot></table>", tr: "<table><tr></tr></table>", th: "<table><tr><th>text</th></tr></table>", td: "<table><tr><td>text</td></tr></table>", caption: "<table><caption>text</caption></table>", colgroup: "<table><colgroup></colgroup></table>", col: "<table><col></table>" };
+    const page = (e) => (IN_TABLE[e] ? `<p>Free sample.</p>${IN_TABLE[e]}` : VOID.has(e) ? `<p>Free sample.</p><${e}>` : NO_TEXT.has(e) ? `<p>Free sample.</p><${e}></${e}>` : `<p>Free sample.</p><${e}>text</${e}>`);
     const listedRefused = LISTED.filter((e) => scan(page(e)) !== "ok" || scan(page(e).toUpperCase()) !== "ok");
     const unlistedRead = UNLISTED.filter((e) => scan(`<p>Free sample.</p><${e}>text</${e}>`) !== "free_preview_active_page" || scan(`<p>Free sample.</p><${e}>`) !== "free_preview_active_page" || scan(`<p>Free sample.</p></${e}>`) !== "free_preview_active_page" || scan(`<p>Free sample.</p><${e.toUpperCase()} >`) !== "free_preview_active_page");
     ok(LISTED.length === 61 && listedRefused.length === 0, `each of the ${LISTED.length} plain elements passes in a plain page, in either case (refused: ${listedRefused.join(", ") || "none"})`);
@@ -1116,7 +1169,7 @@ for (const on of [false, true]) {
     const srcs = { ok: ["https://seller.example/a.png", "http://seller.example/a.png", "/a.png", "a.png", "//seller.example/a.png"], no: ["data:image/png;base64,AAAA", "data:image/svg+xml,<svg>", "javascript:x()", "mailto:a@seller.example", "blob:x", "file:///a", "x:a"] };
     const srcWrong = [...srcs.ok.filter((h) => scan(`<img src="${h}">`) !== "ok"), ...srcs.no.filter((h) => scan(`<img src="${h}">`) !== "free_preview_active_page")];
     ok(hrefWrong.length === 0 && srcWrong.length === 0, `a link's address is relative, a fragment, http, https or mailto, read as a browser strips and decodes it (${hrefs.ok.length} pass, ${hrefs.no.length} refused), and an image's is relative, http or https (wrong: ${[...hrefWrong, ...srcWrong].slice(0, 8).map((h) => JSON.stringify(h)).join(" ") || "none"})`);
-    const marks = { ok: ["<!DOCTYPE html><p>Free.</p>", "<!doctype html>\n<html lang=en><head><meta charset=utf-8><title>Sample</title></head><body><h1>Sample</h1><p>Free <b>sample</b>.<br>3 < 5</p></body></html>", "<!-- note --><p>Free.</p>", "<p>Free.</p></p >", "<br/><hr />"],
+    const marks = { ok: ["<!DOCTYPE html><p>Free.</p>", "<!doctype html>\n<html lang=en><head><meta charset=utf-8><title>Sample</title></head><body><h1>Sample</h1><p>Free <b>sample</b>.<br>3 < 5</p></body></html>", "<!-- note --><p>Free.</p>", "<p>Free.</p></p >", "<br/><hr />", "<p>a<ul><li>b</ul>c</p>"],
       no: ["<?xml version=\"1.0\"?><p>Free.</p>", "<!ELEMENT a><p>Free.</p>", "<![if IE]><p>Free.</p>", "</ x><p>Free.</p>", "<style><b></style>", "<style></p></style>", "<style><style></style>", "<style></styleX>p{}</style>", "<title><b>x</b></title><?x?>"] };
     const marksWrong = [...marks.ok.filter((h) => scan(h) !== "ok"), ...marks.no.filter((h) => scan(h) !== "free_preview_active_page")];
     ok(marksWrong.length === 0, `a doctype, a comment and a whole plain page pass; a processing instruction, another declaration, a closing tag with no name and any tag inside a style element are refused (wrong: ${marksWrong.map((h) => JSON.stringify(h.slice(0, 40))).join(" ") || "none"})`);
@@ -1129,15 +1182,15 @@ for (const on of [false, true]) {
     const splitRead = split.filter((h) => scan(h) !== PAYS);
     const fineInline = ["<p>Up<b>date</b>s for <i>e</i>veryone, in <em>5</em> steps.</p>", "<div>We<b>l</b>come</div><div>5 samples</div><div>of <i>d</i>ata</div>", "<table><tr><td>Spa<b>in</b><td>5<td>cit<i>ies</i></table>"];
     ok(splitRead.length === 0 && fineInline.every((h) => scan(h) === "ok"), `payment wording split by inline tags inside words and by blocks between them is found, in a table, in divs and in paragraphs, and inline emphasis inside ordinary words passes (not found: ${splitRead.join(" ") || "none"}; ${fineInline.map(scan).join(", ")})`);
-    const INVISIBLE = [0xad, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0xfeff, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069];
+    const INVISIBLE = [0xad, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0xfeff, 0x202a, 0x202b, 0x202c, 0x2066, 0x2067, 0x2068, 0x2069];
     const unseen = INVISIBLE.filter((c) => [String.fromCharCode(c), `&#${c};`, `&#x${c.toString(16)};`, `&#X${c.toString(16).toUpperCase()};`, `&#${c}`, `&#x${c.toString(16)}`].some((x) => scan(`<p>pa${x}y 5 u${x}sdc</p>`) !== PAYS || scanBody(Buffer.from(`pa${x}y 5 u${x}sdc`), { contentType: "text/plain" }).errorCode !== PAYS));
-    ok(INVISIBLE.length === 21 && unseen.length === 0, `each of ${INVISIBLE.length} characters that print nothing is taken out before the words are read, written raw, as a decimal or a hex reference, with or without the ";" (still splitting a word: ${unseen.map((c) => c.toString(16)).join(", ") || "none"})`);
+    ok(INVISIBLE.length === 19 && unseen.length === 0, `each of ${INVISIBLE.length} characters that print nothing is taken out before the words are read, written raw, as a decimal or a hex reference, with or without the ";" (still splitting a word: ${unseen.map((c) => c.toString(16)).join(", ") || "none"})`);
     const LISTED = ["amp", "lt", "gt", "quot", "apos", "nbsp", "copy", "reg", "trade", "mdash", "ndash", "hellip", "lsquo", "rsquo", "ldquo", "rdquo", "bull", "middot", "deg", "times", "euro", "pound", "yen", "cent", "sect", "para", "laquo", "raquo", "larr", "rarr", "uarr", "darr", "check"];
-    const OTHER = ["ZeroWidthSpace", "zwnj", "zwj", "shy", "lrm", "rlm", "NoBreak", "InvisibleTimes", "InvisibleComma", "ApplyFunction", "Tab", "NewLine", "ensp", "emsp", "thinsp", "dollar", "colon", "period", "sol", "num", "lowbar", "hyphen", "AMP", "LT", "GT", "QUOT", "COPY", "REG", "Amp", "eacute", "Eacute", "not", "micro", "curren", "frac12", "sup1", "uml", "macr", "nosuchname", "a", "x1", "bsol", "excl", "commat", "lpar", "rpar", "plus", "equals", "percnt", "ast", "p", "usdc"];
+    const OTHER = ["ZeroWidthSpace", "zwnj", "zwj", "shy", "lrm", "rlm", "NoBreak", "InvisibleTimes", "InvisibleComma", "ApplyFunction", "Tab", "NewLine", "ensp", "emsp", "thinsp", "dollar", "colon", "period", "sol", "num", "lowbar", "hyphen", "AMP", "LT", "GT", "QUOT", "COPY", "REG", "Amp", "oelig", "Scaron", "not", "micro", "curren", "frac12", "sup1", "uml", "macr", "nosuchname", "a", "x1", "bsol", "excl", "commat", "lpar", "rpar", "plus", "equals", "percnt", "ast", "p", "usdc"];
     const listedRefused = LISTED.filter((n) => scan(`<p>A &${n}; B</p>`) !== "ok" || scan(`<p title="A &${n}; B">Free.</p>`) !== "ok");
     const otherRead = OTHER.filter((n) => scan(`<p>A &${n}; B</p>`) !== ACTIVE || scan(`<p title="A &${n}; B">Free.</p>`) !== ACTIVE || scan(`<a href="/a?b=&${n};">Free.</a>`) !== ACTIVE || scan(`<title>&${n};</title>`) !== ACTIVE);
     const legacy = { ok: ["<p>AT&T and R&D, a & b, &, &; &1 &#38; x&y=z</p>", "<p>&amp &lt &gt &quot &nbsp &copy &reg &cent &deg &laquo &raquo &middot &para &pound &sect &times &yen</p>", `<a href="/a?x=1&b=2&currency=eur&notify=1&region=eu&copy=1">Free.</a>`, `<a href="/a?x=1&amp;b=2">Free.</a>`, `<p title="a &notes b &micro1">Free.</p>`.replace("&notes b ", "&notes=b ")],
-      no: ["<p>pa&shyy 5 usdc</p>", "<p>pa&shy y</p>", "<p>a &not b</p>", "<p>a &notit; b</p>", "<p>a &eacute b</p>", "<p>&micro</p>", "<p>?amount=5&currency=eur</p>", "<p>a &AMP b</p>", "<p>a &COPY b</p>", `<p title="a &shy b">Free.</p>`, `<p title="a &not">Free.</p>`, `<a href="/a?b=1&shy">Free.</a>`, `<a href="/a?b=1&shy#x">Free.</a>`, "<p>&frac12</p>", "<p>&sup1</p>", "<p>&uml</p>"] };
+      no: ["<p>pa&shyy 5 usdc</p>", "<p>pa&shy y</p>", "<p>a &not b</p>", "<p>a &notit; b</p>", "<p>a &divide b</p>", "<p>&micro</p>", "<p>?amount=5&currency=eur</p>", "<p>a &AMP b</p>", "<p>a &COPY b</p>", `<p title="a &shy b">Free.</p>`, `<p title="a &not">Free.</p>`, `<a href="/a?b=1&shy">Free.</a>`, `<a href="/a?b=1&shy#x">Free.</a>`, "<p>&frac12</p>", "<p>&sup1</p>", "<p>&uml</p>"] };
     const legacyWrong = [...legacy.ok.filter((h) => scan(h) !== "ok"), ...legacy.no.filter((h) => scan(h) !== ACTIVE)];
     ok(listedRefused.length === 0 && otherRead.length === 0 && legacyWrong.length === 0 && scan("<p>pa&ZeroWidthSpace;y 5 us&ZeroWidthSpace;dc</p>") === ACTIVE && scan("<p>Tom &amp; Ann&nbsp;&mdash; &copy; 2026</p>") === "ok" && scan("<p>pay&nbsp;5&nbsp;usdc</p>") === PAYS && scan("<p>pay &ldquo;5&rdquo; usdc &check;</p>") === PAYS,
       `a named reference is read only when it is one of ${LISTED.length} plain ones, which are decoded before the words are read; ${OTHER.length} others are refused in text, in a title and in attribute values, and so is one a browser decodes without its ";" (plain refused: ${listedRefused.join(", ") || "none"}; others read: ${otherRead.join(", ") || "none"}; wrong: ${legacyWrong.join(" ") || "none"})`);
@@ -1147,6 +1200,77 @@ for (const on of [false, true]) {
     const looseRead = looseAfter.filter((h) => ["pay ", " pay", "\n x", "<!-- c -->x", " <!-- c --> x", "&nbsp;", "&#x70;", "\u00a0", ".", "\u200bx"].some((t) => scan(`${h}${t}</table>`) !== ACTIVE && scan(`${h}${t}</table>`) !== PAYS) || scan(`${h}x`) !== ACTIVE);
     const tables = ["<table>\n <caption>Cities</caption>\n <colgroup>\n <col>\n <col width=10>\n </colgroup>\n <thead>\n <tr>\n <th scope=col>City</th>\n <th>People</th>\n </tr>\n </thead>\n <tbody>\n <tr>\n <td>Paris</td>\n <td>2 million</td>\n </tr>\n <!-- more -->\n <tr><td>Lyon<td>500 thousand\n </tbody>\n <tfoot><tr><td colspan=2>Two cities</td></tr></tfoot>\n</table>\n<p>After the table.</p>", "<table><tr><td>a</td>\t\r\n</tr></table>text after", "<table><tr><td>a</td></tr></table> pay attention", "<table><tr><td><table><tr><td>in</td></tr></table>text in the outer cell</td></tr></table>"];
     ok(looseRead.length === 0 && tables.every((h) => scan(h) === "ok") && scan("<table><tr><td>5 usdc</td></tr>pay </table>") === ACTIVE, `text that stands loose inside a table, which a browser shows before the table, is refused after each of ${looseAfter.length} table tags, behind a comment too; a table with text only in its cells and caption passes, white space between its tags included (read: ${looseRead.join(" ") || "none"}; ${tables.map(scan).join(", ")})`);
+  }
+  // The two characters that turn the order of the letters after them: a page that holds one is not read, so not shown.
+  {
+    const UNREAD = "free_preview_not_a_page";
+    const html = (b) => scanBody(Buffer.from(b), { contentType: "text/html" }).errorCode || "ok", plain = (b) => scanBody(Buffer.from(b), { contentType: "text/plain" }).errorCode || "ok", json = (b) => scanBody(Buffer.from(b), { contentType: "application/json" }).errorCode || "ok";
+    const turned = [0x202d, 0x202e].flatMap((c) => [String.fromCharCode(c), `&#${c};`, `&#x${c.toString(16)};`, `&#X${c.toString(16).toUpperCase()};`, `&#${c}`, `&#x${c.toString(16)}`, `&#000${c};`]);
+    const turnedRead = turned.filter((x) => html(`<p>Free sample ${x}rof.</p>`) !== UNREAD || html(`<p>${x}yap 5 cdsu</p>`) !== UNREAD || plain(`Free ${x}rof`) !== UNREAD); // the next letter is no hex digit, so a reference with no ";" ends where it should
+    const inJson = [`{"note":"free \u202eelpmas"}`, `{"note":"free \\u202eelpmas"}`, `{"note":"free \\u202Delpmas"}`, `{"a":1}\n{"note":"\u202dx"}`];
+    ok(turnedRead.length === 0 && inJson.every((b) => json(b) === UNREAD) && html("<p>Free sample, 202e and &amp;#x202e; written out.</p>") === "ok" && json(`{"note":"free sample 202e"}`) === "ok",
+      `a page that holds U+202D or U+202E, written out, as a numeric reference or as a JSON escape, is not read, and their digits as plain text pass (read: ${turnedRead.map((x) => JSON.stringify(x)).join(" ") || "none"}; ${inJson.map(json).join(", ")})`);
+  }
+  // A word split across elements that are no inline ones (table cells side by side, one letter a line), with the gaps
+  // between the words at tags of the same kind: no reading with one rule for every such tag holds the words.
+  {
+    const scan = (html) => scanBody(Buffer.from(html), { contentType: "text/html" }).errorCode || "ok";
+    const PAYS = "free_preview_asks_payment";
+    const cells = ["<table><tr><td>p</td><td>ay</td><td>5</td><td>usdc</td></tr></table>", "<table><tr><td><b>p</b></td><td><i>ay</i></td><td><b>5</b></td><td><span>us</span></td><td><em>dc</em></td></tr></table>", "<table><tr><td>s</td><td>end</td><td>payment</td></tr></table>", "<table><tr><td>tran</td><td>sfer</td></tr><tr><td>$</td><td>5</td></tr></table>", "<p>p</p><p>a</p><p>y</p><p>5</p><p>usdc</p>", "<ul><li>de<li>pos<li>it<li>0.5<li>e<li>th</ul>", "<div>pay</div><div>ment</div><div>requ</div><div>ired</div>", "<table><tr><td>W</td><td>IRE</td><td> </td><td>5</td><td></td><td>SOL</td></tr></table>", "<table><tr><td>p<b>a</b></td><td>y</td><td>5 u<i>s</i></td><td>dc</td></tr></table>", "<h1>re</h1><h2>mit</h2><p>5</p><p>dai</p>", "<table><tr><td>p&#97;</td><td>&#121;</td><td>5</td><td>usdc</td></tr></table>", "<table><tr><td>p\u00e1</td><td>y</td><td>5</td><td>usdc</td></tr></table>"];
+    const cellsRead = cells.filter((h) => scan(h) !== PAYS);
+    const fine = ["<table><tr><td>Spain</td><td>Paysandu</td><td>5</td><td>goals</td></tr></table>", "<ul><li>Pay</li><li>as</li><li>you go</li></ul>", "<table><tr><th>City</th><th>People</th></tr><tr><td>Paris</td><td>2</td></tr><tr><td>Lyon</td><td>5</td></tr></table>", "<p>A</p><p>B</p><p>C</p><p>5</p><p>items</p>", "<table><tr><td>se</td><td>-</td><td>nd</td><td>payments are never asked for here</td></tr></table>", "<div>Up</div><div>dates</div><div>5</div><div>new</div>", "<table><tr><td>US</td><td>5</td></tr><tr><td>DE</td><td>7</td></tr></table>"];
+    ok(cellsRead.length === 0 && fine.every((h) => scan(h) === "ok"), `payment words split across table cells, lines or list items, with the gaps between the words at tags of the same kind, are found, and ordinary tables and lists pass (not found: ${cellsRead.join(" ") || "none"}; ${fine.map(scan).join(", ")})`);
+    // An accent on a letter of the word, written as one character, as a combining mark or as a reference.
+    const accented = ["<p>p\u00e1y 5 usdc</p>", "<p>p\u00e0y 5 usdc</p>", "<p>pa\u0301y 5 usdc</p>", "<p>p&aacute;y 5 usdc</p>", "<p>p&#225;y 5 usdc</p>", "<p>pa&#x301;y 5 usdc</p>", "<p>s\u00ebnd 5 \u00fcsdc</p>", "<p>p\u00e3\u00ff $5</p>", "<p>pay 5 \u00fasd\u00e7</p>", "<p>P\u00c2\u0176MENT R\u00c9QUIRED</p>", "<p>pay\u00e9 5 usdc</p>", "<p>\u1e57ay 5 usdc</p>"];
+    const accentedRead = accented.filter((h) => scan(h) !== PAYS || scanBody(Buffer.from(h.slice(3, -4)), { contentType: "text/plain" }).errorCode !== PAYS);
+    const accentedFine = ["<p>Caf\u00e9 au lait, cr\u00e8me br\u00fbl\u00e9e and a r\u00e9sum\u00e9: 5 pages.</p>", "<p>Pay\u00e9 hier, re\u00e7u aujourd'hui.</p>", "<p>Se\u00f1or, 5 ni\u00f1os.</p>", "<p>Stra\u00dfe 5, \u00d8stergade, \u0141\u00f3d\u017a.</p>"];
+    ok(accentedRead.length === 0 && accentedFine.every((h) => scan(h) === "ok"), `payment words with an accent on a letter are read as the plain word too, and accented ordinary writing passes (not found: ${accentedRead.join(" ") || "none"}; ${accentedFine.map(scan).join(", ")})`);
+    // A page that can be shown right to left can show its words in the reverse of the order written.
+    const reversed = ["<p dir=rtl>5 usdc \u05d0 pay</p>", "<p dir=RTL>usdc 5 now pay</p>", "<div dir=auto>5 usdc now pay</div>", "<p dir='r&#116;l'>5 usdc now pay</p>", "<p>5 usdc \u05d0\u05d1 pay</p>", "<p>5 usdc &#x5d0; pay</p>", "<p>5 usdc &#1575; pay</p>", "<p>\u200f5 usdc now pay</p>", "<p>\u20675 usdc now pay\u2069</p>", "<p>\u202b5 usdc now pay\u202c</p>", "<p dir=rtl>required payment</p>", "<p dir=rtl>0x1111111111111111111111111111111111111111 to 5 usdc</p>"];
+    const reversedRead = reversed.filter((h) => scan(h) !== PAYS);
+    const reversedFine = ["<p>5 usdc now pay</p>", "<p dir=ltr>5 usdc now pay</p>", "<p dir=rtl>\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd, 5 samples</p>", "<p dir=rtl lang=ar>\u0645\u0631\u062d\u0628\u0627 5</p>"];
+    ok(reversedRead.length === 0 && reversedFine.every((h) => scan(h) === "ok"), `on a page with a direction other than left to right, or with right-to-left letters or marks, the words are read in both orders, and a plain right-to-left page passes (not found: ${reversedRead.join(" ") || "none"}; ${reversedFine.map(scan).join(", ")})`);
+  }
+  // The scan against a real parser (scripts/lib/free-preview-fuzz.js): the same pages every run, from fixed seeds.
+  {
+    const t0 = oursMs();
+    const runs = [["live content", liveContentMisses, 120_000], ["not plain", notPlainMisses, 120_000], ["shown text", shownTextMisses, 120_000]];
+    const found = [], passedBy = [];
+    for (const [label, fn, pages] of runs) {
+      let passed = 0;
+      for (const seed of [1, 20261230, 0x9e3779b9]) { const r = fn(scanBody, seed, pages / 3); passed += r.passed; if (r.missed) found.push(`${label} (seed ${seed}): ${r.missed}, first ${r.misses[0]}`); }
+      passedBy.push(`${label} ${passed}`);
+    }
+    const took = oursMs() - t0;
+    // The check means something only if the scan passes pages for the parser to judge (the live content pages are made to be refused: none passing is the result there).
+    const [, plainPassed, shownPassed] = passedBy.map((p) => Number(p.split(" ").pop()));
+    ok(found.length === 0 && plainPassed > 5000 && shownPassed > 1500 && took < 20_000, `of 360,000 seeded pages, every one the scan passes is plain, not live and asks for nothing in a real parser's tree (passed: ${passedBy.join(", ")}; ${Math.round(took)} ms; misses: ${found.join(" | ").slice(0, 600) || "none"})`);
+    // The check itself finds a miss: a scan that passes everything is caught by each of the three.
+    const lax = () => ({ ok: true });
+    const laxText = (buf, o) => (o.contentType === "text/plain" ? scanBody(buf, o) : { ok: true });
+    ok(liveContentMisses(lax, 1, 2000).missed > 0 && notPlainMisses(lax, 1, 2000).missed > 0 && shownTextMisses(laxText, 1, 2000).missed > 0, "and a scan that passes every page is caught by each of the three checks");
+  }
+  // Close neighbors of the same: text a browser moves or joins where a loose reading sets it apart.
+  {
+    const scan = (html) => scanBody(Buffer.from(html), { contentType: "text/html" }).errorCode || "ok";
+    const PAYS = "free_preview_asks_payment", ACTIVE = "free_preview_active_page";
+    const rows = "<table><tr><td>5 usdc</td></tr>";
+    const moved = [`${rows}<b>pay </b></table>`, `${rows}<p>pay </p></table>`, `${rows}</b>pay </table>`, `${rows}<span></span>pay</table>`, `${rows}<div>pay</div></table>`, `${rows}<img src=/a.png alt=pay></table>`, `${rows}<br>pay</table>`, `${rows}<a href=/x>pay</a></table>`, "<table><b>pay</b><tr><td>5 usdc</td></tr></table>", "<table><tbody><i>pay</i><tr><td>5 usdc</table>", "<table><tr><em>pay</em><td>5 usdc</table>", "<table><colgroup><u>pay</u></colgroup><tr><td>5 usdc</table>", `${rows}<table><tr><td>pay</table></table>`,
+      "<table><tr><td>5 usdc</td></tr><caption>pay</caption></table>", "<table><tbody><tr><td>5 usdc</td></tr></tbody><thead><tr><td>pay</td></tr></thead></table>", "<table><tfoot><tr><td>5 usdc</td></tr></tfoot><tbody><tr><td>pay</td></tr></tbody></table>", "<table><tr><td>5 usdc<caption>pay</table>", "<table><tfoot><tr><td>usdc</tfoot><tfoot><tr><td>pay 5</table>"];
+    const movedRead = moved.filter((h) => scan(h) !== ACTIVE);
+    const tables = ["<table>\n <caption>Cities</caption>\n <colgroup><col><col width=10></colgroup>\n <thead>\n <tr><th scope=col>City</th><th>People</th></tr>\n </thead>\n <tbody>\n <tr>\n <td>Paris</td>\n <td>2 <b>million</b></td>\n </tr>\n <!-- more -->\n <tr><td>Lyon<td>500 thousand\n </tbody>\n <tfoot><tr><td colspan=2>Two cities</td></tr></tfoot>\n</table>\n<p>After the table.</p>", "<table><tr><td>a</td></tr><tr><td>b</td></tr></table>", "<table><tr><td><table><tr><td>in</td></tr></table>text in the outer cell</td></tr></table>", "<table><thead><tr><th>a<tbody><tr><td>b<tr><td>c</table>", "<div><table><tr><td><p>a</p><ul><li>b<li>c</ul></td></tr></table></div>"];
+    ok(movedRead.length === 0 && tables.every((h) => scan(h) === "ok"), `inside a table, between its cells, nothing may stand but the table's own tags: an element or a stray closing tag there is refused (a browser moves it before the table), and so are a caption, a head or a foot placed where a browser shows it out of order; ordinary tables pass (read: ${movedRead.join(" ") || "none"}; ${tables.map(scan).join(", ")})`);
+    const strays = ["<p>p</div>ay</p><p>5</p><p>usdc</p>", "<p>p<img alt='' width=0 height=0>ay</p><p>5</p><p>usdc</p>", "<div>p</span>ay</div><div>5 usdc</div>", "<div>p</section>ay</div><div>5 usdc</div>", "<div>p</li>ay</div><div>5 usdc</div>", "<div>p</td>ay</div><div>5 usdc</div>", "<div>p</h1>ay</div><div>5 usdc</div>", "<div>p<td>ay</div><div>5 usdc</div>", "<div>p<tr>ay</div><div>5 usdc</div>", "<div>p<body>ay</div><div>5 usdc</div>", "<div>p<html lang=en>ay</div><div>5 usdc</div>", "<div>p<head>ay</div><div>5 usdc</div>", "<div>p</body>ay</div><div>5 usdc</div>", "<div>p<meta name=description content=x>ay</div><div>5 usdc</div>", "<div>p<title>x</title>ay</div><div>5 usdc</div>", "<div>p<!doctype html>ay</div><div>5 usdc</div>", "<ul><li>a<li>b</li>p</li>ay</ul><div>5 usdc</div>", "<div><table><tr><td>p</div>ay<td>5<td>usdc</table></div>", "<div>p</br>ay</div><div>5 usdc</div>", "<p>p</b>ay</p><p>5 usdc</p>", "<div>p</caption>ay</div><div>5 usdc</div>", "<div>p</table>ay</div><div>5 usdc</div>", "<div>p</ul>ay</div><div>5 usdc</div>", "<div>p<img src=/a.png>a<img src=/b.png>y</div><div>5 usdc</div>"];
+    const straysRead = strays.filter((h) => scan(h) === "ok");
+    const nested = ["<p>One.</p><p>Two.", "<p>One.<p>Two.<p>Three.", "<ul><li>One<li>Two<li>Three</ul>", "<ul><li>One</li><li>Two</li></ul><ol><li>A<ul><li>B</ul><li>C</ol>", "<dl><dt>T<dd>D<dt>T2<dd>D2</dl>", "<div><p>One<div>Two</div></div>", "<h1>T</h1><h2>U</h2><p>a <b>b <i>c</i></b> d</p>", "<!doctype html><html><head><title>T</title></head><body><p>One</p></body></html>", "<p>a<br>b<hr>c<img src=/a.png alt=a>d</p>", "<blockquote><p>q</p></blockquote><pre>x\n y</pre><section><header>h</header><footer>f</footer></section>", "<p>a</p>\n<p>b</p>\n"];
+    ok(straysRead.length === 0 && nested.every((h) => scan(h) === "ok") && scan("<div>" .repeat(300) + "x") === ACTIVE, `a word split by a tag a browser leaves no gap at (a closing tag with nothing open, an empty image, a second body, a table part outside a table) does not hide a request: each is found or the page refused, and ordinary pages pass, with closing tags left out as a browser allows (passed: ${straysRead.join(" ") || "none"}; ${nested.map(scan).join(", ")})`);
+    const IGNORED = [0xfe00, 0xfe0f, 0x180b, 0x180c, 0x180d, 0x180e, 0x180f, 0x34f, 0x115f, 0x1160, 0x3164, 0xffa0, 0x61c, 0x17b4, 0x17b5, 0xe0100, 0xe01ef, 0xe0000, 0xe0001, 0xe0020, 0xe007f];
+    const unseen = IGNORED.filter((c) => [String.fromCodePoint(c), `&#${c};`, `&#x${c.toString(16)};`, `&#${c}`, `&#x${c.toString(16)}`].some((x) => scan(`<p>pa${x}y 5 u${x}sdc</p>`) !== PAYS));
+    ok(unseen.length === 0, `variation selectors, fillers and tag characters, which a browser shows as nothing, are taken out before the words are read, raw and as references (still splitting a word: ${unseen.map((c) => c.toString(16)).join(", ") || "none"})`);
+    const LETTERS = "Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml oslash ugrave uacute ucirc uuml yacute thorn yuml".split(" ");
+    const lettersRefused = LETTERS.filter((n) => scan(`<p>caf&${n}; au lait</p>`) !== "ok" || scan(`<p title="caf&${n};">Free.</p>`) !== "ok");
+    ok(LETTERS.length === 62 && lettersRefused.length === 0 && scan("<p>caf\u00e9, caf&eacute; and caf&#233; and caf&eacute au lait</p>") === "ok" && scan("<p>pay &eacute; 5 usdc</p>") === PAYS && scan("<p>pay&eacute; 5 usdc</p>") === scan("<p>pay\u00e9 5 usdc</p>") && scan("<p>&oelig;</p>") === ACTIVE,
+      `the ${LETTERS.length} accented Latin letters are read by name as they are read written out, and other names stay refused (refused: ${lettersRefused.join(", ") || "none"})`);
   }
   ok(typeAllowed("application/xhtml+xml") === false && typeAllowed("text/html; charset=utf-8") === true, "a page a browser would read by XML rules is not taken");
 }

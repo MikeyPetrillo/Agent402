@@ -349,8 +349,17 @@ def run(ok, mod, build, package_dir, throws):
         cases["dead"] = build(base_url="http://127.0.0.1:9", credits_key=KEY)("nulls", {})[1]
         cases["cap"] = build(base_url=svc.url, credits_key=KEY, max_per_call_usd=0.001)("nulls", {})[1]
         codes = {k: code_of(e) for k, e in cases.items()}
-        ok(codes == {"wrong": "PAYMENT_REFUSED", "walletonly": "PAYMENT_REFUSED", "badinput": "BAD_INPUT", "unknown": "UNKNOWN_TOOL", "none": "WALLET_REQUIRED", "dead": "NETWORK_ERROR", "cap": "SPENDING_LIMIT"},
+        ok(codes == {"wrong": "PAYMENT_REFUSED", "walletonly": "PAYMENT_REFUSED", "badinput": "BAD_INPUT", "unknown": "UNKNOWN_TOOL", "none": "PAYMENT_SETUP_REQUIRED", "dead": "NETWORK_ERROR", "cap": "SPENDING_LIMIT"},
            f"each failure has the code the JavaScript packages give it ({codes})")
+        ok(mod.PAYMENT_SETUP_REQUIRED == "PAYMENT_SETUP_REQUIRED" and mod.WALLET_REQUIRED == mod.PAYMENT_SETUP_REQUIRED and mod.WalletRequiredError.code == mod.WALLET_REQUIRED
+           and mod.WalletRequiredError.legacy_code == "WALLET_REQUIRED" and not hasattr(mod.BadInputError, "legacy_code") and codes["none"] == mod.WALLET_REQUIRED,
+           "WALLET_REQUIRED is the constant PAYMENT_SETUP_REQUIRED, and the error keeps the older code as legacy_code")
+        none = cases["none"]
+        ok(mod.PaymentSetupRequiredError is mod.WalletRequiredError and "PaymentSetupRequiredError" in mod.__all__ and mod.PaymentSetupRequiredError.__name__ == "WalletRequiredError"
+           and (not isinstance(none, BaseException) or (isinstance(none, mod.PaymentSetupRequiredError) and type(none).__name__ == "WalletRequiredError")),
+           "PaymentSetupRequiredError is the same class as WalletRequiredError, whose name does not change")
+        if throws:
+            ok(get(cases["none"], "legacy_code") == "WALLET_REQUIRED", "a call with no way to pay carries legacy_code")
         ok(get(cases["wrong"], "reason") == "unknown" and get(cases["wrong"], "status") == 402 and get(cases["wrong"], "paid") is False and not re.search(r"top(ped)? up|add credits|too low", text_of(cases["wrong"]), re.I),
            f"a wrong key says so, with no advice to top up ({text_of(cases['wrong'])})")
         ok(get(cases["walletonly"], "reason") == "third-party-purchase" and re.search("wallet payment, not a credits key", text_of(cases["walletonly"])) and not re.search(r"top(ped)? up", text_of(cases["walletonly"])),

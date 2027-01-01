@@ -7,6 +7,7 @@
 //   node scripts/test-demand-missing.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { WHAT_IS_MISSING, missingLine, unreadFor } from "../src/demand-missing.js";
+import { TOPICS, topicOf } from "../src/demand-topics.js";
 import { envGatedTools } from "./published-slugs.js";
 import { bootServer } from "./lib/boot-server.js";
 
@@ -25,6 +26,10 @@ for (const [id, m] of Object.entries(WHAT_IS_MISSING)) {
   ok(unread.length === 0, `${id}: every tool that uses its key words was read against the line${unread.length ? `; read the line again beside ${unread.join(", ")}, then name each in read or drop the line (src/demand-missing.js)` : ""}`);
   const gone = [...m.read].filter((s) => !slugs.has(s));
   ok(gone.length === 0, `${id}: every tool it names exists${gone.length ? ` (not ${gone.join(", ")})` : ""}`);
+  // The report titles a line by its own need: a topic covers more than one, so
+  // its label ("Audio and video") can name what this need has nothing of.
+  ok(typeof m.need === "string" && m.need.length > 10 && m.need.length <= 60 && !TOPICS.some((t) => t.label === m.need), `${id}: the line carries its own name for the need (${m.need})`);
+  ok(topicOf([m.need, m.text]) === id || m.need.split(" ").some((w) => w.length > 4 && m.text.toLowerCase().includes(w.toLowerCase())), `${id}: and that name is about the line`);
   ok(missingLine(id, all) === m.text, `${id}: the line shows beside every tool there is`);
 }
 

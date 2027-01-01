@@ -154,7 +154,8 @@ let clock = 0;
 const jobStore = createTaskStore({ dir: join(TMP, "jobs"), label: "jobs", log: () => {}, now: () => Date.now() + clock, limits: { runMs: 1500, maxResultBytes: 10_000 }, onChargedFailure: (d) => { if (d.receipt?.success) owed.push(d.priceUsd); } });
 const creditsJobs = createCreditsJobs({ store: () => jobStore, loopback: creditsLoopback, baseUrl: BASE, defOf: (slug) => CATALOG[`POST /api/${slug}`], refusalWaitMs: 150, log: () => {} });
 creditsJobs.mount(app);
-mountMcp(app, CATALOG, { creditsJobs, baseUrl: BASE, isComputePayable: (d) => d.slug === "base64", creditsLoopback, creditsAccountOf: (g) => credits.grantAccount(g.keyId, g.id), x402Loopback: null, mppLoopback: createMcpMppLoopback({ port }), taskStore: createTaskStore({ dir: join(TMP, "tasks"), log: () => {} }) });
+let shownUsd = null; // a balance the account is said to hold
+mountMcp(app, CATALOG, { creditsJobs, baseUrl: BASE, isComputePayable: (d) => d.slug === "base64", creditsLoopback, creditsAccountOf: async (g) => { const a = await credits.grantAccount(g.keyId, g.id); return a && shownUsd !== null ? { ...a, balanceUsd: shownUsd } : a; }, x402Loopback: null, mppLoopback: createMcpMppLoopback({ port }), taskStore: createTaskStore({ dir: join(TMP, "tasks"), log: () => {} }) });
 app.use(credits.gate((m, p) => {
   const d = CATALOG[`${m} ${p}`];
   return d ? { priceUsd: Number(d.price.slice(1)), slug: d.slug, category: d.category, categoryLabel: "Test bench" } : null;
@@ -292,6 +293,9 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   const read = await call("x", { keyId: "someone-else" }, { name: "credits.balance" });
   const sc = read.structuredContent || {};
   ok(!read.isError && near(sc.balanceUsd, before) && sc.dailyCapUsd === 20 && typeof sc.spentTodayUsd === "number" && sc.spentTodayUsd > 0 && /^\d{4}-\d{2}-\d{2}$/.test(sc.day), `it answers the balance, today's spend and the cap (${JSON.stringify(sc)})`);
+  const says = async (usd) => { shownUsd = usd; const t = last(await call("x", {}, { name: "credits.balance" })); shownUsd = null; return t; };
+  const [cut, plain, whole] = [await says(1.99996), await says(1.996), await says(4.35)];
+  ok(cut.startsWith("Balance $1.9999. ") && plain.startsWith("Balance $1.996. ") && whole.startsWith("Balance $4.35. "), `the words never state more than the balance holds ("${cut.slice(0, 18)}", "${plain.slice(0, 16)}")`);
   ok(Object.keys(sc).sort().join() === "balanceUsd,dailyCapUsd,day,spentTodayUsd" && !/a@x\.com|keyId|a402_/.test(JSON.stringify(read)), "nothing else: no email, key or key id");
   ok(near(bal(), before) && runs === callsBefore && !/Charged \$/.test(JSON.stringify(read)), "free: nothing charged and no route run");
   const { default: Ajv } = await import("ajv");

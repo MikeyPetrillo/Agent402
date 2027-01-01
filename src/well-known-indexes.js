@@ -82,6 +82,15 @@ export function aiCatalog(baseUrl) {
   };
 }
 
+/** The MCP server card's address under /.well-known (src/mcp-http.js serves it there). */
+export const MCP_SERVER_CARD_WELL_KNOWN = "/.well-known/mcp/server-card.json";
+/** Addresses crawlers ask for, each with the document here that answers the
+ *  same question; the address answers 301 to it (src/server/agent-documents.js). */
+export const DISCOVERY_ALIASES = Object.freeze({
+  "/.well-known/mcp.json": MCP_SERVER_CARD_WELL_KNOWN,
+  "/agents.json": AI_CATALOG_PATH,
+});
+
 /** The Link header RFC 9727 asks of a HEAD request. */
 export const apiCatalogLinkHeader = () => `<${API_CATALOG_PATH}>; rel="api-catalog"; type="application/linkset+json"`;
 

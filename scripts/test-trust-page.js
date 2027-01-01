@@ -355,5 +355,33 @@ ok(llmsFullTxt(BASE, {}).includes(`(${BASE}/trust)`), "llms-full.txt lists /trus
   const server = serverSource();
   ok(/app\.get\("\/__operator\/buyer-contacts\.json", async \(req, res\) => \{\n  if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(server) && /buyerContactCounts/.test(src("src/buyer-contacts.js")), "the operator can read which buyer contact points are held, by product");
 }
+// A copy of a large kept answer in object storage (src/idempotency-durable.js):
+// the stores row and the encryption sentence print only while the store makes
+// one (its bucket settings and a shared store named by REDIS_URL), so a server
+// with no bucket names no store it does not have. The hosting row says the
+// same thing either way.
+{
+  const { keptAnswerCopiesOn } = await import("../src/idempotency-durable.js");
+  ok(/import \{ keptAnswerCopiesOn \} from "\.\/idempotency-durable\.js";/.test(src("src/trust-page.js")) && !/function keptAnswerCopiesOn/.test(src("src/trust-page.js")), "/trust reads the store's own predicate for the copies, with none of its own");
+  const KEYS = ["REDIS_URL", "IDEM_LARGE_DURABLE", "IDEM_LARGE_S3_ENDPOINT", "IDEM_LARGE_S3_BUCKET", "IDEM_LARGE_S3_KEY_ID", "IDEM_LARGE_S3_SECRET"];
+  const keep = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
+  const render = (env) => { for (const k of KEYS) delete process.env[k]; Object.assign(process.env, env); return { on: keptAnswerCopiesOn(), text: pageText(trustPage(BASE)).replace(/\s+/g, " ") }; };
+  const BUCKET = { IDEM_LARGE_S3_ENDPOINT: "https://storage.example", IDEM_LARGE_S3_BUCKET: "kept", IDEM_LARGE_S3_KEY_ID: "id", IDEM_LARGE_S3_SECRET: "not-a-secret" };
+  const ROW = "Kept-answer copies (object storage)", HELD = "An encrypted copy of a paid answer over 1 MB while it is kept for a repeat; the key to each copy is kept in Redis, not with the copy", KEPT = "As long as the answer is kept; a copy left behind is deleted within minutes, or by the storage's retention rule within two days", ENC = "A copy of a large kept answer is encrypted the same way before upload, under a key made for that one copy.";
+  const off = render({}), noStore = render(BUCKET), turnedOff = render({ ...BUCKET, REDIS_URL: "redis://store.example:6379", IDEM_LARGE_DURABLE: "off" }), partial = render({ ...BUCKET, IDEM_LARGE_S3_SECRET: "", REDIS_URL: "redis://store.example:6379" }), on = render({ ...BUCKET, REDIS_URL: "redis://store.example:6379" });
+  for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  ok(on.on && [ROW, HELD, KEPT, ENC].every((t) => on.text.includes(t)), "with a bucket and a shared store set, /trust prints the kept-answer copies row and its encryption sentence");
+  ok([off, noStore, turnedOff, partial].every((r) => !r.on && !/Kept-answer copies/.test(r.text) && !r.text.includes(ENC)), "with no bucket, no shared store, a setting missing or IDEM_LARGE_DURABLE=off, /trust names no such store");
+  const hosting = subs.find((s) => s.providers.includes("Railway"));
+  ok(hosting.category === "Hosting and object storage" && hosting.gets === "Everything the service stores, the nightly backups and any copy of a large kept answer (each encrypted before upload)" && off.text.includes(hosting.gets), "the hosting row names object storage and the copies it may hold, in every render");
+  // The hosting provider's own snapshots of the database's disk: a stores row
+  // after the nightly backups in every render, the same fact under Backups,
+  // and an encryption sentence that speaks of the nightly backup objects only
+  // (we do not encrypt the provider's snapshots). The settings behind it are
+  // read back daily (scripts/disk-snapshots-check.js).
+  const SNAP = "Database disk snapshots (hosting provider) A daily snapshot of the state database's disk, taken and kept by the hosting provider Each deleted within a week";
+  ok([off, on].every((r) => r.text.includes(`A nightly copy of the state database ${backupKeepDays()} days ${SNAP}`)) && on.text.includes(`${SNAP} ${ROW}`) && off.text.includes(`${SNAP} Operational logs`), "the provider's disk snapshots are a stores row right after the nightly backups, with the copies row on or off");
+  ok([off, on].every((r) => r.text.includes("both outside observers page on each word. The hosting provider also takes a daily snapshot of the database's disk and deletes each within a week.") && r.text.includes("At rest: each nightly backup object is encrypted on our server") && !/each backup object/.test(r.text)), "the backups paragraph says the same, and the encryption sentence claims the nightly backup objects only");
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

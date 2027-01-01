@@ -30,7 +30,7 @@ import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { SETTINGS, SETTING_NAMES, INIT_HOSTS, COMMANDS, usageText, powSetting, creditsKeyText, serviceUrlSetting } from "./settings.js";
-import { readBaseUsdc, readSolanaUsdc, createBalanceReader, knownShort, balanceLine, usdLabel } from "./wallet-balance.js";
+import { associatedTokenAccount, readBaseUsdc, readSolanaUsdc, createBalanceReader, knownShort, balanceLine, usdLabel } from "./wallet-balance.js";
 import { listingProblems } from "./test-listing-bar.js";
 import { listedDescription, humanTitle, TOOL_DESCRIPTION_MAX } from "./output-schemas.js";
 
@@ -62,8 +62,10 @@ const temp = (label) => { const d = mkdtempSync(join(tmpdir(), `a402-surface-${l
   clearInterval(alive);
   ok(hung === null && Date.now() - t0 < 2000, "a read that never answers ends at its timeout as unknown");
   const SOL = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
-  const acct = (amount) => ({ account: { data: { parsed: { info: { tokenAmount: { amount } } } } } });
-  ok(await readSolanaUsdc(SOL, { rpcUrl: "https://sol.test", fetchImpl: async () => json({ result: { value: [acct("250000"), acct("1000000")] } }) }) === 1.25, "USDC on Solana sums the wallet's USDC token accounts");
+  const OWN = await associatedTokenAccount(SOL, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+  const acct = (amount, pubkey = OWN) => ({ pubkey, account: { data: { parsed: { info: { tokenAmount: { amount } } } } } });
+  const solana = (value) => readSolanaUsdc(SOL, { rpcUrl: "https://sol.test", fetchImpl: async () => json({ result: { value } }) });
+  ok(await solana([acct("250000"), acct("1000000", "So11111111111111111111111111111111111111112")]) === 0.25, "USDC on Solana is what the associated token account holds, the one a payment is signed from");
   ok(await readSolanaUsdc(SOL, { rpcUrl: "https://sol.test", fetchImpl: async () => json({ result: { value: [] } }) }) === 0, "a Solana wallet with no USDC account holds 0");
   ok(await readSolanaUsdc(SOL, { rpcUrl: "https://sol.test", fetchImpl: async () => json({ result: {} }) }) === null, "a Solana answer without accounts is unknown");
 

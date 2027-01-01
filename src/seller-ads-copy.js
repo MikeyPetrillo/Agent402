@@ -30,6 +30,9 @@ export const SELLER_AD_FREE_DATE = "2026-12-28";
 /** The day the /privacy item's own text was last written (what is kept of a payment that did not go through). /privacy ALONE carries it
  *  (withSponsoredDate, src/sponsored-listing-copy.js): the advertising terms, /terms and /sponsored never read it, so a change to this item moves no other page's date and no order's terms date. */
 export const SELLER_AD_PRIVACY_ITEM_DATE = "2026-12-30";
+/** The day the advertising terms' own text for outside services was last written (when a payment turned away is sent back). The advertising terms ALONE carry it
+ *  (advertisingTermsDate, src/sponsored-listing-copy.js), and so does an order made under them: /privacy, /terms and /sponsored never read it, so a change to the terms' own words moves no other page's date. */
+export const SELLER_AD_TERMS_ITEM_DATE = "2027-01-01";
 // src/sanctions-events.js keeps its rows at least this long (SANCTIONS_RETENTION_MIN_YEARS there; held equal by scripts/test-seller-ads.js).
 export const SANCTIONS_RETENTION_MIN_YEARS = 10;
 const YEARS = { 7: "seven" }[ADVERTISER_RECORD_KEEP_YEARS] || String(ADVERTISER_RECORD_KEEP_YEARS);
@@ -67,7 +70,7 @@ const PRIVACY_PAY_TRY = "If a payment for your order does not go through, we kee
 export const sellerAdPayWait = (wait, mailbox) => `You have tried to open the payment page for this order several times in a short time. ${NOT_CHARGED} Please wait ${wait}, then press the button again. If you can't wait, write to ${mailbox} and we will help you pay.`;
 /** What becomes of a USDC payment that goes back (approveRefund, src/seller-ads.js): the order page, the card page, the offer. */
 export const SELLER_AD_USDC_REFUND_LINE = "A refund of a payment made in USDC goes back in USDC to the wallet that paid, once we approve it.";
-/** The time the terms name for the refund of an ad we ended, in business days. */
+/** The time the terms name for the refund of an ad we ended, and of a payment we turned away (TURNED_AWAY_WHY), in business days. */
 const REFUND_BUSINESS_DAYS = 5;
 /** The time we name for the refund of an ad we declined or did not read, in business days from that moment. When the money arrives is never promised. */
 export const SELLER_AD_TURNED_AWAY_DAYS = 2;
@@ -75,10 +78,16 @@ export const SELLER_AD_TURNED_AWAY_DAYS = 2;
 export const SELLER_AD_SEND_EXCEPT = "That time does not apply while the payment is disputed, while a sanctions check holds the refund, or if the card processor refuses it.";
 /** The promise, as the order page and the offer say it. */
 export const sellerAdSendLine = (env = process.env) => `If we decline your ad or do not read it in time, we send the refund within ${SELLER_AD_TURNED_AWAY_DAYS} business days of that, to the card${sellerAdsUsdc(env) ? " or the wallet" : ""} that paid. ${SELLER_AD_SEND_EXCEPT}`;
-const REFUND_DAYS = { declined: SELLER_AD_TURNED_AWAY_DAYS, not_read: SELLER_AD_TURNED_AWAY_DAYS, ended_by_us: REFUND_BUSINESS_DAYS };
+/**
+ * Why a payment is turned away when it arrives and owed back in full with a time named (`claim`, src/seller-ads.js): the terms' item
+ * "When a payment is returned in full". The time counts from the refund's own `at`, the moment the payment was turned away. `region`,
+ * `wallet` and `second_payment` are not here: the terms name no time for them.
+ */
+export const TURNED_AWAY_WHY = Object.freeze(["no_place", "country", "seller_running", "not_sold", "no_order", "amount"]);
+const REFUND_DAYS = { declined: SELLER_AD_TURNED_AWAY_DAYS, not_read: SELLER_AD_TURNED_AWAY_DAYS, ended_by_us: REFUND_BUSINESS_DAYS, ...Object.fromEntries(TURNED_AWAY_WHY.map((w) => [w, REFUND_BUSINESS_DAYS])) };
 /**
  * The moment that time ends for an owed refund (ISO), or null when the terms name none for it: an ad we ended,
- * declined or did not read has one. Counted from when it was owed, or from the close of a dispute that held it, in business days (src/business-days.js). The seller's
+ * declined or did not read has one, and so has a payment turned away for a reason in TURNED_AWAY_WHY. Counted from when it was owed, or from the close of a dispute that held it, in business days (src/business-days.js). The seller's
  * private page, our mails and the operator's list all read this one moment.
  */
 export function refundSendBy(r) {
@@ -301,7 +310,7 @@ ${both ? `<h2 id="outside-services">Ads for your own service</h2>
   <li><b>No endorsement.</b> Every ad is labeled Ad and names your site as the one that paid${free ? ", or says that we gave the place free" : ""}. You may not present it anywhere as our recommendation, ranking, review or partnership.</li>
   <li><b>Payment and tax.</b> You pay ${SELLER_AD_PRICE} once, by card${usdc ? ", or in USDC where the checkout offers it" : ""}, before the ad starts. Nothing renews. You are asked to pay only after every check has passed and a place is free.${readFirst ? " Those checks do not judge your words: a person does that after you pay, and may decline the ad." : ""} Any US sales tax we must collect is included in the price. For a business outside the United States: ${AD_TAX_ABROAD.charAt(0).toLowerCase()}${AD_TAX_ABROAD.slice(1)} ${AD_TAX_JAPAN} You are responsible for any other tax on your purchase.</li>
 ${readFirst ? `  <li><b>When your ad starts.</b> We read your ad before it starts, ${READ_FIRST} of your payment. Until then it is not shown, it keeps its place, and its ${SELLER_AD_DAYS} days have not begun: they count from the moment it starts, and we write to you then. You can propose new words or a new page for people while your ad runs. The ad keeps its old words until we have read and approved the new ones. If we decline it, or have not read it within ${SELLER_AD_REVIEW_MAX_DAYS} days of your payment, it does not run and we owe you the whole payment. A person here approves the refund, and we send it to the card within ${SELLER_AD_TURNED_AWAY_DAYS} business days of declining the ad, or of the end of those ${SELLER_AD_REVIEW_MAX_DAYS} days; your bank may take longer to show it. ${BUSINESS_DAYS_LINE} ${SELLER_AD_SEND_EXCEPT} A refund it refuses is still owed to you. If your payment is disputed before the ad starts, the ad waits and that time stops until the dispute is decided; if the bank returns your payment, the ad does not run. If one of our screens matches your ad before it starts, it does not start and the ${SELLER_AD_REVIEW_MAX_DAYS} days do not apply while a person checks the match: we write to you, and when the check is done we refund the whole payment to the card, once a person here has approved the refund, unless the law requires us to hold it.</li>
-` : ""}${usdc ? USDC_TERMS : ""}${free ? FREE_TERMS : ""}  <li><b>When a payment is returned in full.</b> If no place is free when your payment reaches us, if your card is billed outside the country you gave, or if the ad cannot start for another reason on our side, it does not run and we owe you the whole payment. We refund it to the card once a person here has approved the refund. The law may require us to hold a payment connected with a sanctioned country or person instead of returning it.</li>
+` : ""}${usdc ? USDC_TERMS : ""}${free ? FREE_TERMS : ""}  <li><b>When a payment is returned in full.</b> If no place is free when your payment reaches us, if your card is billed outside the country you gave, or if the ad cannot start for another reason on our side, it does not run and we owe you the whole payment. A person here approves the refund, and we send it to the card within ${REFUND_BUSINESS_DAYS} business days of turning the payment away; your bank may take longer to show it. ${SELLER_AD_SEND_EXCEPT} That time also does not cover a payment from a country, region or wallet we cannot take. The law may require us to hold a payment connected with a sanctioned country or person instead of returning it.</li>
   <li><b>If we pause or end an ad.</b> While we pause an ad its time stops. A pause lasts at most ${SELLER_AD_PAUSE_MAX_DAYS} days: after that the ad ends. A pause for a disputed payment lasts until the dispute is decided; if the bank returns your payment, the ad ends. If we end your ad for a reason that is not your breach of these terms, we refund the unused days to the card, in proportion to the ${SELLER_AD_DAYS} days, with the day in progress counted as unused. A person here approves that refund before it is sent, and we send it within ${REFUND_BUSINESS_DAYS} business days; your bank may take longer to show it.${readFirst ? "" : ` ${BUSINESS_DAYS_LINE}`} ${SELLER_AD_SEND_EXCEPT} A refund it refuses is still owed to you.</li>
   <li><b>When nothing is refunded.</b> If we end your ad because you broke these terms, or you ask us to end it early, the price is not refunded. We check your address again each day. While it fails that check the ad is not shown and its time still runs.</li>
   <li><b>Sanctions and compliance.</b> You state that neither you nor any owner, director or controller of your business is on a U.S. sanctions list or located in a sanctioned country or region, and that you follow anti-bribery and anti-money laundering laws. We screen the names and payment addresses you give before you pay${readFirst ? ", each day while the ad waits to be read" : ""} and each day while the ad runs.</li>
@@ -380,7 +389,8 @@ export const SELLER_AD_END_EARLY = `To end your ad early, write to ${HELP} from 
 /** What a buyer gets on paper: our receipt, and nothing that is called an invoice. */
 export const SELLER_AD_RECEIPT_LINE = "Our receipt comes by email. It names your business, the price, the date and the ad. We send no separate invoice.";
 /** The order page, or null while none is sold. `adShell` and `jsSrc` come from the caller (src/seller-ads-routes.js). */
-export function sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries, max, audience = {}, env = process.env }) {
+/** `termsUrl`: another operator's own terms (OPERATOR_TERMS_URL), which the buyer accepts there; empty on the hosted service. */
+export function sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries, max, audience = {}, env = process.env, termsUrl = "" }) {
   if (!sellerAdsForSale(env)) return null;
   const field = (id, label, input, hint = "") => `  <div><label for="sa-${id}">${label}</label>${input}${errAt(id)}${hint ? `<p class="sa-hint" id="sa-${id}-hint">${hint}</p>` : ""}</div>`;
   const described = (id) => ` aria-describedby="sa-${id}-hint"`;
@@ -418,7 +428,7 @@ ${countries.length > 1 ? `  <div id="sa-vat-row" hidden><label for="sa-vatId" id
 ${sellerAdsFreeWeeks(env) ? `${field("code", "Invitation code, if we sent you one", `<input id="sa-code" name="code" maxlength="40" autocomplete="off"${described("code")}>`, SELLER_AD_FREE_LINE)}
   <div><label class="sa-agree"><input id="sa-publish" name="publishResults" type="checkbox"><span>Only with an invitation code: ${SELLER_AD_PUBLISH_TEXT}</span></label>${errAt("publish")}</div>
   <p class="sa-hint">${SELLER_AD_PUBLISH_STOP}</p>
-` : ""}  <div><label class="sa-agree"><input id="sa-agree" name="agree" type="checkbox" required><span>I accept the <a href="${ADVERTISING_TERMS_PATH}#outside-services">advertising terms</a>. My service is none of the kinds they refuse, and no owner, director or controller of this business is on a U.S. sanctions list.</span></label>${errAt("agree")}</div>
+` : ""}  <div><label class="sa-agree"><input id="sa-agree" name="agree" type="checkbox" required><span>${termsUrl ? `I accept <a href="${escapeHtml(termsUrl)}">this server's terms</a>.` : `I accept the <a href="${ADVERTISING_TERMS_PATH}#outside-services">advertising terms</a>. My service is none of the kinds they refuse, and no owner, director or controller of this business is on a U.S. sanctions list.`}</span></label>${errAt("agree")}</div>
   <div class="sa-row"><button class="btn btn-primary" type="submit" id="sa-go">Continue</button></div>
   <p class="sa-out" id="sa-out" role="status" aria-live="polite"></p>
 </form>
@@ -744,9 +754,9 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
     const said = why === "declined" ? `We read your ad, and it will not run. ${declineSaid(ad.declined)}` : (usdc && REFUSED_WHY_USDC[why]) || REFUSED_WHY[why] || "The ad could not start.";
     const unread = `We did not read your ad within ${SELLER_AD_REVIEW_MAX_DAYS} days of ${ad.free ? "placing it" : "your order"}.`;
     subject = "Your Agent402 ad did not start";
-    // Declined, or not read in time: the time we name, and what it does not cover. A mail that went out late says what has become of the refund since.
+    // Declined, not read in time, or a payment turned away with a time named (TURNED_AWAY_WHY): the time we name, and what it does not cover. A mail that went out late says what has become of the refund since.
     // The amount is the refund's as it is written, never the price: a part that already went back is off it.
-    const mine = (ad.refunds || []).filter((r) => r.why === why), back = mine.find((r) => r.state !== "done") || mine.at(-1), timed = Object.hasOwn(REFUND_DAYS, why ?? "") && ad.endedAt;
+    const mine = (ad.refunds || []).filter((r) => r.why === why), back = mine.find((r) => r.state !== "done") || mine.at(-1), timed = Object.hasOwn(REFUND_DAYS, why ?? "") && ((back && refundSendBy(back)) || ad.endedAt);
     const whole = back ? ad.books?.[back.pi]?.due ?? back.cents : 0, none = !back && ad.books?.[ad.pi]?.due > 0;
     const owe = back?.bankUnread ? "a dispute on your payment closed. We are checking what the bank already returned to you, and we owe you the rest." : unseen ? "we are checking whether part of your payment already went back to you, and we owe you the rest." : back && back.cents < whole ? `we owe you ${money(back.cents)}. The other ${money(whole - back.cents)} of your payment already went back to you.` : `we owe you your whole payment${back && why !== "amount" && !back.currency ? ` of ${money(back.cents)}` : ""}.`;
     const money_ = none || back?.state === "done" ? "your whole payment was refunded." : timed ? `${owe} We send it back ${goesBack} by ${dayWords((back && refundSendBy(back)) || addBusinessDays(Date.parse(ad.endedAt), REFUND_DAYS[why]))}. ${SELLER_AD_SEND_EXCEPT} A refund it refuses is still owed to you.` : `${owe} It goes back ${goesBack}, once we approve the refund.`;

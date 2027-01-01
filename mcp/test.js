@@ -82,6 +82,8 @@ await import("./test-lazy-imports.js");
 await import("./test-spend-race.js");
 // 0-pay) pay.fetch pays outside x402 sellers under their own caps (./test-pay-any.js).
 await import("./test-pay-any.js");
+// 0-balance) a 402 offering several networks is paid on one where the wallet holds the coin (./test-pay-balance.js).
+await import("./test-pay-balance.js");
 // 0-upto) the x402 upto scheme: signed for the ceiling, caps held against it,
 // booked at the ceiling (the own host: its signed receipt); an unsignable scheme said in words (./test-upto.js).
 await import("./test-upto.js");

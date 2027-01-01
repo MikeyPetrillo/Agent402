@@ -3,8 +3,11 @@
 // server (stub facilitator; nothing leaves the machine), for every row
 // /api/pricing marks `quoted`:
 //   - fromUsd equals quoteRange.minUsd;
-//   - /openapi.json's dynamic price min and its "from $X" summary read it;
-//   - the /llms-full.txt catalog line reads "from $X";
+//   - /openapi.json's dynamic price min reads it, and its "from $X" summary
+//     reads the least a served request pays: that floor, or, for a row whose
+//     floor no request reaches (it publishes fromInputQuoteUsd: tts, tts-hd),
+//     the quote of its smallest real body (src/quoted-from.js leastServedUsdOf);
+//   - the /llms-full.txt catalog line reads the same "from $X";
 //   - the smallest quote the route's 402 asks on Base, over that route's
 //     cheapest bodies, is that same amount, and no body here quotes under it.
 // decide is the case that drifted: its list price is the default depth, and
@@ -23,7 +26,7 @@ import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { DEPTHS, priceForDepth } from "../src/decide/config.js";
 import { EXECUTE_QUOTE_FLOOR_USD } from "../src/tools/decide-kit.js";
-import { fromPriceLabel, fromUsdOf } from "../src/quoted-from.js";
+import { fromPriceLabel, fromUsdOf, leastServedUsdOf } from "../src/quoted-from.js";
 import { exemptKind, buyMicros, usdMicros } from "./lib/keepalive-plan.js";
 import { serverSource } from "./lib/server-source.js";
 
@@ -129,7 +132,10 @@ try {
     ok(info?.mode === "dynamic" && Number(info.min) === row.fromUsd, `${row.slug}: /openapi-full.json's dynamic price starts at it (${info?.min})`);
     const inSummary = /\(from (\$[0-9.]+)\/call/.exec(op?.summary || "")?.[1];
     const inDescription = /quoted per request from the body, from (\$[0-9.]+)/.exec(op?.description || "")?.[1];
-    ok(inSummary === label && inDescription === label && Number(label.slice(1)) === row.fromUsd, `${row.slug}: /openapi-full.json says from ${label} (summary ${inSummary}, description ${inDescription})`);
+    // The label is the least a served request pays: the floor, unless the row
+    // publishes the quote of its smallest real body above it.
+    const served = Number.isFinite(row.fromInputQuoteUsd) ? row.fromInputQuoteUsd : row.fromUsd;
+    ok(inSummary === label && inDescription === label && Number(label.slice(1)) === served && leastServedUsdOf(row) === served && served >= row.fromUsd, `${row.slug}: /openapi-full.json says from ${label} (summary ${inSummary}, description ${inDescription}; floor ${row.fromUsd})`);
     const line = llmsFull.find((l) => l.startsWith(`- ${row.slug} | ${row.method} ${row.path} |`));
     const wide = row.quoteRange.maxUsd > row.quoteRange.minUsd;
     ok(line && line.split(" | ")[2] === (wide ? `from ${label}` : row.price), `${row.slug}: the /llms-full.txt line reads ${wide ? `from ${label}` : row.price} (${line?.split(" | ")[2]})`);

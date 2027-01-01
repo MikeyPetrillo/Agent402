@@ -42,12 +42,12 @@ import { wholeAnswer, OwedAnswers } from "./whole-answer.js";
 export { AsyncJobPendingError } from "./async-job.js";
 // The settings read from the environment (./settings.js, the same file too).
 import { baseUrlSetting, creditsKeySetting, maxPerCallSetting, dailyLimitSetting, readCreditsBalance } from "./settings.js";
-export { Agent402Error, ERROR_CODES, SpendingLimitError, WalletRequiredError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, FUNDING_REASONS, errorClassFor, errorOfAnswer, agent402ErrorOf, isNetworkFailure, saysNotCharged, toolErrorResult } from "./errors.js";
+export { Agent402Error, ERROR_CODES, PAYMENT_SETUP_REQUIRED, WALLET_REQUIRED, SpendingLimitError, WalletRequiredError, PaymentSetupRequiredError, UnknownToolError, RequestFailedError, InsufficientFundsError, PaymentRefusedError, BadInputError, RateLimitedError, ServerError, NetworkError, CallFailedError, FUNDING_REASONS, errorClassFor, errorOfAnswer, agent402ErrorOf, isNetworkFailure, saysNotCharged, toolErrorResult } from "./errors.js";
 
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-stream-tools/0.5.5";
+const USER_AGENT = "agent402-stream-tools/0.6.0";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It

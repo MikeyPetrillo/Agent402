@@ -21,7 +21,11 @@
 //      reported pauses inside it, every collection marking inside one
 //      (scripts/lib/collector-pauses.js), so neither a loaded host nor a full
 //      collection's marking, which no pause entry would report as steps,
-//      reads as our work;
+//      reads as our work. The pass is taken up to three times, each over
+//      all-new rows, and stops at the first under the bound: a hold that is
+//      in the code is in all three (the control puts one in each and every
+//      one reads over the bound), a turn a loaded shared runner stretched
+//      is not (19.1 ms once against 14 ms, the same code under it twice);
 //   2. the categories the sliced reader answers are the one-turn reader's, in
 //      the same order, and the tool list and snapshot answer as before.
 // Mutation-checked: the categories reader put back on the one-turn flatten
@@ -32,7 +36,7 @@ import "./lib/offline-stores.js";
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { cpus } from "node:os";
-import { threadCpuMs, baselineMs, bound, gapMeter, offCpuShare, OURS_READING } from "./lib/ours-clock.js";
+import { threadCpuMs, baselineMs, bound, gapMeter, offCpuShare, oursMs, OURS_READING } from "./lib/ours-clock.js";
 import { markInPauses, pauseLog } from "./lib/collector-pauses.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -98,10 +102,31 @@ if (process.env.READERS_TURNS_PROFILE === "1") {
   const { Session } = await import("node:inspector/promises");
   session = new Session(); session.connect(); await session.post("Profiler.enable"); await session.post("Profiler.setSamplingInterval", { interval: 250 }); await session.post("Profiler.start");
 }
-const meter = gapMeter(1, { lessCollector: true });
-const got = await readers();
-const gaps = meter.stop();
-const worst = { own: gaps.worstLessCollector, collector: gaps.collectorInWorst };
+const LIMIT = bound(12, 0.8);
+// One measured pass of every reader: its answers and its turns. `holdMs`
+// (the control) blocks one turn inside the pass for that long.
+const measuredPass = async ({ holdMs = 0 } = {}) => {
+  let held = false;
+  const meter = gapMeter(1, { lessCollector: true });
+  if (holdMs) setImmediate(() => { held = true; const until = oursMs() + holdMs; let spun = 0; while (oursMs() < until) { for (let k = 0; k < 200_000; k++) spun += k & 1; } });
+  const got = await readers();
+  const gaps = meter.stop();
+  return { got, gaps, held, own: gaps.worstLessCollector, collector: gaps.collectorInWorst };
+};
+// Up to three passes, each over all-new rows (the first's are stored above),
+// stopping at the first whose worst turn is under the bound. With the
+// profiler on, one pass: its turns are the ones printed. The child that
+// judges section 3 takes one pass too: it judges no turn.
+const passes = [];
+for (const tag of ["b", "b2", "b3"]) {
+  if (passes.length) { storeAll(tag); await settle(); }
+  passes.push(await measuredPass());
+  if (session || ROWS_CHILD || passes.at(-1).own <= LIMIT.ms) break;
+}
+const last = passes.at(-1), best = passes.reduce((x, y) => (y.own < x.own ? y : x));
+const { got, gaps } = last;
+const worst = { own: best.own, collector: best.collector };
+const readings = passes.map((p) => `${p.own.toFixed(1)} ms`).join("; ");
 if (session) {
   const b = performance.now(); const { profile: p } = await session.post("Profiler.stop"); const a = performance.now();
   const offset = p.endTime / 1000 - (a + b) / 2;
@@ -123,8 +148,16 @@ if (session) {
 }
 console.log(`# readers after all-new rows: ${gaps.long.length} turns of 5 ms or more; worst ${worst.own.toFixed(1)} ms of our own work (${(worst.own + worst.collector).toFixed(1)} ms with the collector's ${worst.collector.toFixed(1)} ms of reported pauses in it; worst turn ${gaps.worst.toFixed(1)} ms with them; ${gaps.worstWall.toFixed(1)} ms wall)`);
 ok(got.sellers > SELLERS * 0.9 && got.categories.length > 5 && got.queries.every((x) => x > 0), `control: every reader answered (${got.sellers} sellers, ${got.categories.length} categories, ${got.queries.join("/")} query results)`);
-const LIMIT = bound(12, 0.8);
-ok(worst.own <= LIMIT.ms, `no turn of the readers holds ${LIMIT.ms} ms of our own work, the collector's reported pauses aside (worst ${worst.own.toFixed(1)} ms; ${LIMIT.note})`);
+ok(worst.own <= LIMIT.ms, `no turn of the readers holds ${LIMIT.ms} ms of our own work, the collector's reported pauses aside, in one of up to three passes over all-new rows (worst ${readings}; ${LIMIT.note})`);
+// CONTROL: three passes do not hide a hold that is in the code. A turn that
+// blocks for 8 ms more than the bound, put inside each of three passes, reads
+// over the bound in every one, so the same best of three fails on it.
+if (!ROWS_CHILD) {
+  const HOLD_MS = LIMIT.ms + 8;
+  const held = [];
+  for (let k = 0; k < 3; k++) held.push(await measuredPass({ holdMs: HOLD_MS }));
+  ok(held.every((p) => p.held && p.own > LIMIT.ms && p.own >= HOLD_MS - 2), `control: a turn that blocks for ${HOLD_MS} ms inside the pass reads over the ${LIMIT.ms} ms bound in each of three passes (${held.map((p) => `${p.own.toFixed(1)} ms`).join("; ")}), so the best of three above would fail on one`);
+}
 // The same answers: the sliced categories reader against the one-turn one.
 ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced categories reader answers the one-turn reader's counts, in the same order");
 // 3. The directory build's CPU per row. Its work is sliced, so no turn bound

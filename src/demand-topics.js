@@ -33,7 +33,7 @@ export const TOPICS = Object.freeze([
   t("web-pages", "Reading and checking web pages", "web ?pages?|websites?|urls?|html|browser|scrape|crawl|fetch a|what changed", "canonical|slug"),
   t("social-media", "Social media profiles and posts", "instagram|tiktok|twitter|tweets?|linkedin|facebook|reddit|followers?|social media|x (?:posts?|users?|profiles?|accounts?)", "posts?|engagement"),
   t("images-codes", "Images, QR codes and barcodes", "images?|photos?|pictures?|qr|barcodes?|ocr|screenshots?|logos?|pixels?|heic"),
-  t("audio-video", "Audio and video", "audio|videos?|podcasts?|youtube|transcri(?:be|pt|ption)|webcast|live stream|speech|music", "overlay"),
+  t("audio-video", "Audio, video and live streams", "audio|videos?|podcasts?|youtube|transcri(?:be|pt|ption)|webcast|live stream|speech|music", "overlay"),
   t("documents", "PDFs and documents", "pdfs?|docx?|invoices?", "documents?|contracts?|legal|forms?|shipping"),
   t("jobs", "Jobs and hiring", "job (?:search|postings?|listings?|board)s?|hiring|vacanc(?:y|ies)|recruit\\w*|remote work", "jobs?|resumes?|postings?"),
   t("travel", "Travel and bookings", "flights?|hotels?|itinerary|airfare|restaurants?|travel", "book a|booking|trains?"),

@@ -157,7 +157,9 @@ for (const t of CG_TOOLS) {
   // CoinGecko (crypto-kit checkCredited), as its example shows.
   const exCredit = t.discovery?.output?.example?.credit;
   const checked = t.discovery?.output?.example?.check === "hyperliquid-oracle";
-  ok(t.credit === COINGECKO_CREDIT && (checked ? exCredit === `${COINGECKO_CREDIT} ${HYPERLIQUID_ATTRIBUTION}` : exCredit === COINGECKO_CREDIT), `${t.slug}: published example carries the credit with the link`);
+  // funding-screener reads the venues' funding hours from Hyperliquid, and credits it first.
+  const wanted = checked ? `${COINGECKO_CREDIT} ${HYPERLIQUID_ATTRIBUTION}` : t.slug === "funding-screener" ? `${HYPERLIQUID_ATTRIBUTION} ${COINGECKO_CREDIT}` : COINGECKO_CREDIT;
+  ok(t.credit === COINGECKO_CREDIT && exCredit === wanted, `${t.slug}: published example carries the credit with the link`);
 }
 for (const t of [...CRYPTO_TOOLS, ...PRICE_FEED_TOOLS].filter((x) => !CG_TOOLS.includes(x))) {
   ok(t.credit === undefined && !Object.hasOwn(t.discovery?.output?.example || {}, "credit") && t.attribution !== "coingecko", `${t.slug}: not CoinGecko data, no CoinGecko credit`);
