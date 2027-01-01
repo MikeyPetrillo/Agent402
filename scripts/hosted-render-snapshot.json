@@ -42,7 +42,7 @@
   "/blog": {
     "status": 200,
     "bytes": 89481,
-    "sha256": "061703a08a9857aee19cb0e6370760592e2fc80f1602216a821611707b2f3d5d"
+    "sha256": "43467612e21f8b9d31d11b100bbde1f720f8686cc9aa93f6546726b3f11829ea"
   },
   "/pricing": {
     "status": 200,

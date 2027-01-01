@@ -733,6 +733,7 @@ const SOLANA_TICK_MAX_TX = 150;
 const SOLANA_TICK_MAX_MS = 45_000;
 const SOLANA_LIST_PAGE = 1000; // the method's own maximum
 const SOLANA_CHECKPOINT_TX = 25;
+const SOLANA_NOT_HELD_RE = /-32020\b/;
 // The walk over older transactions stays open, and the chain reads as still
 // syncing, when a list ends above our oldest stored row (a node without the
 // full history) or a read fails. After this many such ticks in a row with no
@@ -769,6 +770,10 @@ function solanaStateOf(row) {
   catch { return null; }
 }
 let solanaPastMisses = 0, solanaPastUntil = 0;
+// Ticks in a row that reached one node's end and then failed to ask the last
+// node. After SOLANA_PAST_TRIES of them the first node's word stands, so a
+// node that is down for good never keeps the chain reading as still syncing.
+let solanaEndFails = 0;
 // Signatures of an unfinished slot already handled by this process, per walk:
 // a position is saved only between slots (signatures of one slot carry no
 // order of their own across nodes), so a tick cut inside one starts that slot
@@ -821,13 +826,18 @@ async function walkSolana(name, { wallet, account, pos, stop = null, state, tick
   solanaHandled.set(key, handled);
   const late = () => Date.now() >= tick.until;
   let listFrom = pos.at, last = null, sinceSave = 0, lane = 0;
+  let emptied = false, lowest = null; // a node listed nothing further, and the lowest slot reached by then
   const failed = [];
   const nextPage = async () => {
     for (;;) {
       try { return await solanaSignatures(account, listFrom ? { before: listFrom } : {}, [SOLANA_RPCS[lane]]); }
       catch (e) {
+        // "Transaction not found" for the signature to go on from: this node's
+        // history does not reach it. No failure, and no word on the end either.
+        if (listFrom && SOLANA_NOT_HELD_RE.test(String(e?.message || e))) return null;
         failed.push(String(e?.message || e).slice(0, 80));
-        if (++lane >= SOLANA_RPCS.length) throw new Error(`solana: no node listed the account's transactions - ${failed.join(" | ")}`);
+        if (++lane >= SOLANA_RPCS.length && emptied && ++solanaEndFails >= SOLANA_PAST_TRIES) return null;
+        if (lane >= SOLANA_RPCS.length) throw new Error(`solana: no node listed the account's transactions - ${failed.join(" | ")}`);
         listFrom = pos.at; last = null; // another node starts at the last whole slot
       }
     }
@@ -837,7 +847,18 @@ async function walkSolana(name, { wallet, account, pos, stop = null, state, tick
     const page = await nextPage();
     tick.pages++;
     let wholeSlot = false;
-    if (!page.length) { pos.seen = last?.slot ?? pos.atSlot ?? null; return "end"; }
+    // An empty list is the end only when no node has more: one that keeps a
+    // short history may answer the same.
+    if (!page?.length) {
+      const slot = last?.slot ?? pos.atSlot ?? null;
+      if (page) { emptied = true; if (slot != null && (lowest == null || slot < lowest)) lowest = slot; }
+      if (lane + 1 < SOLANA_RPCS.length) { lane++; listFrom = pos.at; last = null; continue; }
+      if (!emptied) throw new Error("solana: no node holds the last signature handled");
+      solanaEndFails = 0;
+      pos.seen = lowest;
+      return "end";
+    }
+    emptied = false; lowest = null;
     if (!listFrom) onTop(page[0]);
     const stored = await storedTxids("solana", wallet, page.filter((s) => !s.err).map((s) => s.signature));
     for (const s of page) {
@@ -857,7 +878,7 @@ async function walkSolana(name, { wallet, account, pos, stop = null, state, tick
           console.warn(`revenue-ledger: solana: one transaction's read failed ${solanaFailing.n} ticks in a row; going on, and asking for it again later`);
         }
         if (!answered) {
-          if (state.unread.length >= SOLANA_UNREAD_MAX) throw new Error(`solana: ${SOLANA_UNREAD_MAX} listed transactions have no answer from any node`);
+          if (state.unread.length >= SOLANA_UNREAD_MAX) throw Object.assign(new Error(`solana: ${SOLANA_UNREAD_MAX} listed transactions have no answer from any node`), { unreadFull: true });
           state.unread.push({ s: s.signature, slot: s.slot ?? null, t: s.blockTime ?? null, n: 1, at: tick.now });
         }
         if (answered) handled.add(s.signature);
@@ -895,6 +916,8 @@ export async function syncSolana(wallet, opts = {}) {
   try { return await solanaTick(wallet, opts, keep); }
   catch (e) {
     try { await keep.save?.(); } catch { solanaHandled.clear(); staged.delete(stageKey("solana", wallet)); }
+    // A full unread list waits on the nodes, not on us: the loop keeps its slow pace, and the chain reads as still syncing.
+    if (e?.unreadFull) { console.warn(`revenue-ledger: ${e.message}`); return { caughtUp: true }; }
     throw e;
   }
 }

@@ -27,7 +27,9 @@ export function solanaStub() {
       const { limit = 1000, before, until } = params[1] || {};
       let list = [...chain.sigs].reverse();
       if (chain.order) list = chain.order(list, url);
-      if (chain.hide) list = list.filter((s) => !chain.hide(s));
+      // A node that refuses a signature it does not hold (our public node does).
+      if (before && chain.refuses?.(url, chain.sigs.find((x) => x.signature === before))) throw Object.assign(new Error(`Transaction ${before} not found`), { code: -32020 });
+      if (chain.hide) list = list.filter((s) => !chain.hide(s, url));
       if (before) { const i = list.findIndex((s) => s.signature === before); list = i < 0 ? [] : list.slice(i + 1); }
       // A node that does not know `until` lists everything.
       if (until) { const i = list.findIndex((s) => s.signature === until); if (i >= 0) list = list.slice(0, i); }
@@ -48,7 +50,7 @@ export function solanaStub() {
     const { id, method, params } = JSON.parse(init.body);
     let body;
     try { body = { jsonrpc: "2.0", id, result: answer(method, params, String(url)) }; }
-    catch (e) { body = { jsonrpc: "2.0", id, error: { code: -32000, message: e.message } }; }
+    catch (e) { body = { jsonrpc: "2.0", id, error: { code: e.code || -32000, message: e.message } }; }
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   };
   let n = 0;
@@ -201,7 +203,9 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
   chain.add(204);
   const never = chain.sigs.at(-204).signature;
   chain.blank = () => ({ answer: null });
-  for (let i = 0; i < 3; i++) await failing({ maxTx: 1000, now: t0 + 7_400_000 });
+  let fullTick;
+  for (let i = 0; i < 3; i++) fullTick = await sync({ maxTx: 1000, now: t0 + 7_400_000 });
+  ok(fullTick.caughtUp === true && page() === false, "a full list keeps the loop at its slow pace, and the chain reads as still syncing");
   ok((await state()).unread.length === 200, "two hundred unanswered transactions fill the unread list");
   chain.blank = (s) => (s === never ? { answer: null } : null);
   for (let i = 0; i < 40; i++) await failing({ now: t0 + 7_500_000 });
@@ -308,10 +312,56 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
   ok(page() === true, "and the chain reads as caught up again");
   ok(!L.ledgerSyncState().some((x) => /^solana-wal/.test(x.wallet)), "the operator's sync view lists chain positions only");
 
+  // The first node keeps a short history, the second has it all.
+  const short = (from) => (x, url) => !url.endsWith("other") && x.slot < from;
+  const top0 = chain.sigs.at(-1).slot;
+  chain.add(15);
+  chain.hide = short(top0 + 5);
+  await sync({ now: at + 3_600_001 });
+  await all(2342, "a first node whose list ends above the anchor does not hold up new payments");
+  await clear();
+  chain.hide = null;
+  await sync({ maxTx: 300, now: at + 3_600_001 });
+  const reached = (await state()).past.atSlot;
+  chain.hide = short(reached + 1);
+  await sync({ maxTx: 20, now: at + 3_600_001 });
+  ok(reached > 0 && (await state()).past.done === false, "one node's empty list does not finish the walk over older transactions");
+  await until({ now: at + 3_600_001 });
+  chain.hide = null;
+  await all(2342, "and every older payment is back");
+
+  // The other way round, as in production: the first node has it all, the
+  // second only recent ones. What it answers at the true end never keeps the walk open.
+  const recentOnly = chain.sigs.at(-8).slot, other = (url) => url.endsWith("other");
+  const walkWith = async (set, o = {}) => { await clear(); Object.assign(chain, set); const n = await until({ maxTx: 5000, now: at + 3_600_001, ...o }, 12); return n; };
+  const reset = () => Object.assign(chain, { refuses: null, hide: null, failPage: null });
+  await walkWith({ refuses: (url, x) => other(url) && x.slot < recentOnly });
+  ok(page() === true && (await state()).past.done === true, "a second node that refuses an old signature does not keep the walk open");
+  reset();
+  await walkWith({ hide: (x, url) => other(url) && x.slot < recentOnly });
+  ok(page() === true && (await state()).past.done === true, "nor does one that answers an empty list");
+  reset();
+  await walkWith({ refuses: () => true }, { maxTx: 300 });
+  ok(page() === false && (await state()).past.done === false, "when no node holds the signature reached, the walk is not over");
+  reset();
+  await clear();
+  let ends = 0;
+  chain.failPage = (url, { before: b }) => other(url) && !!b && ++ends > 0;
+  const timed = await sync({ maxTx: 5000, now: at + 3_600_001 });
+  ok(ends > 0 && timed.caughtUp === false && page() === false, "a second node that fails at the end is asked again, not taken for the end");
+  for (let i = 0; i < 8; i++) await sync({ maxTx: 5000, now: at + 3_600_001 });
+  ok(page() === false, "nine times over");
+  await sync({ maxTx: 5000, now: at + 3_600_001 });
+  ok(page() === true && (await state()).past.done === true, "the tenth time in a row, the first node's end stands");
+  reset();
+  await until({ now: at + 3_600_001 });
+  await all(2342, "every payment is stored once after all of it");
+  ok(page() === true, "and the chain reads as caught up");
+
   // One cursor write fails (a database blip), whichever one it is: the retry
   // stores the position with its payments, never without them.
   if (failWrite) {
-    let want = 2327, later = at + 3_600_001;
+    let want = 2342, later = at + 3_600_001;
     const settle = async (n, what) => {
       await failWrite(n);
       for (let i = 0; i < 9; i++) await failing({ now: later });
