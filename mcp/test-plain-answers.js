@@ -28,6 +28,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { openStdioSession, resultText } from "./stdio-call.js";
 import { createPayAny, purchaseRecordProblem } from "./pay-any.js";
 import { OutsideCaps } from "./outside-caps.js";
+import { leaksSecret } from "../scripts/lib/secret-leak.js";
 import { unknownNetworks, isUnknownNetwork, networkExcludedText, parseNetworkPrefs, unknownNetworksText, networkHintOf, shownPrefs } from "./networks.js";
 import { createBalanceReader } from "./wallet-balance.js";
 import { shownNetwork, shownScheme, shownTransaction, shownPayee, withoutSellerText, OFFER_NOT_USABLE, NETWORK_FAILED, WALLET_SHORT, isOwnSolanaTransaction } from "./seller-words.js";
@@ -286,7 +287,7 @@ await withServer({}, async (call) => {
   ok(unknownNetworks("step1:call-evil").join() === "(not shown)" && !isUnknownNetwork("eip155:999999") && isUnknownNetwork("eip155:1234567890123"), "an id is an EVM chain number or one of the table's");
   // As a cap, hex is no amount: it allows nothing, and is not printed.
   const warned = [];
-  ok(capOf({ X: keys[0] }, "X", (m) => warned.push(m)) === 0 && !warned.join().includes(keys[0].slice(2, 12)) && capOf({ X: "2.5" }, "X") === 2.5, "a key set as a daily cap is no amount");
+  ok(capOf({ X: keys[0] }, "X", (m) => warned.push(m)) === 0 && !leaksSecret(warned.join(), Buffer.from(keys[0].slice(2), "hex")) && capOf({ X: "2.5" }, "X") === 2.5, "a key set as a daily cap is no amount");
   const o = outsideCapOf({ AGENT402_OUTSIDE_MAX_PER_DAY: keys[0] }, "perDay");
   ok(/is not a USD amount/.test(o.source) && o.usd < 1000, `nor as an outside-seller cap (${JSON.stringify(o)})`);
   ok(keys.slice(0, 5).concat(WORDLIST).every(looksMisplaced) && ["/home/u/.config/agent402", "~/a402", "./cfg", "..", "C:\\Users\\u\\AppData\\agent402\\config\\folder", "media"].filter((v) => process.platform === "win32" || v[1] !== ":").every((v) => !looksMisplaced(v)), "a folder setting reads as a folder or as a misplaced key");

@@ -18873,7 +18873,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     ...partialFields(ranked.length, results.length),
     // `ranked` holds the scored rows in their final order and, when none
     // scored, the one row found without a word: counted, and said to be that.
-    ...(wordless ? { matchNote: "no listed row matches the words of this task: the one row here is the tool /api/find answers it with, and it scored 0" } : {}),
+    ...(wordless ? { matchNote: "no row within this request's filters matches the words of this task: the one row here is the tool /api/find answers it with, and it scored 0" } : {}),
     // Only on a query that asks for a capability in src/capability-gaps.js.
     ...(gap && scored.length ? { capabilityGap: gap.id, capabilityGapCovered: !gapMiss } : {}),
     ...(gapMiss ? { weakMatches: true, hint: `no row here is named for ${gap.label}, so none of these results does it` } : {}),
