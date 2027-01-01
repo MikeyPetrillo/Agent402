@@ -519,7 +519,7 @@ export async function solanaCases({ ok, L, cursor, setCursor, drop, stored, seco
   while (asks < 8 && !(await state()).past.done) { await sync({ now: t1 + 13 * day }); asks++; }
   ok(asks === 2, `nodes that order a slot differently agree on the end (${asks} ticks)`);
   chain.order = null;
-  await fresh(); chain.sigs.length = 0; chain.sigs.push(...kept);
+  await fresh(); chain.sigs.length = 0; for (const x of kept) chain.sigs.push(x);
   await until({ maxTx: 20_000, now: t1 + 14 * day });
   await until({ now: at + 3_600_001 });
   await all(2342, "every payment is stored once after all of it");
