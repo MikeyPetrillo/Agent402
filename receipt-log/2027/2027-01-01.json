@@ -1,0 +1,6 @@
+{
+  "format": "agent402-receipt-log-entry/1",
+  "day": "2027-01-01",
+  "root": "b664ce85a29103fda5ad7dddb6a54b19001e131cb6417d7dc454f6194ffdee43",
+  "commitment": "agent402-receipt-log:v1:2027-01-01:b664ce85a29103fda5ad7dddb6a54b19001e131cb6417d7dc454f6194ffdee43"
+}
